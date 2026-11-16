@@ -3,7 +3,7 @@
 from forja.mutation.choice import PER_FILE, choose
 from forja.mutation.model import Site
 
-CATEGORIES = ("arithmetic", "logical", "comparison", "unary")  # one of each family
+CATEGORIES = ("arithmetic", "logical", "comparison", "unary", "statement")  # one of each family
 
 
 def site(line: int, start: int, category: str = "arithmetic") -> Site:
@@ -38,7 +38,7 @@ def test_the_family_of_a_line_is_drawn_from_the_seed_and_the_same_seed_draws_the
         return chosen.family
 
     families = {drawn(str(seed)) for seed in range(40)}
-    assert families == {"AOR", "LCR", "ROR", "UOI"}
+    assert families == {"AOR", "LCR", "ROR", "UOI", "SBR"}
     assert all(drawn(str(seed)) == drawn(str(seed)) for seed in range(40))
 
 

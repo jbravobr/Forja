@@ -17,6 +17,7 @@ from tree_sitter import Language, Node, Parser
 from forja.checks.structure import Dialect, dialect_of
 from forja.mutation.arid import RULES, Arid
 from forja.mutation.model import Site
+from forja.mutation.removal import REMOVALS
 
 BINARY = {
     "+": "-",
@@ -264,7 +265,34 @@ def _found(source: str, path: str, productive_only: bool) -> list[Site]:
                 anchor_line=_statement_line(leaf),
             )
         )
+    if productive_only:
+        found += _removed(tree.root_node, dialect.language, functions, arid)
     return sorted(found, key=lambda site: (site.line, site.start, site.end))
+
+
+def _removed(root: Node, language: str, functions: frozenset[str], arid: Arid | None) -> list[Site]:
+    """The statements and the blocks of a function that can be taken out, in a language that has
+    them (``forja.mutation.removal``), and that are not arid."""
+    removals = REMOVALS.get(language)
+    found: list[Site] = []
+    for removal in [] if removals is None else removals(root):
+        node = removal.node
+        owner = _owner(node, functions)
+        if owner is None or (arid is not None and arid.keeps(node)):
+            continue
+        found.append(
+            Site(
+                line=node.start_point[0] + 1,
+                start=node.start_byte,
+                end=node.end_byte,
+                original=_text(node),
+                mutant=removal.mutant,
+                category=removal.category,
+                function=owner,
+                inside=removal.inside,
+            )
+        )
+    return found
 
 
 def discover(source: str, path: str) -> list[Site]:
@@ -277,9 +305,11 @@ def discover(source: str, path: str) -> list[Site]:
 
 
 def productive(source: str, path: str) -> list[Site]:
-    """The sites of ``source`` outside its arid nodes (``forja.mutation.arid``): the ones a test
-    worth keeping could notice. A language with no arid rules gets every site. Same errors as
-    ``discover``."""
+    """The sites of Google's method: the ones of ``discover`` outside the arid nodes of
+    ``source`` (``forja.mutation.arid``), which a test worth keeping could notice, and with them
+    the statements and the blocks that can be taken out (``forja.mutation.removal``). A language
+    with no arid rules gets every site of ``discover``, and one with no removal gets no statement.
+    Same errors as ``discover``."""
     return _found(source, path, productive_only=True)
 
 

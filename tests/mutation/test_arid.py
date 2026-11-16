@@ -9,7 +9,9 @@ TAIL = "\treturn a\n}\n"
 
 
 def kept(body: str) -> list[str]:
-    return [site.description for site in productive(HEAD + body + TAIL, "p.go")]
+    """The changes of a token left: the statements taken out are in ``test_removal``."""
+    found = productive(HEAD + body + TAIL, "p.go")
+    return [site.description for site in found if site.family != "SBR"]
 
 
 def every(body: str) -> list[str]:

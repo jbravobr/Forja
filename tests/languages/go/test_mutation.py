@@ -183,6 +183,39 @@ def test_code_that_only_logs_is_approved_when_what_computes_is_checked(
     assert isinstance(judge_change(repo, tmp_path, BASE, checked, "calc.go", GoAdapter()), Approved)
 
 
+WITH_COUNT = (
+    "package calc\n\nvar calls int\n\n"
+    "func Add(a, b int) int {\n\treturn a + b\n}\n\n"
+    "func Sub(a, b int) int {\n"
+    "\tcalls++\n"  # 10: no operator on it: only taking it out says whether a test looks
+    "\treturn a - b\n"  # 11
+    "}\n"
+)
+TEST_THAT_CHECKS_THE_COUNT = TEST_ADD + (
+    "\nfunc TestSub(t *testing.T) {\n\tbefore := calls\n"
+    '\tif Sub(3, 1) != 2 || calls != before+1 {\n\t\tt.Fatal("sub")\n\t}\n}\n'
+)
+
+
+def test_a_statement_no_test_would_miss_is_a_mutant_that_lives(repo: Repo, tmp_path: Path) -> None:
+    """The tests check what ``Sub`` returns and not what it counts: with the statement that
+    counts taken out they still pass."""
+    change = {"calc.go": WITH_COUNT, "calc_test.go": TEST_THAT_CHECKS}
+
+    result = judge_change(repo, tmp_path, BASE, change, "calc.go", GoAdapter())
+
+    assert isinstance(result, Rejected)
+    assert [(f.target, f.message, f.kind) for f in result.findings] == [
+        ("calc.go:10", "change not noticed (survived): delete calls++", FindingKind.LIVE_MUTANT)
+    ]
+
+
+def test_a_statement_the_tests_would_miss_is_approved(repo: Repo, tmp_path: Path) -> None:
+    change = {"calc.go": WITH_COUNT, "calc_test.go": TEST_THAT_CHECKS_THE_COUNT}
+
+    assert isinstance(judge_change(repo, tmp_path, BASE, change, "calc.go", GoAdapter()), Approved)
+
+
 # -- a module of two packages: the package of the file judges first, every package after it --------
 
 TWO_PACKAGES = {

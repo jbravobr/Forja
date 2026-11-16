@@ -158,9 +158,32 @@ Em Go o gate faz o que o Google aplica e descreve em "State of Mutation Testing 
 
 **Quais mutantes.** Só nas linhas que a tentativa acrescentou ou modificou, que algum teste executa e que não são áridas. O resto da função tocada não entra. Cada linha ganha no máximo um mutante, e cada arquivo no máximo sete: os mutantes de uma mesma linha quase sempre morrem ou vivem juntos, e um basta para dizer que o teste daquela linha é fraco.
 
-Para cada linha, as famílias de operador são embaralhadas e a primeira que cabe na linha faz o mutante. As famílias são as do Google, com as alterações da tabela acima: aritmética (AOR), comparação e igualdade (ROR), lógica (LCR), e negação, booleano e constante (UOI). A remoção de comando (SBR) ainda não existe. O sorteio usa a identificação da execução e o texto da linha: a mesma execução sorteia o mesmo mutante para a mesma linha, mesmo que o arquivo mude em volta, e uma execução retomada sorteia o que já tinha sorteado.
+Para cada linha, as famílias de operador são embaralhadas e a primeira que cabe na linha faz o mutante. As famílias são as cinco do Google: aritmética (AOR), comparação e igualdade (ROR), lógica (LCR), negação, booleano e constante (UOI), com as alterações da tabela acima, e a remoção de comando (SBR), descrita abaixo. O sorteio usa a identificação da execução e o texto da linha: a mesma execução sorteia o mesmo mutante para a mesma linha, mesmo que o arquivo mude em volta, e uma execução retomada sorteia o que já tinha sorteado.
 
-**Código árido.** É o código em que um mutante vivo não diz nada sobre os testes, porque ninguém escreveria um teste bom para ele. Ali nenhum mutante é feito:
+**Remoção de comando (SBR).** O mutante é o arquivo sem um comando, ou com um bloco vazio. É a única família que cabe em quase toda linha: uma linha como `contador++` ou `fila.Guardar(item)` não tem operador para trocar, e só tirando o comando se sabe se algum teste olha para o que ele faz.
+
+| O que sai | Como fica |
+| --- | --- |
+| um comando simples: chamada, atribuição, `x++`, `x--`, envio e recebimento em canal, `go`, `defer`, `break`, `continue`, `fallthrough` | a linha fica vazia |
+| um comando composto inteiro: `if`, `for`, `switch`, `select`, com tudo o que tem dentro | a linha fica vazia |
+| o bloco de um `if`, de um `else`, de um `for`, ou um bloco solto | `{}` no lugar. Conta como executado quando um teste executa o primeiro comando de dentro dele: a linha em que o bloco abre é a do `if`, que roda mesmo quando o bloco não roda |
+
+O mutante de um comando fica na linha em que o comando começa, e só existe se essa linha é da tentativa. O corpo de uma função não é esvaziado.
+
+Nunca sai, porque o que sobra não compila:
+
+- `return`;
+- declaração: `var`, `const`, `type` e `:=`;
+- comando com rótulo, e o único salto para um rótulo (`break L`, `continue L`, `goto L`);
+- a única leitura de uma variável da função (`v := f(); usar(v)`: sem `usar(v)`, Go recusa `v` com "declared and not used"). Vale para a variável do `for ... range`, para a do `switch v := x.(type)` e para a recebida num `select`. Escrever na variável (`v = 2`) não é leitura; `v++`, `v += 1` e `v.campo = 1` são;
+- o único uso de um pacote importado;
+- o comando com que uma função que devolve valor tem de terminar: o último e, descendo pelos ramos dele, o último de cada um (`if ... { return a } else { panic(b) }`).
+
+Um mutante que não compila morreria pela compilação, com qualquer teste, e ocuparia o único mutante da linha. Por isso não é feito. A Forja decide isso pelo nome, sem resolver tipos: quando um nome é chave de um literal de struct e também variável, pode fazer um mutante que não compila (ele morre e nada é cobrado) ou deixar de fazer um que compilaria.
+
+Também não sai o comando que só reserva memória ou só diz quanto tempo: `buf = make([]byte, 0, n)`, `espera = 20 * time.Second`, `<-time.After(espera)`, `t = time.NewTimer(espera)`. O comando que cria um erro sai: sem `err = errors.New("...")` ou sem `panic("...")` o erro deixa de existir, e isso um teste confere.
+
+**Código árido.** É o código em que um mutante vivo não diz nada sobre os testes, porque ninguém escreveria um teste bom para ele. Ali nenhum mutante é feito, de nenhuma família: o comando árido não sai, e o comando composto árido não sai nem tem o bloco esvaziado:
 
 | Árido em Go | Exemplo |
 | --- | --- |
@@ -169,7 +192,7 @@ Para cada linha, as famílias de operador são embaralhadas e a primeira que cab
 | definição de flag, com o valor padrão | `flag.Bool("dry", true, "...")` |
 | tempo: espera, prazo, temporizador e toda conta com uma unidade de tempo | `time.Sleep(...)`, `context.WithTimeout(...)`, `time.NewTimer(...)`, `20 * time.Second` |
 | reserva de memória | `make([]T, n+2)`, `runtime.KeepAlive(x)` |
-| texto de erro | os argumentos de `errors.New`, de `fmt.Errorf` e de `panic` |
+| texto de erro | os argumentos de `errors.New`, de `fmt.Errorf` e de `panic`. O texto não muda; o comando que cria o erro pode sair |
 | consulta a cache | `if v, ok := cache[k]; ok { return v }`, inteiro |
 | comando composto só com código árido | um `if`, `for`, `switch` ou `case` cujo corpo só tem código árido é árido inteiro, com a condição; vale também para o corpo vazio |
 
@@ -182,12 +205,12 @@ O que não é árido:
 - um método só pelo nome: `tarefa.SetDeadline(...)` e `arvore.Grow(...)` ganham mutante, porque a Forja não sabe de que tipo são;
 - a função escrita dentro de código árido: em `log.Print(func() int { return a + b }())`, o `a + b` ganha mutante;
 - a condição de um `if` cujo corpo faz alguma coisa além de registrar;
-- a declaração de variável (`x := a + b` ganha mutante);
+- a declaração de variável: `x := a + b` ganha mutante no `+`, e só não é removida;
 - `fmt.Sprintf` e `fmt.Fprintln`.
 
 As regras são por nome, sem resolver tipos nem importações: uma variável chamada `logger` que não seja um registrador perde os mutantes das chamadas `Info`, `Error` e semelhantes.
 
-**O veredito.** A linha acrescentada que nenhum teste executa continua reprovando, árida ou não (veja "Linha sem teste"). Depois disso, cada mutante vivo é um achado `change not noticed (survived): <original> -> <mutante>`, com arquivo e linha. Não há nota: um mutante vivo basta, e `thresholds.go.min_score` não tem efeito.
+**O veredito.** A linha acrescentada que nenhum teste executa continua reprovando, árida ou não (veja "Linha sem teste"). Depois disso, cada mutante vivo é um achado `change not noticed (survived): <alteração>`, com arquivo e linha. A alteração é `<original> -> <mutante>` para a troca de um operador, `delete <comando>` para um comando removido (de um comando de várias linhas aparece a primeira, com `...`) e `empty the block` para um bloco esvaziado. Não há nota: um mutante vivo basta, e `thresholds.go.min_score` não tem efeito.
 
 | Modo | O que acontece com um mutante vivo |
 | --- | --- |

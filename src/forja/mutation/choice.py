@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from forja.mutation.model import Site
 
 PER_FILE = 7
-FAMILIES = ("AOR", "LCR", "ROR", "UOI")
+FAMILIES = ("AOR", "LCR", "ROR", "UOI", "SBR")
 
 
 def _draw(seed: str, *parts: str) -> bytes:

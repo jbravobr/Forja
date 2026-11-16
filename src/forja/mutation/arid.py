@@ -10,9 +10,10 @@ One walk of the tree serves every language; each language brings its rules (``Ru
 with no rules here has no arid node.
 
 The rules of Go are the general ones of the appendix, in the form Go gives them, and the ones the
-appendix has for Go. Two of the appendix are kept by the table of changes itself and need no rule
-here: ``<`` is never changed into ``!=`` (in the condition of a loop that is the same program),
-and a ``return`` is never removed, while what it returns is changed like any other expression.
+appendix has for Go. One of the appendix is kept by the table of changes itself and needs no rule
+here: ``<`` is never changed into ``!=`` (in the condition of a loop that is the same program).
+The ones on what is never taken out for the compiler error it would leave (a ``return``, a
+declaration, a label) are with the removal of statements, in ``forja.mutation.removal``.
 """
 
 from typing import Protocol
@@ -45,9 +46,15 @@ class Rules(Protocol):
         is around it says nothing of what is in it."""
         ...
 
+    def removal(self, node: Node) -> bool:
+        """Whether this statement is never taken out, though it is not arid: all it does is make
+        a value nothing in which is changed either, for the reason that keeps it from change."""
+        ...
+
 
 class Arid:
-    """Says of each token of one tree whether a change to it is suppressed."""
+    """Says of each token of one tree whether a change to it is suppressed, and of each statement
+    or block whether it is left where it is."""
 
     def __init__(self, rules: Rules) -> None:
         self._rules = rules
@@ -55,17 +62,25 @@ class Arid:
 
     def suppresses(self, leaf: Node, mutant: str) -> bool:
         """Whether changing ``leaf`` into ``mutant`` is left out: the change itself is, or a node
-        around the token is arid. The walk stops at a function written inside an expression: a
-        function handed to a log line is not a log line, and its code is changed like any other."""
-        if self._rules.change(leaf, mutant):
-            return True
-        node = leaf.parent
-        while node is not None:
-            if self._rules.boundary(node):
+        around the token is arid."""
+        return self._rules.change(leaf, mutant) or self._inside_arid(leaf)
+
+    def keeps(self, node: Node) -> bool:
+        """Whether the statement or the block ``node`` is not taken out: it is arid, a node
+        around it is, or the language never takes it out."""
+        return self._rules.removal(node) or self.arid(node) or self._inside_arid(node)
+
+    def _inside_arid(self, node: Node) -> bool:
+        """Whether a node around ``node`` is arid. The walk stops at a function written inside an
+        expression: a function handed to a log line is not a log line, and its code is changed
+        like any other."""
+        around = node.parent
+        while around is not None:
+            if self._rules.boundary(around):
                 return False
-            if self._rules.expression(node) or self.arid(node):
+            if self._rules.expression(around) or self.arid(around):
                 return True
-            node = node.parent
+            around = around.parent
         return False
 
     def arid(self, node: Node) -> bool:
@@ -118,6 +133,8 @@ GO_TIME_UNITS = frozenset(
     ("time", unit)
     for unit in ("Nanosecond", "Microsecond", "Millisecond", "Second", "Minute", "Hour")
 )
+# who makes an error out of a text: the text is not changed, and the error is still made or not
+GO_ERROR_TEXTS = frozenset({("", "panic"), ("errors", "New"), ("fmt", "Errorf")})
 
 
 def _go_statements(block: Node | None) -> list[Node]:
@@ -160,21 +177,47 @@ def _go_arid_statement(owner: str, name: str) -> bool:
     return owner in GO_FLAGS or (owner, name) in {("time", "Sleep"), ("runtime", "KeepAlive")}
 
 
-def _go_arid_expression(owner: str, name: str) -> bool:
-    """A call whose arguments are not changed, in a statement that is not arid for that: the
-    capacity of ``make``, the time of a timer or of a timeout, the text of an error."""
-    if owner == "":
-        return name in {"make", "panic"}
+def _go_tuning(owner: str, name: str) -> bool:
+    """A call that says how much memory or how long, and not what is done: the reserve of
+    ``make``, a timer, a timeout."""
     if owner == "time":
         return name in GO_TIMERS
     if owner == "context":
         return name in GO_TIMEOUTS
-    return (owner, name) in {("errors", "New"), ("fmt", "Errorf")}
+    return (owner, name) == ("", "make")
+
+
+def _go_arid_expression(owner: str, name: str) -> bool:
+    """A call whose arguments are not changed, in a statement that is not arid for that: the
+    capacity of ``make``, the time of a timer or of a timeout, the text of an error."""
+    return _go_tuning(owner, name) or (owner, name) in GO_ERROR_TEXTS
 
 
 def _go_time_unit(node: Node) -> bool:
     """``time.Second`` and the like: the expression around it says how long, not what."""
     return (_text(_child(node, "operand")), _text(_child(node, "field"))) in GO_TIME_UNITS
+
+
+def _go_values(node: Node) -> list[Node]:
+    """What a statement makes, and does nothing else: the right side of an assignment, the call
+    of a statement that is a call, what ``<-c`` receives from. None for any other statement."""
+    if node.type == "assignment_statement":
+        return _named(node, "right")
+    if node.type != "expression_statement":
+        return []
+    return [
+        _child(value, "operand") or value if value.type == "unary_expression" else value
+        for value in node.named_children
+    ]
+
+
+def _go_tunes(value: Node) -> bool:
+    """Whether a value is only an amount of memory or a length of time."""
+    if value.type == "call_expression":
+        return _go_tuning(*_go_callee(value))
+    if value.type == "binary_expression":
+        return any(_go_time_unit(side) for side in value.named_children)
+    return _go_time_unit(value)
 
 
 def _go_cache_lookup(node: Node) -> bool:
@@ -239,6 +282,14 @@ class GoRules:
 
     def boundary(self, node: Node) -> bool:
         return node.type == "func_literal"
+
+    def removal(self, node: Node) -> bool:
+        """A statement that only reserves memory or only says how long is not taken out. The
+        paper leaves both alone, the line deleted as much as the amount changed: without the
+        reserve the program is slower and the same, and no unit test waits for a length of time.
+        The text of an error is another matter: without the statement there is no error."""
+        values = _go_values(node)
+        return values != [] and all(_go_tunes(value) for value in values)
 
     def change(self, leaf: Node, mutant: str) -> bool:
         """The length of anything is never below zero: a comparison of ``len`` with ``0`` is not

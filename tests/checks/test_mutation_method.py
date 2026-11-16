@@ -127,6 +127,40 @@ def test_the_mutants_are_one_for_each_changed_line_a_test_runs_outside_arid_code
     ] == [6]
 
 
+BRANCHES = (
+    "package p\n\n"
+    "func F(a, b int) int {\n"
+    "\tif a > b {\n"  # 4
+    "\t\tb++\n"  # 5
+    "\t} else {\n"  # 6: the profile of Go counts it with the block before it
+    "\t\tb--\n"  # 7
+    "\t}\n"
+    "\treturn b\n"
+    "}\n"
+)
+
+
+def test_a_statement_is_taken_out_and_a_block_only_where_a_test_runs_what_is_in_it(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "p.go").write_text(BRANCHES, encoding="utf-8")
+    lines = {"p.go": frozenset({5, 6, 7})}
+    only_then = CoverageReport({"p.go": FileCoverage(covered=frozenset({4, 5, 6}))})
+    both = CoverageReport({"p.go": FileCoverage(covered=frozenset({4, 5, 6, 7}))})
+
+    reached = chosen_mutants(tmp_path, lines, both, "run")
+
+    assert [(m.line, m.change, m.lines) for m in reached] == [
+        (5, "delete b++", (5,)),
+        (6, "empty the block", (7,)),
+        (7, "delete b--", (7,)),
+    ]
+    assert reached[0].mutated.decode("utf-8") == BRANCHES.replace("b++", "")
+    assert reached[1].mutated.decode("utf-8") == BRANCHES.replace("{\n\t\tb--\n\t}", "{}")
+    # no test runs the ``else``: the line it opens on ran, and what it holds did not
+    assert [m.line for m in chosen_mutants(tmp_path, lines, only_then, "run")] == [5]
+
+
 def test_a_file_gets_seven_mutants_though_more_of_its_lines_changed(tmp_path: Path) -> None:
     body = "".join(f"\tif a > {n} {{\n\t\tb += {n}\n\t}}\n" for n in range(2, 14))
     (tmp_path / "p.go").write_text(
