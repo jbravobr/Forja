@@ -27,13 +27,18 @@ test author with the findings once (``charged`` says it already did); what still
 that is approved and noted for the summary, because a mutant no test can kill would otherwise
 stop the task for ever. The other languages are judged as above until the tool of each one takes
 their mutation over.
+
+Where the language has a tool that makes and runs the mutants by itself (StrykerJS, in a project
+of JavaScript or TypeScript that runs Jest), the engine above makes none: the tool is handed the
+lines of the attempt, in a copy of the worktree, and the same method judges what it reports
+(``forja.mutation.tool``). The verdict is the one of Go. Without the tool the gate is
+inconclusive: nothing else runs those mutants.
 """
 
 import asyncio
 import contextlib
 import itertools
 import json
-import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -42,6 +47,7 @@ from typing import ClassVar
 from forja.checks.base import Undecided, decided, rejected
 from forja.checks.changes import Changes, added_lines
 from forja.checks.coverage import CoverageShare, run_coverage, run_line_tests
+from forja.checks.mutation_tool import run_tool, tool_of
 from forja.checks.structure import dialect_of
 from forja.checks.tooling import Tools
 from forja.core.adapters import (
@@ -74,9 +80,11 @@ from forja.mutation.executor import (
     TestsDidNotRun,
     TestVerdict,
     run_mutants,
+    scratch_directory,
 )
 from forja.mutation.model import Site
 from forja.mutation.sites import discover, function_spans, productive
+from forja.mutation.tool import shown
 
 # The languages judged by Google's method on the engine of the Forja. The others keep the score
 # until the mutation tool of each one is the one that runs their mutants.
@@ -472,6 +480,15 @@ def _failed(detail: str) -> Undecided:
     return Undecided(Inconclusive(reason=InconclusiveReason.TOOL_FAILED, detail=detail))
 
 
+def _live(path: str, line: int, status: MutantStatus, change: str) -> Finding:
+    """The finding of a mutant the tests let live."""
+    return Finding(
+        message=f"change not noticed ({status.value}): {change}",
+        target=f"{path}:{line}",
+        kind=FindingKind.LIVE_MUTANT,
+    )
+
+
 @dataclass(frozen=True)
 class MutationCheck:
     tools: Tools
@@ -504,8 +521,9 @@ class MutationCheck:
             return Approved()
         share = self._share()
         coverage = await run_coverage(self.tools, self.adapter, self.worktree, data, share)
-        if self.language in BY_THE_METHOD:
-            return await self._by_the_method(data, lines, coverage, share)
+        tool = tool_of(self.adapter, self.worktree)
+        if tool is not None or self.language in BY_THE_METHOD:
+            return await self._by_the_method(data, lines, coverage, share, tool)
         mutants = build_mutants(self.worktree, lines, coverage)
         # a line the attempt did not write is not its to cover: its mutant is only not run
         written = [m for m in mutants if m.line in lines.get(m.file, frozenset())]
@@ -523,14 +541,16 @@ class MutationCheck:
         lines: Mapping[str, frozenset[int]],
         coverage: CoverageReport,
         share: CoverageShare,
+        tool: str | None = None,
     ) -> GateResult:
         """Google's method: a new line no test runs still reproves; then one mutant for a line
-        and seven for a file, and each one that lives is a finding, with no score."""
+        and seven for a file, and each one that lives is a finding, with no score. With a
+        ``tool``, it is the one that makes and runs the mutants."""
         every = build_mutants(self.worktree, lines, coverage, whole_functions=False)
         untested = untested_lines(lines, every, coverage)
         if untested:
             return self._unprotected(untested)
-        alive = await self._alive(data, lines, coverage, share)
+        alive = await self._alive(data, lines, coverage, share, tool)
         if not alive:
             return Approved()
         return Approved(notes=tuple(alive)) if self.charged else rejected(alive)
@@ -541,20 +561,38 @@ class MutationCheck:
         lines: Mapping[str, frozenset[int]],
         coverage: CoverageReport,
         share: CoverageShare,
+        tool: str | None = None,
     ) -> list[Finding]:
         """A finding for each chosen mutant of ``lines`` the tests let live."""
+        if tool is not None:
+            return await self._alive_by_the_tool(data, lines, tool)
         mutants = chosen_mutants(self.worktree, lines, coverage, self.seed)
         if not mutants:
             return []
         report = await self._run(data, mutants, share)
         return [
-            Finding(
-                message=f"change not noticed ({m.status.value}): {m.change}",
-                target=f"{m.file}:{m.line}",
-                kind=FindingKind.LIVE_MUTANT,
-            )
+            _live(m.file, m.line, m.status, m.change)
             for m in report.with_status(MutantStatus.SURVIVED)
         ]
+
+    async def _alive_by_the_tool(
+        self, data: GateInput, lines: Mapping[str, frozenset[int]], tool: str
+    ) -> list[Finding]:
+        """The same, where ``tool`` makes and runs the mutants: every one it can make on ``lines``
+        runs, and of the ones that live the method shows one for a line and seven for a file."""
+        report_format, mutants = await run_tool(
+            self.tools, self.adapter, self.worktree, lines, tool, worker_count(data)
+        )
+        found: list[Finding] = []
+        for path, wanted in sorted(lines.items()):
+            of_file = [m for m in mutants if m.file == path and m.line in wanted]
+            try:
+                source = (self.worktree / path).read_text(encoding="utf-8")
+                chosen = shown(of_file, source, path, self.seed, report_format)
+            except (OSError, SyntaxError, ValueError) as error:
+                raise _unreadable(path, error) from None
+            found += [_live(path, site.line, status, site.description) for site, status in chosen]
+        return found
 
     def _share(self) -> CoverageShare:
         """Where the coverage of this judgment is kept: the one shared with the other checks, or
@@ -580,8 +618,9 @@ class MutationCheck:
         mutants = build_mutants(self.worktree, lines, coverage, whole_functions=False)
         if untested_lines(lines, mutants, coverage):
             return False
-        if self.language in BY_THE_METHOD:
-            return not await self._alive(data, lines, coverage, share)
+        tool = tool_of(self.adapter, self.worktree)
+        if tool is not None or self.language in BY_THE_METHOD:
+            return not await self._alive(data, lines, coverage, share, tool)
         if not mutants:
             return True
         score = (await self._run(data, mutants, share)).score
@@ -592,7 +631,7 @@ class MutationCheck:
     ) -> MutationReport:
         named = await self._named(data, mutants, share)
         killers = load_killers(self.history)
-        with tempfile.TemporaryDirectory(prefix="forja-mutants-", ignore_cleanup_errors=True) as d:
+        with scratch_directory() as d:
             runner = AdapterRunner(self.adapter, self.host_env, Path(d) / "logs")
             judged = judged_first(runner, self.worktree, mutants, named, killers)
             try:

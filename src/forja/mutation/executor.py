@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import os
 import shutil
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -112,6 +113,19 @@ def _fresh_copy(source: Path, target: Path) -> None:
 
     shutil.copytree(source, target, ignore=left_out)
     link_dependencies(source, target)
+
+
+def scratch_directory() -> "tempfile.TemporaryDirectory[str]":
+    """A directory for the copies of a run of mutants, removed when the run is over. What cannot
+    be removed then (a file some program still holds) is left behind and stops nothing: the
+    verdict is already known."""
+    return tempfile.TemporaryDirectory(prefix="forja-mutants-", ignore_cleanup_errors=True)
+
+
+def copy_of(worktree: Path, target: Path) -> None:
+    """A copy of ``worktree`` at ``target`` as a worker gets it, with the installed packages linked
+    in, for a tool of the language that runs the mutants by itself."""
+    _fresh_copy(worktree, target)
 
 
 def _drop_bytecode(path: Path) -> None:

@@ -12,7 +12,8 @@ from forja.core.reports.coverage_readers import (
     read_jacoco_xml,
 )
 from forja.core.reports.formats import ReportFormat
-from forja.core.reports.models import CoverageReport
+from forja.core.reports.models import CoverageReport, ToolMutant
+from forja.core.reports.mutation_readers import read_mutation_elements_json
 from forja.core.reports.reading import MAX_REPORT_CHARS, ReportError
 from forja.core.reports.test_lines import LineTests, read_index, read_test_lines_json, tests_by_line
 
@@ -51,6 +52,21 @@ def read_coverage(
     reader = _COVERAGE.get(report_format)
     if reader is None:
         raise ReportError(f"{report_format.value} is not a coverage format")
+    return _guarded(report_format, reader, text, root, source_roots)
+
+
+_MUTATION: dict[ReportFormat, Callable[[str, Path, Sequence[str]], tuple[ToolMutant, ...]]] = {
+    ReportFormat.MUTATION_ELEMENTS_JSON: read_mutation_elements_json,
+}
+
+
+def read_mutants(
+    report_format: ReportFormat, text: str, root: Path, source_roots: Sequence[str] = ()
+) -> tuple[ToolMutant, ...]:
+    """The mutants a mutation tool ran, in the order of the files and of the places in them."""
+    reader = _MUTATION.get(report_format)
+    if reader is None:
+        raise ReportError(f"{report_format.value} is not a mutation format")
     return _guarded(report_format, reader, text, root, source_roots)
 
 

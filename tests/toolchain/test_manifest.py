@@ -1,11 +1,13 @@
 """The manifest refuses what is incomplete, and the one that ships is complete."""
 
+import json
 from importlib import resources
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
+from forja.toolchain.install import _locked
 from forja.toolchain.load import ManifestError, load_manifest, parse_manifest
 
 SHA256 = "ab" * 32
@@ -274,14 +276,14 @@ def test_a_problem_names_where_it_is(tmp_path: Path) -> None:
 LANGUAGE_TOOLS = {
     "python": {"mypy"},
     "go": {"go", "golangci-lint"},
-    "javascript": {"node"},
-    "typescript": {"node"},
+    "javascript": {"node", "stryker-js"},
+    "typescript": {"node", "stryker-js"},
     "csharp": {"dotnet-sdk", "dotnet-coverage"},
     "java": {"jdk", "maven", "gradle"},
 }
 
 
-def test_the_shipped_manifest_lists_the_thirteen_tools() -> None:
+def test_the_shipped_manifest_lists_the_fourteen_tools() -> None:
     assert sorted(tool.name for tool in load_manifest().tools) == sorted(
         [
             "gitleaks",
@@ -297,8 +299,31 @@ def test_the_shipped_manifest_lists_the_thirteen_tools() -> None:
             "jdk",
             "maven",
             "gradle",
+            "stryker-js",
         ]
     )
+
+
+def test_the_lock_file_of_every_npm_tool_names_the_artifact_of_the_manifest() -> None:
+    """The lock says which packages are installed, each with its checksum: it has to be the lock
+    of the version the manifest pins, with the checksum the manifest gives the tool itself."""
+    manifest = load_manifest()
+    npm_tools = [
+        (tool, artifact)
+        for tool in manifest.tools
+        for artifact in tool.artifacts.values()
+        if artifact.kind == "npm"
+    ]
+    assert {tool.name for tool, _ in npm_tools} == {"stryker-js"}
+    for tool, artifact in npm_tools:
+        package, lock = _locked(tool, artifact)
+        packages = json.loads(lock)["packages"]
+        assert json.loads(package)["dependencies"] == packages[""]["dependencies"]
+        for name, entry in packages.items():
+            if name:  # every package but the root comes from the registry, with its checksum
+                assert entry["resolved"].startswith("https://registry.npmjs.org/"), name
+                assert entry["integrity"].startswith("sha512-"), name
+                assert "hasInstallScript" not in entry, name
 
 
 def test_git_is_not_installed_by_the_forja() -> None:

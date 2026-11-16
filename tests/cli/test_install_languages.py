@@ -45,8 +45,10 @@ def test_go_wants_go_and_golangci_lint(tmp_path: Path, environ: dict[str, str]) 
     assert names(environ, found(tmp_path, go=True)) == [*ALWAYS, "go", "golangci-lint"]
 
 
-def test_typescript_wants_node(tmp_path: Path, environ: dict[str, str]) -> None:
-    assert names(environ, found(tmp_path, typescript=True)) == [*ALWAYS, "node"]
+def test_typescript_wants_node_and_the_tool_of_its_mutants(
+    tmp_path: Path, environ: dict[str, str]
+) -> None:
+    assert names(environ, found(tmp_path, typescript=True)) == [*ALWAYS, "node", "stryker-js"]
 
 
 def test_csharp_wants_the_dotnet_sdk_and_dotnet_coverage(

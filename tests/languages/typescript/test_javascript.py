@@ -14,16 +14,17 @@ from pathlib import Path
 import pytest
 
 from forja.core.adapters import CommandPlan, Operation, OperationRequest, Parsed, ToolOutput
-from forja.core.gates.models import Approved, Rejected
+from forja.core.gates.models import Approved, FindingKind, GateResult, Rejected
 from forja.languages.typescript import TypeScriptAdapter
 from tests.cli.test_facade import run_facade
 from tests.core.idempotency.conftest import Repo
-from tests.languages.typescript import test_jest_lines as jest
+from tests.languages.typescript import test_jest_mutation as jest
 from tests.languages.typescript import test_mutation as mutation
 from tests.languages.typescript.test_mutation import NPM, judge_files, link
 
 packages = mutation.packages  # the packages installed once for the run
 jest_packages = jest.jest_packages
+stryker = jest.stryker  # the StrykerJS of the manifest, installed once for the run
 
 pytestmark = [
     pytest.mark.slow,
@@ -111,7 +112,23 @@ def project(runner: Runner, installed: Path, tmp_path: Path) -> Path:
     return root
 
 
-def judge(repo: Repo, tmp_path: Path, runner: Runner, installed: Path, test_of_sub: str):  # type: ignore[no-untyped-def]
+@pytest.fixture
+def adapter(runner: Runner, request: pytest.FixtureRequest) -> TypeScriptAdapter:
+    """The adapter as the run makes it: with the StrykerJS the Forja installed, which runs the
+    mutants of the project of Jest. The engine of the Forja still runs the ones of Vitest."""
+    if runner is JEST:
+        return TypeScriptAdapter(stryker=request.getfixturevalue("stryker"))
+    return TypeScriptAdapter()
+
+
+def judge(
+    repo: Repo,
+    tmp_path: Path,
+    runner: Runner,
+    installed: Path,
+    adapter: TypeScriptAdapter,
+    test_of_sub: str,
+) -> GateResult:
     changed = {"calc.js": runner.with_sub, "calc.test.js": runner.test_add + test_of_sub}
     return judge_files(
         repo,
@@ -119,24 +136,28 @@ def judge(repo: Repo, tmp_path: Path, runner: Runner, installed: Path, test_of_s
         runner.base,
         changed,
         ("calc.js",),
+        adapter=adapter,
         prepare=lambda root: link(installed, root),
     )
 
 
 def test_a_new_javascript_function_the_tests_check_is_approved(
-    repo: Repo, tmp_path: Path, runner: Runner, installed: Path
+    repo: Repo, tmp_path: Path, runner: Runner, installed: Path, adapter: TypeScriptAdapter
 ) -> None:
-    assert isinstance(judge(repo, tmp_path, runner, installed, CHECKS), Approved)
+    assert isinstance(judge(repo, tmp_path, runner, installed, adapter, CHECKS), Approved)
 
 
 def test_a_javascript_test_that_checks_nothing_is_rejected(
-    repo: Repo, tmp_path: Path, runner: Runner, installed: Path
+    repo: Repo, tmp_path: Path, runner: Runner, installed: Path, adapter: TypeScriptAdapter
 ) -> None:
-    result = judge(repo, tmp_path, runner, installed, ONLY_CALLS)
+    result = judge(repo, tmp_path, runner, installed, adapter, ONLY_CALLS)
 
     assert isinstance(result, Rejected)
-    assert result.findings[0].measured == 0.0
     assert any(f.target == "calc.js:6" for f in result.findings)
+    if runner is JEST:  # by the method: the mutant that lives, and no score
+        assert {f.kind for f in result.findings} == {FindingKind.LIVE_MUTANT}
+    else:
+        assert result.findings[0].measured == 0.0
 
 
 def built(root: Path, log: Path) -> list[tuple[str, str]]:

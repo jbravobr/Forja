@@ -1,6 +1,7 @@
 """The installer: unpacks only what the manifest names, whole or not at all, with no network."""
 
 import asyncio
+import base64
 import hashlib
 import io
 import json
@@ -72,6 +73,7 @@ def manifest_for(
         "tar.xz": ".tar.xz",
         "wheel": ".whl",
         "nupkg": ".nupkg",
+        "npm": ".tgz",
     }
     suffix = suffixes.get(kind, "")
     name = "toolpkg-1.0-py3-none-any" if kind == "wheel" else "tool"
@@ -550,3 +552,184 @@ def test_only_the_last_lines_of_the_output_go_into_the_error() -> None:
 
     assert last_lines(lines) == "line 6 | line 7 | line 8 | line 9 | line 10"
     assert last_lines(lines[:2]) == "line 1 | line 2"
+
+
+# --- a tool that is a package of npm ---------------------------------------------------------
+
+NPM_SCRIPT = "node_modules/tool/bin/tool.js"
+# Stands for npm: writes down how it was called and what it found in its folder, and leaves the
+# script of the tool where ``npm ci`` would. With FAKE_NPM_FAILS it ends as an npm that failed.
+FAKE_NPM = f"""
+import json, os, sys
+from pathlib import Path
+here = Path.cwd()
+seen = {{"argv": sys.argv[1:], "files": sorted(p.name for p in here.iterdir()),
+        "environ": sorted(os.environ)}}
+Path(os.environ["TEMP"], "fake-npm.json").write_text(json.dumps(seen), encoding="utf-8")
+if (here / "fails").exists() or "fails" in (here / "package.json").read_text("utf-8"):
+    print("npm error the registry said no")
+    sys.exit(1)
+script = here / "{NPM_SCRIPT}"
+script.parent.mkdir(parents=True)
+script.write_text("// the tool", encoding="utf-8")
+"""
+
+
+def npm_manifest(content: bytes) -> Manifest:
+    return manifest_for(content, "npm", NPM_SCRIPT, algorithm="sha512")
+
+
+def lock_for(content: bytes, *, url: str = "https://example.org/tool.tgz") -> str:
+    integrity = "sha512-" + base64.b64encode(hashlib.sha512(content).digest()).decode("ascii")
+    packages = {
+        "": {"name": "forja-tool", "dependencies": {"tool": "1.2.3"}},
+        "node_modules/tool": {"version": "1.2.3", "resolved": url, "integrity": integrity},
+    }
+    return json.dumps({"name": "forja-tool", "lockfileVersion": 3, "packages": packages})
+
+
+@pytest.fixture
+def npm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, ...]:
+    """A fake npm, and the folder the lock files of the npm tools are read from."""
+    script = tmp_path / "fake_npm.py"
+    script.write_text(FAKE_NPM, encoding="utf-8")
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    monkeypatch.setattr(install_module, "_locks", lambda: tmp_path / "locks")
+    return (sys.executable, str(script))
+
+
+def ship(tmp_path: Path, lock: str, package: str = '{"name": "forja-tool"}') -> None:
+    folder = tmp_path / "locks" / "tool"
+    folder.mkdir(parents=True)
+    (folder / "package.json").write_text(package, encoding="utf-8")
+    (folder / "package-lock.json").write_text(lock, encoding="utf-8")
+
+
+def test_an_npm_tool_gets_the_packages_of_its_lock_and_no_script_runs(
+    tmp_path: Path, npm: tuple[str, ...]
+) -> None:
+    content = b"the package of the tool"
+    ship(tmp_path, lock_for(content))
+    root = tmp_path / "tools"
+
+    done = run(npm_manifest(content), "tool", root, target=HERE, fetch=Origin(content), npm=npm)
+
+    assert done.executable == root / "tool" / "1.2.3" / NPM_SCRIPT
+    assert done.executable.is_file()
+    assert (done.directory / MARKER).is_file()
+    seen = json.loads((tmp_path / "fake-npm.json").read_text(encoding="utf-8"))
+    # ``ci`` installs what the lock names and nothing else, and no package runs code of its own
+    assert seen["argv"][:2] == ["ci", "--ignore-scripts"]
+    assert seen["files"] == ["package-lock.json", "package.json"]
+    assert (done.directory / "package-lock.json").read_text(encoding="utf-8") == lock_for(content)
+
+
+def test_a_lock_entry_that_says_no_more_than_where_and_which_is_enough(
+    tmp_path: Path, npm: tuple[str, ...]
+) -> None:
+    content = b"the package of the tool"
+    lock = json.loads(lock_for(content))
+    del lock["packages"]["node_modules/tool"]["version"]
+    ship(tmp_path, json.dumps(lock))
+
+    done = run(
+        npm_manifest(content), "tool", tmp_path / "t", target=HERE, fetch=Origin(content), npm=npm
+    )
+
+    assert done.executable.is_file()
+
+
+def test_npm_runs_without_the_keys_and_tokens_of_the_person(
+    tmp_path: Path, npm: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NPM_TOKEN", "secret")
+    monkeypatch.setenv("GITHUB_TOKEN", "secret")
+    content = b"the package of the tool"
+    ship(tmp_path, lock_for(content))
+
+    run(npm_manifest(content), "tool", tmp_path / "t", target=HERE, fetch=Origin(content), npm=npm)
+
+    seen = json.loads((tmp_path / "fake-npm.json").read_text(encoding="utf-8"))
+    names = {name.upper() for name in seen["environ"]}
+    assert "PATH" in names
+    assert not {"NPM_TOKEN", "GITHUB_TOKEN"} & names
+
+
+@pytest.mark.parametrize(
+    "lock",
+    [
+        lock_for(b"the package of another version"),
+        lock_for(b"the package of the tool", url="https://example.org/other.tgz"),
+        json.dumps({"packages": {"": {}, "node_modules/tool": "not an entry"}}),
+    ],
+)
+def test_a_lock_that_does_not_name_the_artifact_of_the_manifest_installs_nothing(
+    tmp_path: Path, npm: tuple[str, ...], lock: str
+) -> None:
+    content = b"the package of the tool"
+    ship(tmp_path, lock)
+    root = tmp_path / "tools"
+
+    with pytest.raises(InstallError, match="does not name the artifact of the manifest"):
+        run(npm_manifest(content), "tool", root, target=HERE, fetch=Origin(content), npm=npm)
+
+    assert listing(root) == ["tool"]
+    assert not (tmp_path / "fake-npm.json").exists()  # npm never ran
+
+
+@pytest.mark.parametrize("lock", [None, "not json", "[]", '{"packages": 3}'])
+def test_an_npm_tool_without_a_lock_that_can_be_read_installs_nothing(
+    tmp_path: Path, npm: tuple[str, ...], lock: str | None
+) -> None:
+    content = b"the package of the tool"
+    if lock is not None:
+        ship(tmp_path, lock)
+    root = tmp_path / "tools"
+
+    with pytest.raises(InstallError, match="its lock file cannot be read"):
+        run(npm_manifest(content), "tool", root, target=HERE, fetch=Origin(content), npm=npm)
+
+    assert listing(root) == ["tool"]
+
+
+def test_an_npm_that_fails_installs_nothing(tmp_path: Path, npm: tuple[str, ...]) -> None:
+    content = b"the package of the tool"
+    ship(tmp_path, lock_for(content), package='{"name": "fails"}')
+    root = tmp_path / "tools"
+
+    with pytest.raises(InstallError, match=r"npm ci failed: .*the registry said no"):
+        run(npm_manifest(content), "tool", root, target=HERE, fetch=Origin(content), npm=npm)
+
+    assert listing(root) == ["tool"]
+
+
+def test_without_npm_an_npm_tool_is_not_installed(
+    tmp_path: Path, npm: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("shutil.which", lambda _name: None)
+    content = b"the package of the tool"
+    ship(tmp_path, lock_for(content))
+    root = tmp_path / "tools"
+
+    with pytest.raises(InstallError, match="npm was not found: install node first"):
+        run(npm_manifest(content), "tool", root, target=HERE, fetch=Origin(content))
+
+    assert listing(root) == ["tool"]
+
+
+def test_the_npm_of_the_node_the_forja_installed_comes_before_the_one_on_the_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("shutil.which", lambda _name: "/usr/bin/npm")
+    beside = "npm.cmd" if WINDOWS else "npm"
+    content = zip_bytes({"node/node.exe": b"node", f"node/{beside}": b"npm"})
+    text = manifest_for(content, "zip", "node/node.exe").model_dump_json()
+    manifest = Manifest.model_validate_json(text.replace('"tool"', '"node"'))
+
+    assert install_module._npm(manifest, tmp_path, HERE) == ("/usr/bin/npm",)
+
+    done = run(manifest, "node", tmp_path, target=HERE, fetch=Origin(content))
+
+    assert install_module._npm(manifest, tmp_path, HERE) == (str(done.directory / "node" / beside),)
+    # a manifest with no Node at all goes by the PATH
+    assert install_module._npm(manifest_for(content), tmp_path, HERE) == ("/usr/bin/npm",)

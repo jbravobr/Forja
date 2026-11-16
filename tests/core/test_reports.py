@@ -12,6 +12,7 @@ from forja.core.reports import (
     MutationReport,
     ReportFormat,
     ReportSpec,
+    ToolMutant,
     formats_of,
 )
 
@@ -104,6 +105,41 @@ def test_score_counts_timeouts_as_killed_and_leaves_uncovered_out() -> None:
     assert MutationReport((mutant("a.py", 4, MutantStatus.UNCOVERED),)).score is None
 
 
+def test_a_mutant_of_a_tool_needs_a_place_that_holds_and_the_name_of_its_operator() -> None:
+    def made(**changes: object) -> ToolMutant:
+        values: dict[str, object] = {
+            "file": "a.ts",
+            "line": 3,
+            "column": 5,
+            "end_line": 3,
+            "end_column": 9,
+            "operator": "ArithmeticOperator",
+            "replacement": "a - b",
+            "status": MutantStatus.SURVIVED,
+        }
+        return ToolMutant(**{**values, **changes})  # type: ignore[arg-type]
+
+    assert made(line=1, column=1, end_column=1).end_column == 1  # the first place there is
+    assert made(end_line=4, end_column=1).end_line == 4  # ends on a later line, further left
+    assert made(replacement="").replacement == ""  # the code was taken out
+    with pytest.raises(ValueError, match="relative POSIX"):
+        made(file="/a.ts")
+    with pytest.raises(ValueError, match="start at 1"):
+        made(line=0)
+    with pytest.raises(ValueError, match="start at 1"):
+        made(end_line=0)
+    with pytest.raises(ValueError, match="columns start at 1, got 0"):
+        made(column=0)
+    with pytest.raises(ValueError, match="columns start at 1, got 0"):
+        made(end_line=4, end_column=0)
+    with pytest.raises(ValueError, match="ends before it starts"):
+        made(end_column=4)
+    with pytest.raises(ValueError, match="ends before it starts"):
+        made(end_line=2, end_column=20)
+    with pytest.raises(ValueError, match="name of its operator"):
+        made(operator="")
+
+
 def test_a_mutant_needs_its_change_text_and_a_valid_place() -> None:
     with pytest.raises(ValueError, match="text of its change"):
         MutantResult("a.py", 1, "", MutantStatus.KILLED)
@@ -116,13 +152,15 @@ def test_a_mutant_needs_its_change_text_and_a_valid_place() -> None:
 # -- report formats ------------------------------------------------------------------------------
 
 
-def test_every_format_but_the_one_of_the_forja_is_a_coverage_format() -> None:
-    assert set(ReportFormat) - {ReportFormat.TEST_LINES_JSON} == COVERAGE_FORMATS
+def test_every_format_is_of_coverage_of_the_tests_of_each_line_or_of_mutation() -> None:
+    others = {ReportFormat.TEST_LINES_JSON, ReportFormat.MUTATION_ELEMENTS_JSON}
+    assert set(ReportFormat) - others == COVERAGE_FORMATS
     assert formats_of(Operation.COVERAGE) == COVERAGE_FORMATS
     # the tests of each line: the file that says it, or a coverage report for each test
     assert formats_of(Operation.TEST_LINES) == COVERAGE_FORMATS | {ReportFormat.TEST_LINES_JSON}
     assert formats_of(Operation.TEST_LINES) == TEST_LINES_FORMATS
-    assert formats_of(Operation.MUTATION) == frozenset()
+    # the mutants a tool of the language ran
+    assert formats_of(Operation.MUTATION) == {ReportFormat.MUTATION_ELEMENTS_JSON}
     assert formats_of(Operation.TEST) == frozenset()
 
 

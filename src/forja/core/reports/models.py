@@ -123,6 +123,34 @@ class MutantResult:
 
 
 @dataclass(frozen=True)
+class ToolMutant:
+    """One mutant a mutation tool made and ran by itself, as its report gives it: the code from
+    ``line`` and ``column`` to ``end_line`` and ``end_column`` (from one, the end exclusive, the
+    columns in characters) became ``replacement``. ``operator`` is the tool's own name for what
+    made the change."""
+
+    file: str
+    line: int
+    column: int
+    end_line: int
+    end_column: int
+    operator: str
+    replacement: str
+    status: MutantStatus
+
+    def __post_init__(self) -> None:
+        check_relative_path(self.file)
+        _line(self.line)
+        _line(self.end_line)
+        if self.column < 1 or self.end_column < 1:
+            raise ValueError(f"columns start at 1, got {min(self.column, self.end_column)}")
+        if (self.end_line, self.end_column) < (self.line, self.column):
+            raise ValueError("a mutant that ends before it starts")
+        if not self.operator:
+            raise ValueError("a mutant needs the name of its operator")
+
+
+@dataclass(frozen=True)
 class MutationReport:
     mutants: tuple[MutantResult, ...]
 

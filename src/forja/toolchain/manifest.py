@@ -21,7 +21,11 @@ Language = Literal["python", "java", "go", "csharp", "javascript", "typescript"]
 # then relative to that environment.
 # ``nupkg``: a NuGet package, which is a zip; ``executable_path`` is the assembly of a .NET tool,
 # which ``dotnet`` runs.
-ArtifactKind = Literal["zip", "tar.gz", "tar.xz", "wheel", "binary", "nupkg"]
+# ``npm``: the package of a tool that ``node`` runs, as the npm registry serves it. It is installed
+# with the packages it depends on, which are the ones a lock file shipped with the Forja names
+# (``npm/<tool>/package-lock.json``), each with its checksum; ``executable_path`` is the script,
+# inside the folder npm fills.
+ArtifactKind = Literal["zip", "tar.gz", "tar.xz", "wheel", "binary", "nupkg", "npm"]
 Algorithm = Literal["sha256", "sha512"]
 
 DIGEST_LENGTH: dict[Algorithm, int] = {"sha256": 64, "sha512": 128}
@@ -31,6 +35,7 @@ _SUFFIX: dict[str, str] = {
     "tar.xz": ".tar.xz",
     "wheel": ".whl",
     "nupkg": ".nupkg",
+    "npm": ".tgz",
 }
 _NAME = re.compile(r"^[a-z][a-z0-9-]*$")
 _SPDX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+() -]*$")

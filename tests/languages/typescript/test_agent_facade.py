@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.cli.test_facade import run_facade
-from tests.languages.typescript import test_jest_lines as jest
+from tests.languages.typescript import test_jest_mutation as jest
 from tests.languages.typescript import test_mutation as mutation
 from tests.languages.typescript.test_mutation import NPM, link
 

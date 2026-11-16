@@ -5,6 +5,7 @@ import sys
 import threading
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -18,6 +19,7 @@ from forja.mutation.executor import (
     TestVerdict,
     baseline,
     run_mutants,
+    scratch_directory,
 )
 
 CALC = b"def is_pos(x):\n    return x > 0\n\n\ndef spin(x):\n    return x + 1\n"
@@ -906,6 +908,34 @@ def test_the_baseline_of_a_command_is_timed_on_an_unchanged_copy_made_for_it(
     # the copy a worker gets: without the reports at the root
     assert seen == [(tmp_path / "base", 30.0, CALC, False)]
     assert 0.1 < seconds < 5.0
+
+
+def test_the_directory_of_a_run_is_removed_when_the_run_is_over() -> None:
+    with scratch_directory() as name:
+        (Path(name) / "copy").mkdir()
+        assert Path(name).name.startswith("forja-mutants-")
+
+    assert not Path(name).exists()
+
+
+def test_what_cannot_be_removed_of_the_directory_of_a_run_stops_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On Windows a file some program still holds cannot be removed. The verdict is known by
+    then, and is not thrown away for it."""
+
+    def in_use(name: str, **options: Any) -> None:
+        try:
+            raise OSError("the file is in use")
+        except OSError as error:
+            options["onexc"](os.rmdir, name, error)
+
+    with scratch_directory() as name:
+        monkeypatch.setattr("shutil.rmtree", in_use)
+
+    assert Path(name).is_dir()
+    monkeypatch.undo()
+    Path(name).rmdir()
 
 
 def test_a_command_that_does_not_pass_on_the_unchanged_copy_has_no_baseline(

@@ -1,10 +1,9 @@
 """The filter by test, the stop at the first failing test, and the tests of each line: the commands
-the adapter plans for Vitest and Jest, and the output of a filtered run that failed."""
+the adapter plans for Vitest, what Jest keeps of them, and the output of a filtered run that
+failed."""
 
 import re
 from pathlib import Path
-
-import pytest
 
 from forja.checks.mutation import failed_test
 from forja.core.adapters import (
@@ -18,10 +17,7 @@ from forja.core.adapters import (
 )
 from forja.core.reports import ReportFormat, ReportSpec
 from forja.languages.typescript.adapter import (
-    JEST_LINES_REPORTER,
-    JEST_LINES_SETUP,
     JEST_REPORTER,
-    JEST_SEQUENCER,
     TEST_LINES_REPORT,
     VITEST_CONFIG,
     VITEST_LINES,
@@ -71,35 +67,26 @@ def test_the_stop_at_the_first_failure_is_only_asked_for_a_rerun(tmp_path: Path)
     assert "--no-file-parallelism" in answer.argv
 
 
-def test_jest_runs_the_asked_files_in_series_in_the_order_given(tmp_path: Path) -> None:
+def test_jest_has_no_filter_by_test(tmp_path: Path) -> None:
+    """Only the engine that ran the mutants asked for it, and StrykerJS runs the ones of Jest."""
     project = make_project(tmp_path / "p", jest="30")
 
     answer = plan_of(project, tests=ASKED, rerun=True)
 
-    assert isinstance(answer, CommandPlan)
-    assert answer.argv == (
-        *JEST_RUN,
-        "test/a.test.ts",
-        "test/b.test.ts",
-        f"--reporters={JEST_REPORTER}",
-        "-t",
-        "^(?:add\\s+adds|sign\\s+is\\s+one\\s+for\\s+positives)$",
-        "-i",
-        f"--testSequencer={JEST_SEQUENCER}",
-        "--bail",
-    )
-    assert answer.env_set["FORJA_FILE_ORDER"] == "test/a.test.ts,test/b.test.ts"
+    assert answer == NotSupported("test", "filtering the tests is offered with vitest only")
 
 
 def test_a_test_id_without_its_file_is_not_filtered(tmp_path: Path) -> None:
     project = make_project(tmp_path / "p", vitest="5")
 
     assert isinstance(plan_of(project, tests=("adds",)), NotSupported)
+    # the separator alone does not make an id: it needs a file before it and a name after it
+    assert isinstance(plan_of(project, tests=(" > adds",)), NotSupported)
+    assert isinstance(plan_of(project, tests=("test/a.test.ts > ",)), NotSupported)
 
 
-@pytest.mark.parametrize("runner", ["vitest", "jest"])
-def test_a_test_file_named_like_an_option_is_not_filtered(tmp_path: Path, runner: str) -> None:
-    project = make_project(tmp_path / "p", **{runner: "5"})
+def test_a_test_file_named_like_an_option_is_not_filtered(tmp_path: Path) -> None:
+    project = make_project(tmp_path / "p", vitest="5")
 
     answer = plan_of(project, tests=("--outputFile=x.test.ts > adds",))
 
@@ -134,14 +121,8 @@ def test_the_tests_of_each_line_run_once_with_the_pieces_of_the_forja(tmp_path: 
     jest_lines = ADAPTER.plan(Operation.TEST_LINES, OperationRequest(root=jest))
 
     assert isinstance(lines, CommandPlan) and lines.argv == ("n", VITEST_LINES)
-    assert isinstance(jest_lines, CommandPlan)
-    assert jest_lines.argv == (
-        *JEST_RUN,
-        "--coverage",
-        "--coverageReporters=json",
-        "--coverageDirectory=.forja-test-lines/cobertura",
-        f"--setupFilesAfterEnv={JEST_LINES_SETUP}",
-        f"--reporters={JEST_LINES_REPORTER}",
+    assert jest_lines == NotSupported(
+        "test_lines", "the tests of each line are offered with vitest only"
     )
 
 
@@ -164,17 +145,15 @@ def test_a_project_without_a_runner_has_no_tests_of_each_line(tmp_path: Path) ->
 
 
 def test_the_name_pattern_matches_a_name_whose_spaces_differ() -> None:
-    jest = re.compile(_pattern(("add > adds (1) [x.y]",), jest=True))
-    vitest = re.compile(_pattern(("add > adds (1) [x.y]",), jest=False))
+    pattern = re.compile(_pattern(("add > adds (1) [x.y]",)))
 
-    assert jest.match("add  adds (1) [x.y]")
-    assert vitest.match("add > adds (1) [x.y]")
-    assert not jest.match("add adds (1) [xzy]")
+    assert pattern.match("add > adds (1) [x.y]")
+    assert pattern.match("add  >  adds (1) [x.y]")
+    assert not pattern.match("add > adds (1) [xzy]")
 
 
-@pytest.mark.parametrize("name", ["vitest-bail.txt", "jest-bail.txt"])
-def test_the_test_that_failed_in_a_filtered_run_is_found(name: str) -> None:
-    output = ToolOutput(1, FIXTURES / name)
+def test_the_test_that_failed_in_a_filtered_run_is_found() -> None:
+    output = ToolOutput(1, FIXTURES / "vitest-bail.txt")
 
     assert isinstance(ADAPTER.parse(Operation.TEST, output), Parsed)
     assert failed_test(ADAPTER, output, ASKED) == "test/b.test.ts > sign is one for positives"

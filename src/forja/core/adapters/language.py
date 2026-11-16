@@ -118,6 +118,13 @@ class OperationRequest:
     # mutator), and whoever asks still runs the whole command before a survivor counts. Any
     # other adapter plans the same command
     mutated: str | None = None
+    # mutation: the lines whose mutants the tool of the language makes and runs, as runs of lines
+    # ``(file, first, last)`` of repository-relative files. Nothing outside them is mutated
+    lines: tuple[tuple[str, int, int], ...] = ()
+    # mutation: a directory outside the repository for what the tool keeps while it runs
+    scratch: Path | None = None
+    # mutation: how many test runs the tool may have going at once; ``None`` leaves it to the tool
+    workers: int | None = None
 
 
 # What a new project may be called: lower-case words joined by hyphens. Every language derives its

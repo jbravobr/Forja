@@ -43,7 +43,7 @@ nota = mortos / (mortos + sobreviventes)
 
 Um mutante que estoura o tempo conta como morto, desde que a máquina não seja a causa (veja "Quando roda"). Um mutante em linha que nenhum teste executa não roda e fica fora da nota; num comando que ocupa várias linhas, basta que o relatório de cobertura marque a linha do mutante ou a linha onde o comando começa. Se nenhum mutante rodou, não há nota e o gate passa. Uma nota abaixo de `min_score` reprova.
 
-Em Go não há nota. O gate segue o método que o Google descreve: um mutante por linha da mudança, nenhum em código árido, e cada mutante vivo é um achado (veja "Go: o método do Google"). As outras linguagens passam a esse método quando a mutação delas for feita pela ferramenta de cada uma; até lá valem a nota e as regras desta página.
+Em Go não há nota. O gate segue o método que o Google descreve: um mutante por linha da mudança, nenhum em código árido, e cada mutante vivo é um achado (veja "Go: o método do Google"). Em projeto de JavaScript ou TypeScript que roda Jest vale o mesmo método, e quem faz e roda os mutantes é o StrykerJS (veja "JavaScript e TypeScript com Jest: o StrykerJS"). As outras pilhas passam a esse método quando a mutação delas for feita pela ferramenta de cada uma; até lá valem a nota e as regras desta página.
 
 ### Que alterações a Forja faz
 
@@ -108,7 +108,8 @@ Como a Forja sabe os testes de cada linha, em cada pilha:
 | Java (Maven e Gradle, JUnit 5) | de uma execução própria, com o JaCoCo e um ouvinte do JUnit que a Forja põe na execução | o método (um caso de teste parametrizado não é escolhível) | classes e métodos na ordem pedida | uma extensão do JUnit que a Forja põe na execução |
 | C# (xUnit) | de uma execução própria com o `dotnet-coverage`, um instantâneo por teste | o caso | a pedida dentro da classe | `stopOnFail` do xUnit |
 | TypeScript e JavaScript (Vitest) | de uma execução própria, com a cobertura do V8 tirada a cada teste | o caso | os arquivos na ordem pedida; dentro do arquivo, a de definição | `--bail=1` |
-| TypeScript e JavaScript (Jest) | de uma execução própria, com os contadores do Istanbul lidos a cada teste | o caso | os arquivos na ordem pedida; dentro do arquivo, a de definição | `--bail`, que vale por arquivo |
+
+Projeto de JavaScript ou TypeScript com Jest não está na tabela: os mutantes dele são do StrykerJS, que escolhe os testes de cada mutante sozinho, e a chave `line_tests` não muda nada ali.
 
 Nada do projeto é alterado. O que a Forja acrescenta entra pela linha de comando, por variável de ambiente ou por arquivo dela, fora do projeto. O que a execução própria grava fica em `.forja-test-lines/`, na pasta do projeto, e é apagado depois de lido.
 
@@ -134,7 +135,7 @@ O comando de testes dos mutantes é o do adaptador da linguagem. Em projeto Mave
 
 ### Mutação incremental
 
-Esta seção vale para Python, Java, C#, JavaScript e TypeScript. Em Go só entram as linhas da mudança (veja "Go: o método do Google").
+Esta seção vale para Python, Java, C# e para JavaScript e TypeScript com Vitest. Em Go, e em JavaScript e TypeScript com Jest, só entram as linhas da mudança (veja "Go: o método do Google").
 
 A Forja não muta o projeto todo, só o que a tentativa tocou. Entram:
 
@@ -228,15 +229,84 @@ Os achados são cobrados uma vez por tarefa. Cobrar sempre travaria a tarefa num
 
 O resumo mostra cada mutante que ficou vivo com o motivo dado, ou diz que o autor de testes não respondeu. É a leitura dessa lista que mostra que regra de código árido falta.
 
+### JavaScript e TypeScript com Jest: o StrykerJS
+
+Num projeto de JavaScript ou TypeScript cujos testes rodam com Jest, quem faz e roda os mutantes é o StrykerJS 10.1.1, com o executor de Jest dele. A Forja o instala na pasta dela (`forja instalar`). O projeto não precisa depender do StrykerJS, e nada é gravado nele: nem pacote, nem arquivo de configuração, nem relatório.
+
+O método e o veredito são os de Go: só as linhas da tentativa, nenhum achado em código árido, um por linha e sete por arquivo, sem nota, achado cobrado uma vez por tarefa e a resposta "não é útil". Projeto com Vitest (ou com Vitest e Jest juntos, em que os testes rodam com o Vitest) continua com a nota e as regras do começo desta página.
+
+**Como roda.**
+
+1. A Forja mede a cobertura e aplica a regra da linha sem teste, como nas outras linguagens.
+2. A Forja faz uma cópia da cópia de trabalho da tentativa numa pasta temporária, com os pacotes instalados ligados nela, e roda o StrykerJS dentro dessa cópia. A configuração é a da Forja (`stryker_forja.config.mjs`, que fica dentro da Forja), e as linhas da tentativa vão como faixas `arquivo:primeira-última`, uma por sequência de linhas seguidas.
+3. O StrykerJS roda os testes uma vez sem mutante, anotando que testes executam cada mutante, e depois roda cada mutante só com os testes dele. Todos os mutantes entram no código de uma vez e um é ligado por execução, sem compilar de novo.
+4. A Forja lê o relatório do StrykerJS e apaga a cópia.
+
+O StrykerJS altera os arquivos da cópia e os restaura ao fim. A cópia de trabalho da tentativa e o repositório não são tocados.
+
+**Quais mutantes rodam e quais aparecem.** O StrykerJS faz todo mutante que cabe inteiro numa faixa de linhas da tentativa, e pode fazer vários na mesma linha. A Forja não escolhe o que roda; escolhe o que mostra. Dos mutantes vivos, tirados os de código árido, aparecem um por linha e sete por arquivo, pelo mesmo sorteio de Go.
+
+Conta como vivo o mutante com que todos os testes passaram (`survived`) e o mutante que nenhum teste executa (`uncovered`). O segundo caso só acontece em linha que algum teste executa, porque a linha sem teste já reprovou antes: é, por exemplo, o lado direito de um `a || b` que nunca chega a ser avaliado.
+
+As famílias são as cinco do Google. O que o StrykerJS tem além delas fica desligado.
+
+| Família | Mutadores do StrykerJS | Exemplos |
+| --- | --- | --- |
+| AOR | `ArithmeticOperator`, `AssignmentOperator` | `a + b` por `a - b`, `a * b` por `a / b`, `a += b` por `a -= b` |
+| ROR | `EqualityOperator`, `ConditionalExpression` | `a < b` por `a <= b` e por `a >= b`, `a === b` por `a !== b`; a condição de um `if` por `true` e por `false` |
+| LCR | `LogicalOperator`, `AssignmentOperator` em `&&=`, `\|\|=` e `??=` | `a && b` por `a \|\| b`, `a ?? b` por `a && b` |
+| UOI | `BooleanLiteral`, `UnaryOperator`, `UpdateOperator` | `true` por `false`, `!a` por `a`, `-a` por `+a`, `a++` por `a--` |
+| SBR | `BlockStatement`, `CallExpression`, `ConditionalExpression` num `case` | um bloco por `{}`; o comando que é só uma chamada, removido; `throw new Erro(...)`, removido; os comandos de um `case`, removidos |
+
+Desligados: `StringLiteral`, `ArrayDeclaration`, `ObjectLiteral`, `Regex`, `MethodExpression`, `OptionalChaining` e `ArrowFunction`.
+
+**O que o StrykerJS não faz, diante do método.**
+
+- Na remoção de comando, ele só tira bloco, chamada e `throw new`. Uma atribuição, um `x++` e um `if` inteiro não saem. A chamada só é removida quando não há outro mutante dentro dela.
+- Um mutante só é feito se cabe inteiro nas linhas da tentativa. Um bloco só é esvaziado quando todas as linhas dele são da tentativa; em Go basta a linha em que ele começa.
+- Um arquivo cujo nome tem `*`, `?`, `[`, `]`, `{`, `}`, `!`, `+(` ou `@(` é lido pelo StrykerJS como padrão, e ele recusa padrão com faixa de linhas. O gate fica inconclusivo. É o caso de `app/[id]/page.ts`, das rotas do Next.js.
+- O limite de tempo de cada mutante é do StrykerJS: dez vezes o tempo que os testes dele levam sem mutante, mais 5 segundos. O mutante que estoura conta como morto. A conferência de máquina ocupada, que a Forja faz onde roda os mutantes, não existe aqui.
+
+**Código árido.** As regras são as do artigo, na forma de JavaScript e TypeScript. Um mutante vivo em código árido não vira achado.
+
+| Árido em JavaScript e TypeScript | Exemplo |
+| --- | --- |
+| linha de log e saída padrão: qualquer chamada a `console`; chamada a uma variável ou campo de nome `log` ou `logger`, quando o nome do que é chamado começa por `log`, `debug`, `info`, `warn`, `error` ou `trace`; `process.stdout.write` e `process.stderr.write` | `console.log("soma", a + b)`, `this.logger.info(...)`, `logger.errorOnce(...)` |
+| `assert` | `assert(a > b)`, `assert.equal(a, b)` |
+| espaço de nomes do Closure | `goog.require(...)`, `goog.provide(...)`, `goog.module(...)`, `module.register(...)` |
+| tempo: os argumentos de `setTimeout` e de `setInterval`, e o comando que só inicia o temporizador | `setTimeout(tique, n * 1000)` |
+| texto de erro: os argumentos de `new` de algo cujo nome termina em `Error` ou `Exception`. O texto não muda; o `throw` pode sair | `throw new RangeError("fora: " + n)` |
+| valor padrão de parâmetro | `function f(a, ligado = false)` |
+| definição de campo de classe | `class A { ligado = true; }` |
+| consulta a cache | `if (cache.has(k)) return cache.get(k);` e `if (k in cache) return cache[k];`, inteiros |
+| conferência de módulo principal | `if (require.main === module) { ... }`, inteiro |
+| comando composto só com código árido | um `if`, laço, `switch`, `case` ou `try` cujo corpo só tem código árido é árido inteiro, com a condição; vale para o corpo vazio. O `break` que fecha um `case` não conta |
+| corpo de função | o corpo de uma função, de um método ou de uma função seta não é esvaziado |
+
+Uma alteração fica de fora mesmo em código que não é árido: comparar `.length` ou `.size` com `0` nunca vira uma comparação sempre verdadeira ou nunca verdadeira (`xs.length > 0` não vira `xs.length >= 0`).
+
+O que não é árido:
+
+- outra chamada a algo de nome `log` (`log.append(...)`) e um método `log` de outra coisa (`razao.log(...)`);
+- a função escrita dentro de código árido: em `console.log(xs.map((x) => x + 1))`, o `x + 1` é código como outro qualquer, e o mesmo vale para a função passada a `setTimeout` e para a função que é o valor de um campo de classe;
+- `relogio.setTimeout(...)`: só o `setTimeout` e o `setInterval` globais são temporizadores;
+- a condição de um `if` cujo corpo faz alguma coisa além de registrar.
+
+As regras são por nome, sem resolver tipos nem importações, como em Go. O StrykerJS não faz mutante em importação nem em tipo, e nunca troca `==` por `===`: as regras do artigo para esses três casos já valem por ele.
+
+**O veredito.** É o de Go, com os mesmos textos de achado: `change not noticed (survived): a - b -> a + b`, `delete <comando>`, `empty the block`. Para o mutante que nenhum teste executa, o texto é `change not noticed (uncovered): ...`. Não há nota, e `thresholds.typescript.min_score` não tem efeito num projeto com Jest.
+
+**Sem o StrykerJS.** Se ele não está instalado, o gate fica inconclusivo: nada mais roda os mutantes de um projeto com Jest. `forja instalar` o instala quando o repositório tem JavaScript ou TypeScript. Um `stryker` que você tenha instalado por conta própria não é usado: a Forja roda a versão do manifesto dela, que tem o executor de Jest ao lado.
+
 ### Chaves
 
 | Chave | Tipo | Padrão | Efeito |
 | --- | --- | --- | --- |
 | `mode` | `blocking` ou `observation` | `observation` | `blocking` exige `promotion` |
 | `on_inconclusive` | `block` ou `premise` | `premise` | o que fazer quando a medição não pôde ser feita |
-| `thresholds.<linguagem>.min_score` | número maior que `0` e até `1` | `0.80`; `0.70` para `python` | nota mínima. Valor fora dessa faixa é ignorado e vale o padrão. Não vale para `go`, que não tem nota. |
-| `limits.workers` | inteiro maior que `0` | o número de processadores | quantos mutantes rodam em paralelo, no máximo. Cada trabalhador usa uma cópia do projeto, e nunca há mais trabalhadores que mutantes a rodar. Valor que não é inteiro positivo é ignorado. |
-| `limits.line_tests` | inteiro | `0` (desligado) | `1` ou mais liga "Os testes da linha primeiro". Não muda veredito, só o tempo. |
+| `thresholds.<linguagem>.min_score` | número maior que `0` e até `1` | `0.80`; `0.70` para `python` | nota mínima. Valor fora dessa faixa é ignorado e vale o padrão. Não vale para `go` nem para projeto de JavaScript ou TypeScript com Jest, que não têm nota. |
+| `limits.workers` | inteiro maior que `0` | o número de processadores | quantos mutantes rodam em paralelo, no máximo. Cada trabalhador usa uma cópia do projeto, e nunca há mais trabalhadores que mutantes a rodar. Valor que não é inteiro positivo é ignorado. Com o StrykerJS, é o número de executores de teste dele; sem a chave, o StrykerJS decide (um a menos que o número de processadores, ou todos quando são até quatro). |
+| `limits.line_tests` | inteiro | `0` (desligado) | `1` ou mais liga "Os testes da linha primeiro". Não muda veredito, só o tempo. Sem efeito em projeto com Jest. |
 
 O padrão menor de Python existe porque a mutação nessa linguagem é mais lenta e mais frágil.
 
@@ -271,11 +341,11 @@ Se a tentativa acrescenta uma linha com ponto de mutação que nenhum teste exec
 no test runs this new line; a test for it is needed before mutation
 ```
 
-Em observação, o achado só aparece no relatório. Em bloqueio, a tentativa volta ao agente com a lista de linhas. Em Go a regra é a mesma, e vale também para linha de código árido.
+Em observação, o achado só aparece no relatório. Em bloqueio, a tentativa volta ao agente com a lista de linhas. Em Go e em projeto com Jest a regra é a mesma, e vale também para linha de código árido.
 
 ### Quando a nota fica abaixo do limite
 
-Em Go não há nota; o que acontece com um mutante vivo está em "Go: o método do Google". Nas outras linguagens, o resultado é reprovado, com:
+Em Go e em projeto de JavaScript ou TypeScript com Jest não há nota; o que acontece com um mutante vivo está em "Go: o método do Google". Nas outras pilhas, o resultado é reprovado, com:
 
 - um achado `the tests do not notice enough changes to the new code`, com a nota medida (duas casas) e o limite;
 - um achado por mutante sobrevivente, no formato `change not noticed (survived): <original> -> <mutante>`, com arquivo e linha.
@@ -291,6 +361,11 @@ A lista de sobreviventes diz ao agente que teste falta: cada linha é uma mudan�
 | um mutante estoura o tempo e os testes da cópia sem alteração também não terminam nesse tempo | `mutation: the tests could not run (the unchanged copy no longer passes in the time a mutant is given: the machine is too busy to tell a slow mutant from one that never ends)` |
 | um mutante estoura o tempo e os testes da cópia sem alteração passam a falhar | `mutation: the tests do not pass on the unchanged copy` |
 | a ferramenta de cobertura não executa, termina com erro ou não escreve o relatório | `coverage: ...` |
+| projeto com Jest, e o StrykerJS não está instalado | `mutation: stryker-js cannot run (StrykerJS is not installed (forja instalar))` |
+| projeto com Jest, e a tentativa mexeu num arquivo cujo nome o StrykerJS lê como padrão | `mutation: stryker-js cannot run (a file whose name StrykerJS would read as a pattern)` |
+| o StrykerJS termina com erro (os testes falham sem mutante, por exemplo) | `mutation: stryker-js ended with <código>` |
+| o StrykerJS não termina em uma hora | `mutation: <programa> timed out`, com o `node` que o roda |
+| o relatório do StrykerJS não foi escrito ou não pôde ser lido | `mutation: the report of stryker-js cannot be read (<motivo>)` |
 | a linguagem não tem cobertura disponível | não aplicável |
 
 Em `observation`, o inconclusivo só aparece no relatório. Em `blocking`, `on_inconclusive` decide entre bloquear a tarefa (`block`) e seguir declarando a lacuna (`premise`).

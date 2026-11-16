@@ -45,6 +45,8 @@ class ScopedAdapter:
         # only some adapters answer this; the check asks with getattr, so absent must stay absent
         if callable(getattr(adapter, "owns_test", None)):
             self.owns_test = self._owns_test
+        if callable(getattr(adapter, "mutation_tool", None)):
+            self.mutation_tool = self._mutation_tool
 
     # -- what the adapter is -------------------------------------------------------------------
 
@@ -117,6 +119,11 @@ class ScopedAdapter:
             test_files=kept["test_files"],
             changed_files=kept["changed_files"],
             mutated=None if request.mutated is None else self.local(request.mutated),
+            lines=tuple(
+                (self.local(file), first, last)
+                for file, first, last in request.lines
+                if self.holds(file)
+            ),
         )
         plan = self._adapter.plan(operation, local)
         if isinstance(plan, NotSupported):
@@ -171,6 +178,11 @@ class ScopedAdapter:
             source_roots=tuple(self.repository(root) for root in spec.source_roots),
             index=None if spec.index is None else self.repository(spec.index),
         )
+
+    def _mutation_tool(self, root: Path) -> str | None:
+        tool = self._adapter.mutation_tool  # type: ignore[attr-defined]
+        found: str | None = tool(self.directory(root))
+        return found
 
     def _owns_test(self, test_id: str, path: str, text: str) -> bool:
         owns = self._adapter.owns_test  # type: ignore[attr-defined]

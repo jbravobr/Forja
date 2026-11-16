@@ -6,13 +6,20 @@ project installed in its own ``node_modules``, started through ``node``: Forja i
 them. A tool the project does not depend on makes its operations not supported, and nothing
 pretends otherwise.
 
+The mutants are another matter. In a project that runs Jest they are made and run by StrykerJS,
+which the Forja installs in its own folder and no project has to depend on: it is handed the
+lines of the attempt and a configuration that is the Forja's (``stryker_forja.config.mjs``), and
+the project is left as it was. In a project that runs Vitest the engine of the Forja still runs
+them.
+
 A project without ``tsconfig.json`` is plain JavaScript. It has no compiler, and its build is the
 syntax check of Node itself, file by file (``js_syntax.cjs``), as ``compileall`` is Python's.
 """
 
 import json
+import os
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from forja.core.adapters import (
@@ -33,7 +40,7 @@ from forja.core.adapters import (
     VersionProbe,
 )
 from forja.core.adapters.common import fits_command_line
-from forja.core.reports import TEST_LINES_DIRECTORY, ReportFormat, ReportSpec
+from forja.core.reports import MUTATION_DIRECTORY, TEST_LINES_DIRECTORY, ReportFormat, ReportSpec
 from forja.languages.typescript import parsers
 from forja.languages.typescript.manifest import declared_dependencies
 from forja.languages.typescript.template import template
@@ -67,9 +74,11 @@ COVERAGE_REPORT = f"{COVERAGE_DIRECTORY}/coverage-final.json"
 TEST_LINES_REPORT = f"{TEST_LINES_DIRECTORY}/linhas.json"
 ESLINT_FORMATTER = str(Path(__file__).with_name("eslint_formatter.cjs"))
 JEST_REPORTER = str(Path(__file__).with_name("jest_reporter.cjs"))
-JEST_SEQUENCER = str(Path(__file__).with_name("jest_sequencer.cjs"))
-JEST_LINES_SETUP = str(Path(__file__).with_name("jest_linhas_setup.cjs"))
-JEST_LINES_REPORTER = str(Path(__file__).with_name("jest_linhas_reporter.cjs"))
+STRYKER_CONFIG = str(Path(__file__).with_name("stryker_forja.config.mjs"))
+MUTATION_REPORT = f"{MUTATION_DIRECTORY}/mutation.json"
+MUTATION_TOOL = "stryker-js"  # the name the manifest of tools gives it
+# where the script of StrykerJS is, inside the folder of its packages
+_STRYKER_SCRIPT = ("@stryker-mutator", "core", "bin", "stryker.js")
 JS_SYNTAX = str(Path(__file__).with_name("js_syntax.cjs"))
 VITEST_CONFIG = str(Path(__file__).with_name("vitest_forja.config.mjs"))
 VITEST_LINES = str(Path(__file__).with_name("vitest_linhas.mjs"))
@@ -90,6 +99,15 @@ _SKIPPED_DIRECTORIES = frozenset({"node_modules", "dist", "build", "coverage"})
 # between a test's file and its name, in the ids of the TAP reports
 _TEST_SEPARATOR = " > "
 _REGEX_SPECIAL = re.compile(r"[.*+?^${}()|\[\]\\]")
+# What makes StrykerJS read the name of a file as a pattern, which it refuses beside a run of
+# lines (and an escaped name matches no file at all). A parenthesis alone does not: only after
+# one of the signs of an extended pattern.
+_GLOB_CHARACTERS = frozenset("*?[]{}!")
+_GLOB_GROUPS = ("+(", "@(")
+
+
+def _reads_as_pattern(file: str) -> bool:
+    return bool(set(file) & _GLOB_CHARACTERS) or any(group in file for group in _GLOB_GROUPS)
 
 
 def _dependencies(root: Path) -> frozenset[str]:
@@ -116,20 +134,32 @@ def is_project(root: Path) -> bool:
     return (root / TSCONFIG).is_file() or bool(_dependencies(root) & RUNNERS)
 
 
+def find_stryker(environ: Mapping[str, str] | None = None) -> str | None:
+    """The script of the StrykerJS the Forja installed, or ``None`` when there is none. The folder
+    of the script is on the PATH the Forja hands its children, as the folder of every tool it
+    installs. A ``stryker`` the user installed is not looked for: it may be of another version,
+    and have no runner of Jest beside it."""
+    path = (environ or {}).get("PATH")
+    for directory in (os.environ.get("PATH", "") if path is None else path).split(os.pathsep):
+        script = Path(directory) / _STRYKER_SCRIPT[-1]
+        # as ``locate_in_path``, never a folder that is not named whole
+        if os.path.isabs(directory) and script.parts[-4:] == _STRYKER_SCRIPT and script.is_file():
+            return str(script)
+    return None
+
+
 def _split_test_id(test_id: str) -> tuple[str, str] | None:
     """The file and the name of a test id (``file > describe > test``); ``None`` without a file."""
     file, separator, name = test_id.partition(_TEST_SEPARATOR)
     return (file, name) if separator and file and name else None
 
 
-def _pattern(names: Sequence[str], *, jest: bool) -> str:
-    """An anchored regular expression for the names. Jest matches the names joined by spaces, and
-    a reporter may have collapsed the whitespace of a name, so every run of spaces matches any run
-    of spaces."""
+def _pattern(names: Sequence[str]) -> str:
+    """An anchored regular expression for the names. A reporter may have collapsed the whitespace
+    of a name, so every run of spaces matches any run of spaces."""
     alternatives = []
     for name in names:
-        text = name.replace(_TEST_SEPARATOR, " ") if jest else name
-        parts = [_REGEX_SPECIAL.sub(r"\\\g<0>", part) for part in re.split(r"\s+", text)]
+        parts = [_REGEX_SPECIAL.sub(r"\\\g<0>", part) for part in re.split(r"\s+", name)]
         alternatives.append(r"\s+".join(parts))
     return "^(?:" + "|".join(alternatives) + ")$"
 
@@ -155,8 +185,20 @@ class TypeScriptAdapter:
         }
     )
 
-    def __init__(self, *, node: tuple[str, ...] = ("node",)) -> None:
+    def __init__(self, *, node: tuple[str, ...] = ("node",), stryker: str | None = None) -> None:
         self._node = node
+        self._stryker = stryker
+        # the mutants need StrykerJS: without it the adapter does not offer to run them
+        if stryker is not None:
+            self.capabilities = type(self).capabilities | {LanguageCapability.MUTATION}
+
+    def mutation_tool(self, root: Path) -> str | None:
+        """The tool that makes and runs the mutants of the project at ``root``, by the name the
+        manifest of tools gives it; ``None`` where the engine of the Forja runs them. StrykerJS
+        for a project that runs Jest, whether it is installed or not: without it nothing else
+        runs those mutants."""
+        dependencies = _dependencies(root)
+        return MUTATION_TOOL if "jest" in dependencies and "vitest" not in dependencies else None
 
     # -- finding and classifying ---------------------------------------------------------------
 
@@ -208,6 +250,10 @@ class TypeScriptAdapter:
                 return self._info("tsc", TSC, node)
             case Operation.TEST | Operation.COVERAGE | Operation.TEST_LINES:
                 return ToolInfo("vitest or jest", node, "node", node)
+            case Operation.MUTATION if self._stryker is not None:
+                version = (*self._node, self._stryker, "--version")
+                probe = VersionProbe(self._plan(here, version), _VERSION)
+                return ToolInfo(MUTATION_TOOL, probe, "node", node)
         return NotSupported(operation.value, "the JavaScript adapter does not offer it")
 
     def _info(self, name: str, script: str, node: VersionProbe) -> ToolInfo:
@@ -246,6 +292,8 @@ class TypeScriptAdapter:
                 if isinstance(lines, NotSupported):
                     return lines
                 argv = lines
+            case Operation.MUTATION:
+                return self._mutation(request)
             case Operation.FORMAT | Operation.LINT | Operation.LINT_FIX | Operation.BUILD:
                 return NotSupported(operation.value, "the project does not depend on that tool")
             case _:
@@ -288,6 +336,10 @@ class TypeScriptAdapter:
         """The tests asked for, in series, one file's tests after another in the order of the ids.
         The name pattern also takes a same-named test of another file asked for: a superset of the
         tests asked, never a subset."""
+        if "vitest" not in dependencies:
+            # the tests of a line were only ever asked for by the engine that ran the mutants,
+            # and the mutants of a project of Jest are run by StrykerJS, which chooses them itself
+            return NotSupported("test", "filtering the tests is offered with vitest only")
         split = [_split_test_id(test) for test in tests]
         if any(part is None for part in split):
             return NotSupported("test", "a test id without its file")
@@ -297,35 +349,19 @@ class TypeScriptAdapter:
         if any(file.startswith("-") for file in files):
             # the files go as arguments: one named like an option would be read as one
             return NotSupported("test", "a test file named like an option")
-        if "vitest" in dependencies:
-            stop = ("--bail=1",) if rerun else ()
-            argv = (
-                *self._node,
-                VITEST,
-                "run",
-                *files,
-                "-t",
-                _pattern(names, jest=False),
-                "--reporter=tap-flat",
-                "--no-file-parallelism",
-                f"--config={VITEST_CONFIG}",
-                *stop,
-            )
-        elif "jest" in dependencies:
-            stop = ("--bail",) if rerun else ()
-            argv = (
-                *self._node,
-                JEST,
-                *files,
-                f"--reporters={JEST_REPORTER}",
-                "-t",
-                _pattern(names, jest=True),
-                "-i",
-                f"--testSequencer={JEST_SEQUENCER}",
-                *stop,
-            )
-        else:
-            return NotSupported("test", "the project depends on neither vitest nor jest")
+        stop = ("--bail=1",) if rerun else ()
+        argv = (
+            *self._node,
+            VITEST,
+            "run",
+            *files,
+            "-t",
+            _pattern(names),
+            "--reporter=tap-flat",
+            "--no-file-parallelism",
+            f"--config={VITEST_CONFIG}",
+            *stop,
+        )
         if not fits_command_line(argv):
             return NotSupported("test", "more tests than fit in one command")
         return self._plan(root, argv, config_files=CONFIG_FILES, order=",".join(files))
@@ -333,23 +369,39 @@ class TypeScriptAdapter:
     def _test_lines(self, dependencies: frozenset[str]) -> tuple[str, ...] | NotSupported:
         if "vitest" in dependencies:
             return (*self._node, VITEST_LINES)
-        if "jest" in dependencies:
-            return (
-                *self._node,
-                JEST,
-                "--coverage",
-                "--coverageReporters=json",
-                f"--coverageDirectory={TEST_LINES_DIRECTORY}/cobertura",
-                f"--setupFilesAfterEnv={JEST_LINES_SETUP}",
-                f"--reporters={JEST_LINES_REPORTER}",
-            )
-        return NotSupported("test_lines", "the project depends on neither vitest nor jest")
+        return NotSupported("test_lines", "the tests of each line are offered with vitest only")
+
+    def _mutation(self, request: OperationRequest) -> CommandPlan | NotSupported:
+        """StrykerJS in the directory of the project, which whoever runs it has made a copy for:
+        the files are changed where they are and put back when it ends. With ``lines``, only the
+        mutants inside them are made; without, the ones of the files StrykerJS takes for the code
+        of a project."""
+        if request.incremental:
+            return NotSupported("mutation", "no incremental mutation")
+        if self.mutation_tool(request.root) is None:
+            return NotSupported("mutation", "no tool runs the mutants of this project")
+        if self._stryker is None:
+            return NotSupported("mutation", "StrykerJS is not installed (forja instalar)")
+        if any(_reads_as_pattern(file) for file, _, _ in request.lines):
+            return NotSupported("mutation", "a file whose name StrykerJS would read as a pattern")
+        env = {"FORJA_MUTATION_REPORT": MUTATION_REPORT}
+        if request.lines:
+            mutate = [f"{file}:{first}-{last}" for file, first, last in request.lines]
+            env["FORJA_MUTATE"] = json.dumps(mutate)
+        if request.scratch is not None:
+            env["FORJA_MUTATION_SCRATCH"] = str(request.scratch)
+        if request.workers is not None:
+            env["FORJA_MUTATION_WORKERS"] = str(request.workers)
+        argv = (*self._node, self._stryker, "run", STRYKER_CONFIG)
+        return self._plan(request.root, argv, config_files=CONFIG_FILES, extra=env)
 
     def report(self, operation: Operation) -> ReportSpec | NotSupported:
         if operation is Operation.COVERAGE:
             return ReportSpec(ReportFormat.ISTANBUL_JSON, COVERAGE_REPORT)
         if operation is Operation.TEST_LINES:
             return ReportSpec(ReportFormat.TEST_LINES_JSON, TEST_LINES_REPORT)
+        if operation is Operation.MUTATION and self._stryker is not None:
+            return ReportSpec(ReportFormat.MUTATION_ELEMENTS_JSON, MUTATION_REPORT)
         return NotSupported(operation.value, "the JavaScript adapter writes no such report")
 
     @staticmethod
@@ -358,8 +410,9 @@ class TypeScriptAdapter:
         argv: tuple[str, ...],
         config_files: tuple[str, ...] = (),
         order: str | None = None,
+        extra: Mapping[str, str] | None = None,
     ) -> CommandPlan:
-        env: dict[str, str] = {"NO_COLOR": "1"}
+        env: dict[str, str] = {"NO_COLOR": "1", **(extra or {})}
         if order is not None:
             env["FORJA_FILE_ORDER"] = order  # read by the sequencers, which order the files
         return CommandPlan(

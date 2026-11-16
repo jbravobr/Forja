@@ -70,6 +70,11 @@ class Arid:
         around it is, or the language never takes it out."""
         return self._rules.removal(node) or self.arid(node) or self._inside_arid(node)
 
+    def spares(self, node: Node) -> bool:
+        """Whether a change to the whole of ``node`` is left out, whatever the change is: for the
+        mutant a tool of the language made by itself, which the Forja only hears of afterwards."""
+        return self._rules.expression(node) or self.keeps(node)
+
     def _inside_arid(self, node: Node) -> bool:
         """Whether a node around ``node`` is arid. The walk stops at a function written inside an
         expression: a function handed to a log line is not a log line, and its code is changed
@@ -303,4 +308,223 @@ class GoRules:
         return False
 
 
-RULES: dict[str, Rules] = {"go": GoRules()}
+# -- JavaScript and TypeScript -------------------------------------------------------------------
+
+SCRIPT_FUNCTIONS = frozenset(
+    {
+        "function_declaration",
+        "generator_function_declaration",
+        "method_definition",
+        "arrow_function",
+        "function_expression",
+        "generator_function",
+    }
+)
+SCRIPT_LOOPS = frozenset({"for_statement", "for_in_statement", "while_statement", "do_statement"})
+SCRIPT_CASES = frozenset({"switch_case", "switch_default"})
+SCRIPT_CLAUSES = frozenset({"else_clause", "catch_clause", "finally_clause"})
+# a variable or a field named after the log it writes to, and what writes a line of it, by how
+# its name starts (``info``, ``warning``, ``errorOnce``). As in Go, the name of the method alone
+# says nothing: ``ledger.log(...)`` may be what the code is for
+SCRIPT_LOGGERS = frozenset({"log", "logger"})
+SCRIPT_LOG_LINES = ("log", "debug", "info", "warn", "error", "trace")
+SCRIPT_OUTPUTS = frozenset({"process.stdout", "process.stderr"})  # what ``print`` is in Python
+# the namespaces of Closure, which the appendix names for JavaScript
+SCRIPT_NAMESPACES = frozenset(
+    {("goog", "require"), ("goog", "provide"), ("goog", "module"), ("module", "register")}
+)
+SCRIPT_TIMERS = frozenset({"setTimeout", "setInterval"})
+SCRIPT_ERRORS = ("Error", "Exception")  # how the name of what makes an error ends
+SCRIPT_FIELDS = frozenset({"public_field_definition", "field_definition"})
+SCRIPT_PARAMETERS = frozenset({"required_parameter", "optional_parameter"})
+SCRIPT_WRAPPERS = frozenset({"await_expression", "parenthesized_expression"})
+SCRIPT_LENGTHS = frozenset({"length", "size"})  # never below zero, as ``len`` in Go
+
+
+def _script_callee(call: Node | None) -> tuple[str, str]:
+    """Who is called, as ``(owner, name)``: ``("console", "log")``, ``("this.logger", "info")``,
+    ``("", "setTimeout")``. The owner is the whole text the method is called on. Empty names for
+    what is no call of a name."""
+    function = _child(call, "function")
+    if function is None:
+        return "", ""
+    if function.type == "identifier":
+        return "", _text(function)
+    if function.type != "member_expression":
+        return "", ""
+    return _text(_child(function, "object")), _text(_child(function, "property"))
+
+
+def _script_arid_call(owner: str, name: str) -> bool:
+    """A call nothing a unit test looks at depends on: a line of a log or of the console, what
+    is written to the standard output, a namespace of Closure, an ``assert``."""
+    last = owner.rpartition(".")[2]
+    if owner == "console" or owner == "assert" or (owner, name) == ("", "assert"):
+        return True
+    if last.lower() in SCRIPT_LOGGERS:
+        return name.lower().startswith(SCRIPT_LOG_LINES)
+    return (owner in SCRIPT_OUTPUTS and name == "write") or (owner, name) in SCRIPT_NAMESPACES
+
+
+def _script_timer(owner: str, name: str) -> bool:
+    return owner == "" and name in SCRIPT_TIMERS
+
+
+def _script_call_of(statement: Node) -> Node | None:
+    """The call a statement is, and nothing else (awaited or in parentheses, it is the same
+    call); else ``None``."""
+    if statement.type != "expression_statement":
+        return None
+    value = statement.named_children[0]
+    while value.type in SCRIPT_WRAPPERS:
+        value = value.named_children[0]
+    return value if value.type == "call_expression" else None
+
+
+def _script_statements(node: Node | None) -> list[Node]:
+    """What a body holds: the statements of a block, comments left out, or the one statement of
+    a body with no braces; none for no body."""
+    if node is None:
+        return []
+    if node.type != "statement_block":
+        return [node]
+    return [child for child in node.named_children if child.type != "comment"]
+
+
+def _script_returned(body: list[Node]) -> Node | None:
+    """What a body returns, when returning it is all the body does."""
+    if [statement.type for statement in body] != ["return_statement"]:
+        return None
+    returned = body[0].named_children
+    return returned[0] if len(returned) == 1 else None
+
+
+def _script_cache_lookup(node: Node) -> bool:
+    """``if (cache.has(key)) return cache.get(key)`` and ``if (key in cache) return cache[key]``:
+    the lookup of a cache, in the two forms JavaScript gives the one the appendix shows for Go.
+    Without it the program computes the value again and answers the same."""
+    if _child(node, "alternative") is not None:
+        return False
+    returned = _script_returned(_script_statements(_child(node, "consequence")))
+    asked = next(iter(_named(node, "condition")), None)
+    return _script_has_and_get(asked, returned) or _script_in_and_index(asked, returned)
+
+
+def _script_has_and_get(asked: Node | None, returned: Node | None) -> bool:
+    """``m.has(k)`` asked and ``m.get(k)`` returned, of the same map and the same key."""
+    owner, name = _script_callee(asked)
+    same_key = _text(_child(asked, "arguments")) == _text(_child(returned, "arguments"))
+    gets = _script_callee(returned) == (owner, "get")
+    return name == "has" and owner != "" and gets and same_key
+
+
+def _script_in_and_index(asked: Node | None, returned: Node | None) -> bool:
+    """``k in m`` asked and ``m[k]`` returned, of the same object and the same key."""
+    return (
+        _text(_child(asked, "operator")) == "in"
+        and _text(_child(asked, "right")) == _text(_child(returned, "object"))
+        and _text(_child(asked, "left")) == _text(_child(returned, "index"))
+    )
+
+
+def _script_main(node: Node) -> bool:
+    """``if (require.main === module)``: what ``if __name__ == "__main__"`` is in Python. It only
+    runs when the file is the program, never inside a test."""
+    condition = _child(node, "condition")
+    sides = _text(condition).strip("()").replace(" ", "")
+    return sides in {"require.main===module", "module===require.main"}
+
+
+def _script_parameter(node: Node) -> bool:
+    """A parameter of a function, with the value it has when none is given: that value is what
+    the appendix leaves alone, for Python. TypeScript has a node of its own for a parameter; in
+    JavaScript the one with a value is an assignment right under the list of parameters."""
+    if node.type in SCRIPT_PARAMETERS:
+        return True
+    parent = node.parent
+    return node.type == "assignment_pattern" and _kind(parent) == "formal_parameters"
+
+
+def _kind(node: Node | None) -> str:
+    return "" if node is None else node.type
+
+
+def _script_length(node: Node | None) -> bool:
+    """``xs.length`` and ``seen.size``. Only a member access has a property."""
+    return _text(_child(node, "property")) in SCRIPT_LENGTHS
+
+
+class ScriptRules:
+    """The rules of JavaScript and of TypeScript: the general ones of the appendix in the form
+    the language gives them, the ones the appendix has for JavaScript, and the ones it has for
+    another language where JavaScript has the same thing (the default value of a parameter and
+    the main check of Python, the text of an exception of Java, the length against zero of Go).
+    Three of the appendix need no rule, because the tool that makes the mutants of these languages
+    makes none there: ``==`` is never changed into ``===`` or back, and neither an import nor a
+    type holds a mutant."""
+
+    def statement(self, node: Node) -> bool:
+        kind = node.type
+        if kind in SCRIPT_FIELDS:
+            return True
+        if kind == "if_statement":
+            return _script_cache_lookup(node) or _script_main(node)
+        call = _script_call_of(node)
+        return call is not None and _script_arid_call(*_script_callee(call))
+
+    def expression(self, node: Node) -> bool:
+        kind = node.type
+        if kind == "call_expression":
+            owner, name = _script_callee(node)
+            return _script_arid_call(owner, name) or _script_timer(owner, name)
+        if kind == "new_expression":
+            return _text(_child(node, "constructor")).endswith(SCRIPT_ERRORS)
+        return _script_parameter(node)
+
+    def bodies(self, node: Node) -> list[Node] | None:
+        kind = node.type
+        if kind == "if_statement" or kind == "try_statement":
+            fields = ("consequence", "alternative", "body", "handler", "finalizer")
+            parts = [_child(node, field) for field in fields]
+            return [part for part in parts if part is not None]
+        if kind in SCRIPT_LOOPS:
+            return _script_statements(_child(node, "body"))
+        if kind == "switch_statement":
+            return [case for case in _named(node, "body") if case.type in SCRIPT_CASES]
+        if kind in SCRIPT_CASES:
+            # the ``break`` that ends a case does nothing of its own: Go needs none
+            inside = node.children_by_field_name("body")
+            return [statement for statement in inside if statement.type != "break_statement"]
+        if kind == "catch_clause" or kind == "finally_clause":
+            return _script_statements(_child(node, "body"))
+        if kind == "else_clause":
+            return [child for child in node.named_children if child.type != "comment"]
+        if kind == "statement_block":
+            return _script_statements(node)
+        return None
+
+    def boundary(self, node: Node) -> bool:
+        return node.type in SCRIPT_FUNCTIONS
+
+    def removal(self, node: Node) -> bool:
+        """The body of a function is not emptied: it is of the declaration, which the appendix
+        leaves alone. Nor is the statement that only starts a timer taken out, as in Go."""
+        parent = node.parent
+        if node.type == "statement_block" and parent is not None:
+            return parent.type in SCRIPT_FUNCTIONS
+        call = _script_call_of(node)
+        return call is not None and _script_timer(*_script_callee(call))
+
+    def change(self, leaf: Node, mutant: str) -> bool:
+        """The length of anything is never below zero: a comparison of ``length`` or ``size``
+        with ``0`` is not changed into one that is always true or never true, on either side."""
+        left, right = _child(leaf.parent, "left"), _child(leaf.parent, "right")
+        if _script_length(left) and _text(right) == "0":
+            return mutant in {"<", ">="}
+        if _text(left) == "0" and _script_length(right):
+            return mutant in {">", "<="}
+        return False
+
+
+_SCRIPT = ScriptRules()
+RULES: dict[str, Rules] = {"go": GoRules(), "javascript": _SCRIPT, "typescript": _SCRIPT}

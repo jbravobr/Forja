@@ -233,19 +233,26 @@ def supports(path: str) -> bool:
     return dialect_of(path) is not None
 
 
-def _found(source: str, path: str, productive_only: bool) -> list[Site]:
+def tree(source: str, path: str) -> tuple[Dialect, Node]:
+    """The dialect of ``path`` and the root of the tree of ``source`` in it. Raises ``ValueError``
+    for a file of a language without rules and ``SyntaxError`` if the text does not parse."""
     dialect = dialect_of(path)
     if dialect is None:
         raise ValueError(f"no mutation rules for {path}")
-    tree = _parser(dialect).parse(source.encode("utf-8"))
-    if tree.root_node.has_error:
+    parsed = _parser(dialect).parse(source.encode("utf-8"))
+    if parsed.root_node.has_error:
         raise SyntaxError(f"{path} does not parse")
+    return dialect, parsed.root_node
+
+
+def _found(source: str, path: str, productive_only: bool) -> list[Site]:
+    dialect, root = tree(source, path)
     language = "typescript" if dialect.language == "javascript" else dialect.language  # same rules
     functions = FUNCTIONS[language]
     rules = RULES.get(dialect.language) if productive_only else None
     arid = Arid(rules) if rules is not None else None
     found: list[Site] = []
-    for leaf in _leaves(tree.root_node):
+    for leaf in _leaves(root):
         change = _change(leaf, language)
         owner = _owner(leaf, functions) if change is not None else None
         if change is None or owner is None:
@@ -266,7 +273,7 @@ def _found(source: str, path: str, productive_only: bool) -> list[Site]:
             )
         )
     if productive_only:
-        found += _removed(tree.root_node, dialect.language, functions, arid)
+        found += _removed(root, dialect.language, functions, arid)
     return sorted(found, key=lambda site: (site.line, site.start, site.end))
 
 
@@ -319,16 +326,11 @@ def function_spans(source: str, path: str) -> list[tuple[str, int, int]]:
     The name is the one ``Site.function`` carries, so a site belongs to the functions of its name.
     Same errors as ``discover``.
     """
-    dialect = dialect_of(path)
-    if dialect is None:
-        raise ValueError(f"no mutation rules for {path}")
-    tree = _parser(dialect).parse(source.encode("utf-8"))
-    if tree.root_node.has_error:
-        raise SyntaxError(f"{path} does not parse")
+    dialect, root = tree(source, path)
     language = "typescript" if dialect.language == "javascript" else dialect.language
     functions = FUNCTIONS[language]
     found: list[tuple[str, int, int]] = []
-    pending = [tree.root_node]
+    pending = [root]
     while pending:
         node = pending.pop()
         if node.type in functions:

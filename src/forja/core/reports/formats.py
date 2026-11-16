@@ -21,6 +21,8 @@ class ReportFormat(StrEnum):
     ISTANBUL_JSON = "istanbul_json"  # JavaScript and TypeScript: c8 or istanbul
     # any language: the tests of each line, as the Forja's own piece in the test run writes them
     TEST_LINES_JSON = "test_lines_json"
+    # JavaScript and TypeScript: StrykerJS (the mutation-testing-report-schema)
+    MUTATION_ELEMENTS_JSON = "mutation_elements_json"
 
 
 COVERAGE_FORMATS = frozenset(
@@ -39,6 +41,10 @@ COVERAGE_FORMATS = frozenset(
 TEST_LINES_DIRECTORY = ".forja-test-lines"
 # The tests of each line come in one file that says it, or in one coverage report for each test.
 TEST_LINES_FORMATS = COVERAGE_FORMATS | {ReportFormat.TEST_LINES_JSON}
+# Where a mutation tool leaves its report and whatever else it writes, in the directory of the
+# project. The tool runs in a copy of the worktree, which is thrown away with all of it.
+MUTATION_DIRECTORY = ".forja-mutation"
+MUTATION_FORMATS = frozenset({ReportFormat.MUTATION_ELEMENTS_JSON})
 
 
 def formats_of(operation: Operation) -> frozenset[ReportFormat]:
@@ -47,6 +53,8 @@ def formats_of(operation: Operation) -> frozenset[ReportFormat]:
         return COVERAGE_FORMATS
     if operation is Operation.TEST_LINES:
         return TEST_LINES_FORMATS
+    if operation is Operation.MUTATION:
+        return MUTATION_FORMATS
     return frozenset()
 
 

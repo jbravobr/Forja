@@ -59,6 +59,7 @@ from forja.languages import (
 from forja.languages.csharp.adapter import find_dotnet_coverage
 from forja.languages.go.adapter import find_golangci_lint
 from forja.languages.python.environment import RunEnvironment, VirtualEnvironment
+from forja.languages.typescript.adapter import find_stryker
 from forja.orchestrator.agent_runner import ExecutorAgentRunner
 from forja.orchestrator.budget import Meter
 from forja.orchestrator.config import (
@@ -149,7 +150,11 @@ def languages(
         lambda: PythonAdapter(python=(python_of or (lambda: python))(), mypy=mypy),
     )
     registry.register_language(GoAdapter(golangci_lint=lint), lambda: GoAdapter(golangci_lint=lint))
-    registry.register_language(TypeScriptAdapter(), TypeScriptAdapter)
+    # the StrykerJS the Forja installed runs the mutants of the projects that run Jest
+    stryker = find_stryker()
+    registry.register_language(
+        TypeScriptAdapter(stryker=stryker), lambda: TypeScriptAdapter(stryker=stryker)
+    )
     # not a tool the Forja installs (its license is not a free one): the user's own, when there
     # is one, lets the adapter find the tests of each line
     snapshots = find_dotnet_coverage()

@@ -7,6 +7,7 @@ failure removes what it made. Installing again what is installed does nothing.
 """
 
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -19,18 +20,27 @@ import zipfile
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
+from importlib import resources
+from importlib.resources.abc import Traversable
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 from forja.core.isolation.environment import install_environment
 from forja.core.paths import forja_home
 from forja.core.process import Outcome, ProcessIdentity, ProcessRunner, ProcessSpec
-from forja.toolchain.load import artifact_for, current_platform, find_tool
+from forja.toolchain.load import (
+    NoArtifactForPlatform,
+    UnknownTool,
+    artifact_for,
+    current_platform,
+    find_tool,
+)
 from forja.toolchain.manifest import Artifact, Manifest, Platform, Tool
 
 MARKER = ".forja-installed"
 DOWNLOAD_TIMEOUT = 60.0  # seconds without an answer from the origin
 PIP_TIMEOUT = 900.0
+NPM_TIMEOUT = 900.0
 _CHUNK = 1 << 20
 _TAIL = 5  # lines of the installer's output that go into the error
 
@@ -172,6 +182,69 @@ async def _install_wheel(tool: Tool, url: str, wheel: Path, destination: Path, p
             raise InstallError(tool.name, url, f"{' '.join(command[:4])} failed: {tail}")
 
 
+def _locks() -> Traversable:
+    """Where the lock files of the npm tools are, inside the package: a folder for each tool."""
+    return resources.files("forja.toolchain").joinpath("npm")
+
+
+def _locked(tool: Tool, artifact: Artifact) -> tuple[bytes, bytes]:
+    """The ``package.json`` and the ``package-lock.json`` shipped for an npm tool, once the lock
+    is seen to name the artifact of the manifest with the checksum the manifest gives it. The
+    lock is what says which packages are installed, so it must be the lock of this version."""
+    folder = _locks().joinpath(tool.name)
+    try:
+        package = folder.joinpath("package.json").read_bytes()
+        lock = folder.joinpath("package-lock.json").read_bytes()
+        packages = json.loads(lock)["packages"].values()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        reason = f"its lock file cannot be read: {error}"
+        raise InstallError(tool.name, artifact.url, reason) from error
+    digest = base64.b64encode(bytes.fromhex(artifact.checksum)).decode("ascii")
+    wanted = {"resolved": artifact.url, "integrity": f"{artifact.algorithm}-{digest}"}
+    if not any(wanted.items() <= entry.items() for entry in packages if isinstance(entry, dict)):
+        raise InstallError(
+            tool.name, artifact.url, "its lock file does not name the artifact of the manifest"
+        )
+    return package, lock
+
+
+def _npm(manifest: Manifest, root: Path, target: Platform) -> tuple[str, ...] | None:
+    """The npm that installs an npm tool: the one of the Node the Forja installed, which comes
+    with it, or else the one on the PATH."""
+    with suppress(UnknownTool, NoArtifactForPlatform):
+        node = find_installed(manifest, "node", root, target=target)
+        if node is not None:
+            beside = node.executable.parent / ("npm.cmd" if sys.platform == "win32" else "npm")
+            if beside.is_file():
+                return (str(beside),)
+    found = shutil.which("npm")
+    return None if found is None else (found,)
+
+
+async def _install_npm(
+    tool: Tool, artifact: Artifact, destination: Path, npm: tuple[str, ...] | None
+) -> None:
+    """The packages the lock file names, in a folder of their own. npm compares each one with the
+    checksum the lock gives it (``npm ci`` installs nothing else), and runs no script of any of
+    them."""
+    package, lock = _locked(tool, artifact)
+    if npm is None:
+        raise InstallError(tool.name, artifact.url, "npm was not found: install node first")
+    destination.mkdir()
+    (destination / "package.json").write_bytes(package)
+    (destination / "package-lock.json").write_bytes(lock)
+    command = (*npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error")
+    collector = _Collector()
+    # npm gets no key and no token, as pip gets none
+    spec = ProcessSpec(command, destination, install_environment(os.environ), NPM_TIMEOUT)
+    log = destination.parent / f".{tool.name}-install.log"
+    result = await ProcessRunner(collector).run(f"install-{tool.name}", spec, log)
+    with suppress(OSError):
+        log.unlink()
+    if result.outcome is not Outcome.EXITED or result.exit_code != 0:
+        raise InstallError(tool.name, artifact.url, f"npm ci failed: {last_lines(collector.lines)}")
+
+
 def last_lines(lines: list[str]) -> str:
     return " | ".join(lines[-_TAIL:])
 
@@ -214,6 +287,7 @@ async def install_tool(
     target: Platform | None = None,
     fetch: Fetch = https_fetch,
     python: str = sys.executable,
+    npm: tuple[str, ...] | None = None,
     on_stage: Callable[[str], None] = lambda _stage: None,
 ) -> Installed:
     """Install tool ``name`` under ``root`` (``<root>/<name>/<version>``) and return where it is.
@@ -241,6 +315,8 @@ async def install_tool(
         on_stage("extracting")
         if artifact.kind == "wheel":
             await _install_wheel(tool, artifact.url, download, directory, python)
+        elif artifact.kind == "npm":
+            await _install_npm(tool, artifact, directory, npm or _npm(manifest, root, target))
         else:
             directory.mkdir()
             try:
