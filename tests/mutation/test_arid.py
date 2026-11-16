@@ -27,11 +27,10 @@ def every(body: str) -> list[str]:
         "\tprintln(a + b)\n",
         "\tdefer log.Print(a + b)\n",
         "\tgo log.Print(a + b)\n",
+        '\tklog.Warningf("%d", a+b)\n',
+        '\tlogger.Errorw("sum", "n", a+b)\n',
         "\ttime.Sleep(time.Duration(a + b))\n",
-        "\tconn.SetReadDeadline(now.Add(d * 2))\n",
-        "\tdial().SetDeadline(now.Add(d * 2))\n",  # whatever it is called on
         "\truntime.KeepAlive(a + b)\n",
-        "\tbuf.Grow(a * 2)\n",
         '\tflag.IntVar(&n, "n", 1, "how many")\n',
     ],
 )
@@ -73,6 +72,14 @@ def test_an_arid_expression_holds_no_site_and_the_rest_of_its_statement_does(
         "\ts := a * unit.Second\n\t_ = s\n",  # a unit of something else
         "\t(log).Print(a + b)\n",  # not a name: nothing says it is a log
         "\tlog.With(key).Print(a + b)\n",
+        # called ``log``, and what it does is no log line: the log of a ledger, say
+        "\tlog.Append(a + b)\n",
+        "\ts.log.Commit(a + b)\n",
+        '\tlogger.Fatalf("%d", a+b)\n',
+        # a method is not arid for its name: the type it belongs to is not known
+        "\ttask.SetDeadline(base + a)\n",
+        "\ttree.Grow(a * 2)\n",
+        "\tclock.Sleep(a + b)\n",
     ],
 )
 def test_what_only_looks_like_an_arid_node_keeps_its_sites(body: str) -> None:
@@ -133,6 +140,28 @@ def test_a_compound_node_with_only_arid_bodies_is_arid_with_its_condition(body: 
     ],
 )
 def test_one_statement_that_is_not_arid_keeps_the_compound_node_and_its_condition(
+    body: str, left: list[str]
+) -> None:
+    assert kept(body) == left
+
+
+@pytest.mark.parametrize(
+    ("body", "left"),
+    [
+        # the function handed to the log line is code of its own
+        ("\tlog.Print(func() int {\n\t\treturn a + b\n\t}())\n", ["+ -> -"]),
+        ("\tdefer log.Print(func() int {\n\t\treturn a + b\n\t}())\n", ["+ -> -"]),
+        ("\ts := make([]int, func() int {\n\t\treturn a * b\n\t}())\n\t_ = s\n", ["* -> /"]),
+        # the ``if`` that only logs is still arid with its condition; the function is not
+        (
+            "\tif a > b {\n\t\tlog.Print(func() int {\n\t\t\treturn a - b\n\t\t}())\n\t}\n",
+            ["- -> +"],
+        ),
+        # and inside the function the rules hold again
+        ("\tlog.Print(func() int {\n\t\tlog.Print(a + b)\n\t\treturn a - b\n\t}())\n", ["- -> +"]),
+    ],
+)
+def test_a_function_written_inside_arid_code_is_not_arid_for_that(
     body: str, left: list[str]
 ) -> None:
     assert kept(body) == left

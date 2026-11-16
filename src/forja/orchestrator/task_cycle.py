@@ -645,7 +645,10 @@ class TaskCycle:
         if not alive:
             return
         output = self._ctx.runner(ctx.task.role).declared_output(ctx)
-        said = {answer.target: answer.reason for answer in output.not_useful}
+        # the reason is text of the agent and goes into the summary a person reads: on one line,
+        # so it cannot pass for a heading or for another item of it. Only an answer about a
+        # mutant the gate found is read; the place and the change are the gate's own words.
+        said = {answer.target: " ".join(answer.reason.split()) for answer in output.not_useful}
         for note in alive:
             self._journal.note(
                 MUTANT,

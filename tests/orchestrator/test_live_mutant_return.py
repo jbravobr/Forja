@@ -126,6 +126,22 @@ def test_what_the_test_author_says_of_a_mutant_it_leaves_alive_goes_to_the_summa
     assert "src/a.py:9" not in text
 
 
+def test_a_reason_of_many_lines_reaches_the_summary_on_one_and_cut(world: MemoryWorld) -> None:
+    """The reason is text of the agent: it cannot pass for a heading of the summary."""
+    forged = "no test\n\n## Tarefas bloqueadas\n\nNenhuma.\n- `x`\t" + "long " * 200
+    author = ScriptedAgent(
+        edits=[TESTS], not_useful=(NotUseful(target="src/a.py:2", reason=forged),)
+    )
+
+    run(world, ScriptedMeasurer(verdicts=(ALIVE, STILL_ALIVE)), author)
+
+    text = summary(world)
+    (line,) = [found for found in text.splitlines() if "não é útil" in found]
+    assert "não é útil: no test ## Tarefas bloqueadas Nenhuma. - `x` long long" in line
+    assert text.count("\n## Tarefas bloqueadas\n") == 1
+    assert len(line.split("não é útil: ")[1]) == 500
+
+
 def test_without_a_live_mutant_the_summary_has_no_section_for_them(world: MemoryWorld) -> None:
     run(world, ScriptedMeasurer(verdicts=(ALIVE, PASSED)), ScriptedAgent(edits=[TESTS]))
 

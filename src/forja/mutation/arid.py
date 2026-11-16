@@ -40,6 +40,11 @@ class Rules(Protocol):
         """Whether this one change of this token is left out, where the others of it are not."""
         ...
 
+    def boundary(self, node: Node) -> bool:
+        """Whether the node is code of its own (a function written inside an expression): what
+        is around it says nothing of what is in it."""
+        ...
+
 
 class Arid:
     """Says of each token of one tree whether a change to it is suppressed."""
@@ -50,11 +55,14 @@ class Arid:
 
     def suppresses(self, leaf: Node, mutant: str) -> bool:
         """Whether changing ``leaf`` into ``mutant`` is left out: the change itself is, or a node
-        around the token is arid."""
+        around the token is arid. The walk stops at a function written inside an expression: a
+        function handed to a log line is not a log line, and its code is changed like any other."""
         if self._rules.change(leaf, mutant):
             return True
         node = leaf.parent
         while node is not None:
+            if self._rules.boundary(node):
+                return False
             if self._rules.expression(node) or self.arid(node):
                 return True
             node = node.parent
@@ -97,11 +105,13 @@ GO_CASES = frozenset({"expression_case", "type_case", "communication_case", "def
 GO_CALLS_LATER = frozenset({"defer_statement", "go_statement"})
 # what a log is written to: the package, or a variable or a field named after it
 GO_LOGGERS = frozenset({"log", "logger", "slog", "klog", "glog"})
-GO_ENDS_PROGRAM = ("Fatal", "Panic")  # ``log.Fatal`` ends the program: more than a log line
+# and what writes a line of it, by how its name starts: ``Printf``, ``Infow``, ``Warningf``. A
+# name is not enough: ``log`` may be the log of a ledger, whose ``Append`` is what the code is
+# for. ``Fatal`` and ``Panic`` end the program and are no log line either.
+GO_LOG_LINES = ("Print", "Debug", "Info", "Warn", "Error", "Trace")
 GO_PRINTS = frozenset({"Print", "Printf", "Println"})  # of ``fmt``: the standard output
 GO_BUILTIN_PRINTS = frozenset({"print", "println"})
 GO_FLAGS = frozenset({"flag", "pflag"})  # the definition of a flag, with its default value
-GO_DEADLINES = frozenset({"SetDeadline", "SetReadDeadline", "SetWriteDeadline"})
 GO_TIMERS = frozenset({"After", "AfterFunc", "NewTicker", "NewTimer", "Tick"})  # of ``time``
 GO_TIMEOUTS = frozenset({"WithDeadline", "WithTimeout"})  # of ``context``
 GO_TIME_UNITS = frozenset(
@@ -125,8 +135,7 @@ def _go_statements(block: Node | None) -> list[Node]:
 def _go_callee(call: Node | None) -> tuple[str, str]:
     """Who is called, as ``(owner, name)``: ``("log", "Printf")`` for ``log.Printf`` and for
     ``s.log.Printf``, ``("", "make")`` for ``make``. The owner of a method of anything else is
-    the text it is called on (``("conn()", "SetDeadline")``). Empty names for what is no call of
-    a name."""
+    the text it is called on, which is the name of nothing. Empty names for what is no call."""
     function = _child(call, "function")
     if function is None:
         return "", ""
@@ -140,25 +149,20 @@ def _go_callee(call: Node | None) -> tuple[str, str]:
 
 
 def _go_arid_statement(owner: str, name: str) -> bool:
-    """A call that is arid as a statement: nothing a unit test looks at depends on it."""
+    """A call that is arid as a statement: nothing a unit test looks at depends on it. Only a
+    call of a known owner: a method is not arid for its name alone, whatever the name is."""
     if owner.lower() in GO_LOGGERS:
-        return not name.startswith(GO_ENDS_PROGRAM)
+        return name.startswith(GO_LOG_LINES)
     if owner == "fmt":
         return name in GO_PRINTS
     if owner == "":
         return name in GO_BUILTIN_PRINTS
-    if owner in GO_FLAGS:
-        return True
-    if owner == "time":
-        return name == "Sleep"
-    if owner == "runtime":
-        return name == "KeepAlive"
-    return name in GO_DEADLINES or name == "Grow"
+    return owner in GO_FLAGS or (owner, name) in {("time", "Sleep"), ("runtime", "KeepAlive")}
 
 
 def _go_arid_expression(owner: str, name: str) -> bool:
     """A call whose arguments are not changed, in a statement that is not arid for that: the
-    capacity of ``make``, the time of a timer or of a deadline, the text of an error."""
+    capacity of ``make``, the time of a timer or of a timeout, the text of an error."""
     if owner == "":
         return name in {"make", "panic"}
     if owner == "time":
@@ -232,6 +236,9 @@ class GoRules:
         if kind in GO_CASES or kind == "block":
             return _go_statements(node)
         return None
+
+    def boundary(self, node: Node) -> bool:
+        return node.type == "func_literal"
 
     def change(self, leaf: Node, mutant: str) -> bool:
         """The length of anything is never below zero: a comparison of ``len`` with ``0`` is not

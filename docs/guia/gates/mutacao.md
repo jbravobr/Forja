@@ -164,18 +164,28 @@ Para cada linha, as famílias de operador são embaralhadas e a primeira que cab
 
 | Árido em Go | Exemplo |
 | --- | --- |
-| linha de log: chamada ao pacote `log`, `slog`, `klog` ou `glog`, ou a uma variável ou campo de nome `log` ou `logger` | `log.Printf("%d", a+b)`, `s.logger.Info(...)` |
+| linha de log: chamada a `log`, `slog`, `klog`, `glog` ou a uma variável ou campo de nome `log` ou `logger`, quando o nome do que é chamado começa por `Print`, `Debug`, `Info`, `Warn`, `Error` ou `Trace` | `log.Printf("%d", a+b)`, `s.logger.Infow(...)`, `klog.Warningf(...)` |
 | escrita na saída padrão | `fmt.Println(...)`, `fmt.Printf(...)`, `println(...)` |
 | definição de flag, com o valor padrão | `flag.Bool("dry", true, "...")` |
-| tempo: espera, prazo, temporizador e toda conta com uma unidade de tempo | `time.Sleep(...)`, `conn.SetDeadline(...)`, `context.WithTimeout(...)`, `time.NewTimer(...)`, `20 * time.Second` |
-| reserva de memória | `make([]T, n+2)`, `buf.Grow(n)`, `runtime.KeepAlive(x)` |
+| tempo: espera, prazo, temporizador e toda conta com uma unidade de tempo | `time.Sleep(...)`, `context.WithTimeout(...)`, `time.NewTimer(...)`, `20 * time.Second` |
+| reserva de memória | `make([]T, n+2)`, `runtime.KeepAlive(x)` |
 | texto de erro | os argumentos de `errors.New`, de `fmt.Errorf` e de `panic` |
 | consulta a cache | `if v, ok := cache[k]; ok { return v }`, inteiro |
 | comando composto só com código árido | um `if`, `for`, `switch` ou `case` cujo corpo só tem código árido é árido inteiro, com a condição; vale também para o corpo vazio |
 
 Duas alterações ficam de fora mesmo em código que não é árido: comparar `len(x)` com `0` nunca vira uma comparação sempre verdadeira ou nunca verdadeira (`len(x) > 0` não vira `len(x) >= 0`).
 
-O que não é árido: `log.Fatal` e `log.Panic`, que encerram o programa; a condição de um `if` cujo corpo faz alguma coisa além de registrar; a declaração de variável (`x := a + b` ganha mutante); `fmt.Sprintf` e `fmt.Fprintln`.
+O que não é árido:
+
+- `log.Fatal` e `log.Panic`, que encerram o programa;
+- outra chamada a algo de nome `log` (`log.Append(...)` pode ser o log de um livro-razão, que é o que o código faz);
+- um método só pelo nome: `tarefa.SetDeadline(...)` e `arvore.Grow(...)` ganham mutante, porque a Forja não sabe de que tipo são;
+- a função escrita dentro de código árido: em `log.Print(func() int { return a + b }())`, o `a + b` ganha mutante;
+- a condição de um `if` cujo corpo faz alguma coisa além de registrar;
+- a declaração de variável (`x := a + b` ganha mutante);
+- `fmt.Sprintf` e `fmt.Fprintln`.
+
+As regras são por nome, sem resolver tipos nem importações: uma variável chamada `logger` que não seja um registrador perde os mutantes das chamadas `Info`, `Error` e semelhantes.
 
 **O veredito.** A linha acrescentada que nenhum teste executa continua reprovando, árida ou não (veja "Linha sem teste"). Depois disso, cada mutante vivo é um achado `change not noticed (survived): <original> -> <mutante>`, com arquivo e linha. Não há nota: um mutante vivo basta, e `thresholds.go.min_score` não tem efeito.
 
