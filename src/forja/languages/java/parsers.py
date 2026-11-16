@@ -32,6 +32,12 @@ _COMPILE_ERROR = re.compile(r"^\[ERROR\]\s+(?P<path>.+?\.java):\[\d+,\d+\] ")
 _GRADLE_SPOTLESS_FILE = re.compile(r"^ {6}(?P<path>\S.*\.java)\s*$")
 _JAVAC_ERROR = re.compile(r"^\s*(?P<path>.+?\.java):\d+: error: ")
 _RULE = re.compile(r"(\w+?)(?:Check)?$")
+# google-java-format: a file it would change is a line with its path and nothing else
+_FORMATTER_FILE = re.compile(r"^(?P<path>\S.*\.java)$")
+_FORMATTER_ERROR = re.compile(r"^(?P<path>\S.*?\.java):\d+:\d+: error: ")
+# PMD's text report: a finding, and a file it could not read
+_PMD_FINDING = re.compile(r"^(?P<path>.+?\.java):\d+:\t(?P<rule>\w+):\t")
+_PMD_UNREAD = re.compile(r"^(?P<path>.+?\.java)\t-\t(?P<rule>\w+): ")
 _OK = (0, 1)
 
 
@@ -88,6 +94,53 @@ def parse_format(output: ToolOutput, *, gradle: bool) -> ParseResult:
         return Unparseable("spotless failed in a form this parser does not know")
     return Parsed(
         tuple(_draft("format.unformatted", TargetKind.FILE, path, 1, "files") for path in files)
+    )
+
+
+def parse_own_format(output: ToolOutput) -> ParseResult:
+    """The files google-java-format would change, and the ones it cannot read as Java. It ends
+    with 1 only when some file does not parse."""
+    if output.exit_code not in _OK:
+        return Unparseable(f"google-java-format ended with {output.exit_code}")
+    lines = _lines(output)
+    broken = {_path(found["path"], output) for found in map(_FORMATTER_ERROR.match, lines) if found}
+    changed = {_path(found["path"], output) for found in map(_FORMATTER_FILE.match, lines) if found}
+    if output.exit_code == 1 and not broken:
+        return Unparseable("google-java-format failed in a form this parser does not know")
+    return Parsed(
+        (
+            *(
+                _draft("format.invalid_syntax", TargetKind.FILE, path, 1, "files")
+                for path in sorted(broken)
+            ),
+            *(
+                _draft("format.unformatted", TargetKind.FILE, path, 1, "files")
+                for path in sorted(changed - broken)
+            ),
+        )
+    )
+
+
+def parse_own_lint(output: ToolOutput, skipped: frozenset[str]) -> ParseResult:
+    """Findings per file and rule of the PMD the Forja runs by itself, read from its text report.
+    A file PMD could not read counts as a finding too, under the name of what went wrong: the
+    code was not checked, which is not the same as having nothing to show. Files inside the
+    directories in ``skipped`` (what a build writes) are not the project's."""
+    if output.exit_code != 0:
+        return Unparseable(f"pmd ended with {output.exit_code}")
+    counts: Counter[tuple[str, str]] = Counter()
+    for line in _lines(output):
+        found = _PMD_FINDING.match(line) or _PMD_UNREAD.match(line)
+        if found is None:
+            continue
+        path = _path(found["path"], output)
+        if not skipped & set(path.split("/")[:-1]):
+            counts[(path, f"pmd.{found['rule']}")] += 1
+    return Parsed(
+        tuple(
+            _draft(f"lint.{rule}", TargetKind.FILE, path, count, "violations")
+            for (path, rule), count in sorted(counts.items())
+        )
     )
 
 

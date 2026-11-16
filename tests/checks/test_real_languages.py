@@ -27,6 +27,7 @@ from forja.languages.go import GoAdapter
 from forja.languages.go.adapter import GO_ENVIRONMENT, find_golangci_lint
 from forja.languages.java import JavaAdapter
 from forja.languages.java.adapter import JAVA_ENVIRONMENT
+from forja.languages.java.own import find_google_java_format, find_pmd
 from forja.languages.typescript import TypeScriptAdapter
 from forja.languages.typescript.adapter import NODE_ENVIRONMENT
 from forja.orchestrator.config import ExecutorRef, FixRequest, Objective
@@ -152,7 +153,7 @@ JAVA_TEST = (
 )
 JAVA = Project(
     language="java",
-    tools=("mvn", "java"),
+    tools=("mvn", "java", "google-java-format", "pmd"),
     base={
         "pom.xml": POM,
         ".gitignore": "target/\n",
@@ -172,7 +173,8 @@ JAVA = Project(
     fix={"src/main/java/com/acme/Calc.java": JAVA_CALC.replace("a - b", "a + b")},
     scope=("src/main/java/com/acme/Calc.java",),
     env=frozenset({n.upper() for n in JAVA_ENVIRONMENT} | {"TEMP", "TMP", "SYSTEMROOT", "PATHEXT"}),
-    adapter=lambda root: JavaAdapter(),
+    # the project declares no formatter and no linter: the Forja's own measure it
+    adapter=lambda root: JavaAdapter(google_java_format=find_google_java_format(), pmd=find_pmd()),
 )
 BUILD_GRADLE = """plugins {
     id 'java'
@@ -199,7 +201,7 @@ test {
 GRADLE = replace(
     JAVA,
     language="gradle",
-    tools=("gradle", "java"),
+    tools=("gradle", "java", "google-java-format", "pmd"),
     base={
         **{k: v for k, v in JAVA.base.items() if k not in ("pom.xml", ".gitignore")},
         "build.gradle": BUILD_GRADLE,

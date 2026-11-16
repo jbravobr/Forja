@@ -58,6 +58,7 @@ from forja.languages import (
 )
 from forja.languages.csharp.adapter import find_dotnet_coverage
 from forja.languages.go.adapter import find_golangci_lint
+from forja.languages.java.own import find_google_java_format, find_pmd
 from forja.languages.python.environment import RunEnvironment, VirtualEnvironment
 from forja.orchestrator.agent_runner import ExecutorAgentRunner
 from forja.orchestrator.budget import Meter
@@ -157,7 +158,12 @@ def languages(
         CSharpAdapter(dotnet_coverage=snapshots),
         lambda: CSharpAdapter(dotnet_coverage=snapshots),
     )
-    registry.register_language(JavaAdapter(), JavaAdapter)
+    # the formatter and the linter of a Java project that declares none
+    formatter, pmd = find_google_java_format(), find_pmd()
+    registry.register_language(
+        JavaAdapter(google_java_format=formatter, pmd=pmd),
+        lambda: JavaAdapter(google_java_format=formatter, pmd=pmd),
+    )
     return registry
 
 

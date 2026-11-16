@@ -23,10 +23,12 @@ Todo arquivo que a tentativa escreveu precisa estar como o formatador escreveria
 | Python | `ruff format --check` | sempre |
 | TypeScript | `prettier -l` | o `package.json` depende de `prettier` |
 | Go | `gofmt -l` | sempre |
-| Java | Spotless (`spotless:check` no Maven, `spotlessCheck` no Gradle) | o `pom.xml` ou o `build.gradle` declara o Spotless |
+| Java | Spotless (`spotless:check` no Maven, `spotlessCheck` no Gradle), quando o `pom.xml` ou o `build.gradle` o declara; senão `google-java-format --dry-run`, o da Forja | sempre; sem Spotless e sem o `google-java-format` no `PATH` o resultado é inconclusivo (`forja instalar` o instala) |
 | C# | `dotnet format whitespace --verify-no-changes` | há uma solução ou um projeto único na raiz |
 
 Os achados são dois: `the file is not in the canonical format` e `the file does not parse` (o formatador não leu o arquivo).
+
+Em Java, o projeto que não declara o Spotless é formatado pelo `google-java-format` que a Forja instala, no estilo padrão dele (o estilo do Google, dois espaços). Vale para Maven e para Gradle, e a ferramenta não passa por nenhum dos dois. Antes dos gates a Forja formata os arquivos da tentativa, e o commit `style:` do começo da execução formata o projeto inteiro: num projeto escrito em outro estilo, esse primeiro commit reescreve os arquivos Java. Para manter o estilo do projeto, declare o Spotless com a configuração dele.
 
 ## `lint`
 
@@ -37,14 +39,16 @@ O lint usa catraca: reprova só a violação nova. A Forja conta as violações 
 | Python | `ruff check` | sempre |
 | TypeScript | `eslint` | o `package.json` depende de `eslint` |
 | Go | `golangci-lint run`, sobre os pacotes dos arquivos mudados | sempre; sem o `golangci-lint` no `PATH` o resultado é inconclusivo (`forja instalar` o instala) |
-| Java | Checkstyle, PMD e SpotBugs | o `pom.xml` ou o `build.gradle` declara o plugin de cada um; só os declarados rodam |
+| Java | Checkstyle, PMD e SpotBugs, os que o `pom.xml` ou o `build.gradle` declara; se nenhum é declarado, o PMD da Forja, com as regras `rulesets/java/quickstart.xml` | sempre; sem linter declarado e sem o `pmd` no `PATH` o resultado é inconclusivo (`forja instalar` o instala) |
 | C# | `dotnet format analyzers --verify-no-changes` | há uma solução ou um projeto único na raiz |
 
 O achado é `N new <regra> violation(s)`, com o arquivo, a contagem medida e a contagem da base.
 
 Dois detalhes do Python: o `ruff` roda com `--ignore-noqa`, então um `# noqa` na tentativa não cala o lint; e o `ruff` usado é o da própria Forja, que lê a configuração de lint do repositório (`pyproject.toml`, `ruff.toml`, `.ruff.toml`).
 
-Em Go, a falta do `golangci-lint` não é "não aplicável": o lint não rodou, e o resultado é inconclusivo (`golangci-lint is not installed`). Com o `lint` bloqueante e `on_inconclusive = "block"`, a tarefa para até a ferramenta ser instalada.
+Em Go, a falta do `golangci-lint` não é "não aplicável": o lint não rodou, e o resultado é inconclusivo (`golangci-lint is not installed`). Com o `lint` bloqueante e `on_inconclusive = "block"`, a tarefa para até a ferramenta ser instalada. O mesmo vale em Java para o projeto que não declara linter, com o `pmd` (`pmd is not installed`), e para o que não declara formatador, com o `google-java-format`.
+
+O PMD da Forja roda sem o Maven e sem o Gradle, sobre os arquivos `.java` mudados. As regras são o conjunto inicial do próprio PMD (`quickstart.xml`). Um arquivo que o PMD não consegue ler conta como um achado, com o nome do erro (`pmd.ParseException`). Declarar qualquer um dos três linters no projeto desliga o PMD da Forja: passa a valer o que o projeto declara.
 
 Se o linter roda nos arquivos novos mas não roda na versão anterior deles, não há com o que comparar. O resultado é inconclusivo (`the <linguagem> linter cannot run on the old files`), nunca aprovado.
 

@@ -9,6 +9,8 @@ from forja.cli.install import missing_tools
 from forja.toolchain.load import load_manifest
 
 ALWAYS = ["gitleaks", "osv-scanner", "jscpd", "semgrep"]
+# the formatter and the linter of a Java project that declares none, whatever builds it
+JAVA_OWN = ["google-java-format", "pmd"]
 
 
 @pytest.fixture
@@ -56,24 +58,24 @@ def test_csharp_wants_the_dotnet_sdk_and_dotnet_coverage(
     assert names(environ, found(tmp_path, csharp=True)) == wanted
 
 
-def test_java_with_maven_wants_the_jdk_and_maven_only(
+def test_java_with_maven_wants_the_jdk_and_maven_but_no_gradle(
     tmp_path: Path, environ: dict[str, str]
 ) -> None:
     detection = found(tmp_path, java=True, maven=True)
-    assert names(environ, detection) == [*ALWAYS, "jdk", "maven"]
+    assert names(environ, detection) == [*ALWAYS, "jdk", "maven", *JAVA_OWN]
 
 
-def test_java_with_gradle_and_no_wrapper_wants_the_jdk_and_gradle_only(
+def test_java_with_gradle_and_no_wrapper_wants_the_jdk_and_gradle_but_no_maven(
     tmp_path: Path, environ: dict[str, str]
 ) -> None:
     detection = found(tmp_path, java=True, gradle=True)
-    assert names(environ, detection) == [*ALWAYS, "jdk", "gradle"]
+    assert names(environ, detection) == [*ALWAYS, "jdk", "gradle", *JAVA_OWN]
 
 
-def test_java_that_carries_its_own_wrapper_wants_the_jdk_only(
+def test_java_that_carries_its_own_wrapper_wants_the_jdk_and_no_build_tool(
     tmp_path: Path, environ: dict[str, str]
 ) -> None:
-    assert names(environ, found(tmp_path, java=True)) == [*ALWAYS, "jdk"]
+    assert names(environ, found(tmp_path, java=True)) == [*ALWAYS, "jdk", *JAVA_OWN]
 
 
 def test_a_language_tool_on_the_path_is_not_wanted(tmp_path: Path) -> None:

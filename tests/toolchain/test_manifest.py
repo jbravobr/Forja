@@ -277,11 +277,11 @@ LANGUAGE_TOOLS = {
     "javascript": {"node"},
     "typescript": {"node"},
     "csharp": {"dotnet-sdk", "dotnet-coverage"},
-    "java": {"jdk", "maven", "gradle"},
+    "java": {"jdk", "maven", "gradle", "google-java-format", "pmd"},
 }
 
 
-def test_the_shipped_manifest_lists_the_thirteen_tools() -> None:
+def test_the_shipped_manifest_lists_the_fifteen_tools() -> None:
     assert sorted(tool.name for tool in load_manifest().tools) == sorted(
         [
             "gitleaks",
@@ -297,6 +297,8 @@ def test_the_shipped_manifest_lists_the_thirteen_tools() -> None:
             "jdk",
             "maven",
             "gradle",
+            "google-java-format",
+            "pmd",
         ]
     )
 

@@ -344,3 +344,55 @@ algorithm = "sha256"
 checksum = "21bd5da2de49b642904077f38c0efdc7778e92b3ed0889392dca61b97e389607"
 checksum_source = "https://services.gradle.org/distributions/gradle-9.8.2-bin.zip.sha256"
 executable_path = "gradle-9.8.2/bin/gradle"
+
+[[tools]]
+name = "google-java-format"
+executable = "google-java-format"
+purpose = "Formato de repositórios Java que não declaram um formatador."
+license = "Apache-2.0"
+version = "2.0.0"
+needed_by = ["java"]
+
+[tools.artifacts.windows-x64]
+url = "https://github.com/google/google-java-format/releases/download/v2.0.0/google-java-format_windows-x86-64.exe"
+kind = "binary"
+size = 32956416
+algorithm = "sha256"
+checksum = "6e757021d3b5a8133ca3b5b1915c4cf38dc46ad0886bc9059fcc2ccb7b6036e5"
+checksum_source = "https://api.github.com/repos/google/google-java-format/releases/tags/v2.0.0"
+executable_path = "google-java-format.exe"
+
+[tools.artifacts.linux-x64]
+url = "https://github.com/google/google-java-format/releases/download/v2.0.0/google-java-format_linux-x86-64"
+kind = "binary"
+size = 33687816
+algorithm = "sha256"
+checksum = "c351f587e6dd1f11836be7296894ea2ab3bd91847dbd14101f4f04d390380fe9"
+checksum_source = "https://api.github.com/repos/google/google-java-format/releases/tags/v2.0.0"
+executable_path = "google-java-format"
+
+[[tools]]
+name = "pmd"
+executable = "pmd"
+purpose = "Lint de repositórios Java que não declaram um linter."
+license = "BSD-4-Clause AND Apache-2.0"
+version = "7.29.0"
+needed_by = ["java"]
+
+[tools.artifacts.windows-x64]
+url = "https://github.com/pmd/pmd/releases/download/pmd_releases%2F7.29.0/pmd-dist-7.29.0-bin.zip"
+kind = "zip"
+size = 134606804
+algorithm = "sha256"
+checksum = "d27177c185b837fa57f097e482d1253468aa035379c5eb2671fa0a279109b179"
+checksum_source = "https://api.github.com/repos/pmd/pmd/releases/tags/pmd_releases/7.29.0"
+executable_path = "pmd-bin-7.29.0/bin/pmd.bat"
+
+[tools.artifacts.linux-x64]
+url = "https://github.com/pmd/pmd/releases/download/pmd_releases%2F7.29.0/pmd-dist-7.29.0-bin.zip"
+kind = "zip"
+size = 134606804
+algorithm = "sha256"
+checksum = "d27177c185b837fa57f097e482d1253468aa035379c5eb2671fa0a279109b179"
+checksum_source = "https://api.github.com/repos/pmd/pmd/releases/tags/pmd_releases/7.29.0"
+executable_path = "pmd-bin-7.29.0/bin/pmd"

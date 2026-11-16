@@ -20,6 +20,7 @@ from forja.core.gates import (
 )
 from forja.core.states import ExecutionState, Level
 from forja.languages.go import GoAdapter
+from forja.languages.java import JavaAdapter
 from tests.checks.support import RUN, Stub, draft, projects_of, sinks
 from tests.core.events.support import FakeClock
 
@@ -264,3 +265,33 @@ def test_a_project_whose_linter_is_not_installed_makes_the_lint_inconclusive_not
     assert isinstance(result, Inconclusive)
     assert result.reason is InconclusiveReason.TOOL_FAILED
     assert result.detail == "lint: golangci-lint is not installed (forja instalar installs it)"
+
+
+def java_project(root: Path) -> JavaAdapter:
+    (root / "pom.xml").write_text("<project/>", encoding="utf-8")
+    return JavaAdapter(maven=("m",))  # neither google-java-format nor PMD
+
+
+def test_a_project_whose_formatter_is_not_installed_makes_the_format_inconclusive_not_a_pass(
+    tools: Tools, tmp_path: Path
+) -> None:
+    java = java_project(tmp_path)
+    check = FormatCheck(tools, projects_of(java), tmp_path, changes_of("src/main/java/A.java"))
+
+    result = asyncio.run(check.evaluate(data()))
+
+    assert isinstance(result, Inconclusive)
+    assert result.reason is InconclusiveReason.TOOL_FAILED
+    assert result.detail == (
+        "format: google-java-format is not installed (forja instalar installs it)"
+    )
+
+
+def test_the_format_is_refused_only_for_the_projects_with_changed_files(
+    tools: Tools, tmp_path: Path
+) -> None:
+    java = java_project(tmp_path)
+    py = Stub("python", ".py", tmp_path, after=(draft("format.diff", "a.py"),))
+    check = FormatCheck(tools, projects_of(java, py), tmp_path, changes_of("a.py"))
+
+    assert isinstance(asyncio.run(check.evaluate(data())), Rejected)

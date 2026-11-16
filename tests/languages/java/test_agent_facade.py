@@ -38,10 +38,13 @@ def test_a_java_test_that_fails_is_named_to_the_agent(
     assert all(line.startswith("falhou: com.acme.") for line in failed)
 
 
-def test_a_project_that_declares_no_linter_has_no_lint_to_show(
-    project: Path, capsys: pytest.CaptureFixture[str]
+def test_a_project_that_declares_no_linter_is_told_when_the_forjas_own_is_missing(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("PATH", "")  # no PMD to find; with it, ``test_own_real`` shows the lint
+
     assert run_facade(["lint"], project, dict(os.environ)) == 0
     assert capsys.readouterr().out.splitlines() == [
-        "lint não se aplica a este projeto (java): the project does not declare that tool"
+        "lint não se aplica a este projeto (java): "
+        "the project declares no linter and pmd is missing"
     ]

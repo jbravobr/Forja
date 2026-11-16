@@ -148,7 +148,9 @@ def test_lint_runs_the_linters_the_pom_declares_and_does_not_stop_at_the_first(
     assert argv(Operation.LINT, only).count("checkstyle:check") == 0
 
 
-def test_a_tool_the_pom_does_not_declare_is_not_supported(tmp_path: Path) -> None:
+def test_a_tool_the_pom_does_not_declare_and_the_forja_did_not_install_is_not_supported(
+    tmp_path: Path,
+) -> None:
     bare = make_project(tmp_path / "bare")
 
     for operation in (Operation.FORMAT, Operation.LINT, Operation.LINT_FIX):

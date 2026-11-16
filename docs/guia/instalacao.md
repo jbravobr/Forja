@@ -65,8 +65,8 @@ O `doctor` só lê e diz o que falta; não instala nada. Cada item sai numa linh
 - `[ok ]` indica item presente. `[FALTA]` indica item ausente, e a linha seguinte, com `->`, diz o que fazer.
 - Quando a ferramenta foi encontrada na pasta de ferramentas da Forja, o detalhe diz `instalado pela Forja` e mostra o caminho; quando veio do sistema, diz `no PATH`.
 - Sempre aparecem: `git`, `ruff`, `lizard`, `gitleaks`, `jscpd`, `disco` (espaço livre) e a CLI do agente. Esta última passa por uma prova de vida: a Forja pede à CLI uma tarefa pequena de teste, então a CLI precisa estar instalada e com login feito.
-- Dentro de um repositório entram também `repositório limpo` e, conforme as linguagens detectadas, `pytest no repositório` e `mypy` (Python), `go` e `golangci-lint`, `node`, `dotnet`, `java` com `maven` ou `gradle`. O `semgrep` entra com `--semgrep-config` ou quando o repositório tem `.semgrep.yml` ou `.semgrep/`.
-- `mypy`, `golangci-lint` e as CLIs de agente além da escolhida são opcionais: aparecem, mas não contam para o resultado. Sem o `golangci-lint`, o `lint` de um projeto Go fica inconclusivo, e com a política padrão a tarefa para (veja `gates/tipos.md`).
+- Dentro de um repositório entram também `repositório limpo` e, conforme as linguagens detectadas, `pytest no repositório` e `mypy` (Python), `go` e `golangci-lint`, `node`, `dotnet`, `java` com `maven` ou `gradle`, mais `google-java-format` e `pmd`. O `semgrep` entra com `--semgrep-config` ou quando o repositório tem `.semgrep.yml` ou `.semgrep/`.
+- `mypy`, `golangci-lint`, `google-java-format`, `pmd` e as CLIs de agente além da escolhida são opcionais: aparecem, mas não contam para o resultado. Sem o `golangci-lint`, o `lint` de um projeto Go fica inconclusivo, e com a política padrão a tarefa para (veja `gates/tipos.md`). O mesmo acontece num projeto Java que não declara formatador ou linter, sem o `google-java-format` ou sem o `pmd`.
 - A saída termina em `Tudo pronto.` ou em `N item(ns) a resolver.`
 
 ![Verificação do ambiente no terminal](imagens/terminal-doctor.png)
@@ -109,7 +109,7 @@ Por linguagem, só quando ela é detectada no repositório:
 | Go | `go`, `golangci-lint` |
 | JavaScript e TypeScript | `node` |
 | C# | `dotnet-sdk` (o SDK do .NET) e `dotnet-coverage` (cobertura por teste, que a mutação usa para escolher os testes de cada linha) |
-| Java | `jdk` (Temurin), `maven` se o repositório usa Maven, `gradle` se usa Gradle |
+| Java | `jdk` (Temurin), `maven` se o repositório usa Maven, `gradle` se usa Gradle, `google-java-format` (executável único) e `pmd`, o formato e o lint do projeto que não declara os seus |
 
 Regras:
 
@@ -147,7 +147,7 @@ Sem terminal (CI) ou com `--config`, a Forja não instala por conta própria. El
 ## O que continua por sua conta
 
 - **git**, **a CLI do agente** e o **login** dela.
-- Em Windows e Linux x64, as ferramentas de linguagem que a Forja instala (`go`, `node`, `dotnet-sdk`, `jdk`, `maven`, `gradle`) são opcionais: você pode usar as suas, desde que estejam no `PATH`. `golangci-lint`, `mypy` e `dotnet-coverage` também.
+- Em Windows e Linux x64, as ferramentas de linguagem que a Forja instala (`go`, `node`, `dotnet-sdk`, `jdk`, `maven`, `gradle`) são opcionais: você pode usar as suas, desde que estejam no `PATH`. `golangci-lint`, `mypy`, `dotnet-coverage`, `google-java-format` e `pmd` também.
 - Em outras plataformas, todas as ferramentas externas: gitleaks, osv-scanner, jscpd, Semgrep, mais `go`, `node`, `dotnet`, JDK e Maven ou Gradle conforme as linguagens dos seus repositórios.
 - O ambiente do projeto alvo: o `pytest` precisa importar no Python do repositório (`forja doctor` confere), e as dependências de teste de cada linguagem são do projeto.
 - Em repositório Java com `gradlew`, o `doctor` usa o wrapper do repositório e não pede o `gradle`.

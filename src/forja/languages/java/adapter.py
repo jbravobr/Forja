@@ -1,10 +1,14 @@
 """The Java adapter: Maven or Gradle for build and tests, Spotless (google-java-format) for
 format, Checkstyle, PMD and SpotBugs for lint, and JaCoCo for coverage.
 
-It only describes commands and reads their output; the core runs them. Forja installs none of
-these: a formatter or linter runs only when the project's ``pom.xml`` declares its plugin, and
-without it the operation is not supported (the ``doctor`` and the summary say so). JaCoCo is
-different: its goals are named in full, so a project needs nothing for it. Every goal starts with
+It only describes commands and reads their output; the core runs them. A formatter or linter the
+project's ``pom.xml`` or build file declares runs through the build tool, as the project set it.
+A project that declares no formatter is formatted by the google-java-format the Forja installs,
+and one that declares no linter is checked by the PMD the Forja installs (``own``): format and
+lint are measured in every Java project, as they are in every other language. Without the
+Forja's tool the adapter says the operation cannot be measured (``unmeasurable``), which the
+check answers as inconclusive. JaCoCo's goals are named in full, so a project needs nothing for
+it. Every goal starts with
 ``clean`` so the reports a tool writes under ``target`` are the ones of this very run. A root
 with a ``pom.xml`` is a Maven project even if it also has a Gradle build file; otherwise a
 ``build.gradle[.kts]`` makes it a Gradle one (``forja.languages.java.gradle``).
@@ -35,7 +39,7 @@ from forja.core.adapters.common import fits_command_line
 from forja.core.adapters.executor import locate_in_path
 from forja.core.adapters.ownership import dotted_names, says
 from forja.core.reports import ReportFormat, ReportSpec
-from forja.languages.java import gradle, parsers, probe, selection
+from forja.languages.java import gradle, own, parsers, probe, selection
 from forja.languages.java.manifest import declared_dependencies
 from forja.languages.java.template import template
 
@@ -135,10 +139,14 @@ class JavaAdapter:
         maven: tuple[str, ...] | None = None,
         gradle: tuple[str, ...] | None = None,
         cache_dir: Path | None = None,
+        google_java_format: tuple[str, ...] | None = None,
+        pmd: Path | None = None,
     ) -> None:
         self._maven = maven or find_maven()
         self._gradle = gradle
         self._cache = cache_dir or probe.default_cache_dir()
+        self._formatter = google_java_format  # the Forja's own, for a project that declares none
+        self._pmd = pmd  # the folder of the Forja's own PMD
         self._uses_gradle = False  # what ``detect`` last found: ``tool_info`` has no root
 
     # -- finding and classifying ---------------------------------------------------------------
@@ -171,6 +179,37 @@ class JavaAdapter:
         """The packages a manifest declares; ``None`` when ``path`` is not one of this
         language's manifests, ``ValueError`` when it is one that cannot be read."""
         return declared_dependencies(path, text)
+
+    def unmeasurable(self, operation: Operation, root: Path) -> str | None:
+        """Why ``operation`` cannot measure the project at ``root``, or ``None`` when it can. A
+        project that declares no formatter or no linter is measured by the tool the Forja
+        installs: without it the code was not checked, which is not the same as having nothing
+        to show."""
+        if not self._left_to_the_forja(operation, root):
+            return None
+        if operation is Operation.FORMAT and self._formatter is None:
+            return f"{own.FORMATTER} is not installed (forja instalar installs it)"
+        if operation is Operation.LINT and self._pmd is None:
+            return f"{own.LINTER} is not installed (forja instalar installs it)"
+        return None
+
+    @staticmethod
+    def _left_to_the_forja(operation: Operation, root: Path | None) -> bool:
+        """Whether the project at ``root`` declares no tool of its own for ``operation`` (format
+        or lint), which leaves it to the Forja's. A root without a build file is no project."""
+        if root is None or operation not in (Operation.FORMAT, Operation.LINT):
+            return False
+        pom = _pom(root)
+        if pom is not None:
+            if operation is Operation.FORMAT:
+                return "spotless-maven-plugin" not in pom
+            return not JavaAdapter._linters(pom)
+        build = gradle.manifest(root)
+        if build is None:
+            return False
+        if operation is Operation.FORMAT:
+            return not gradle.declares_spotless(build)
+        return not gradle.linter_tasks(build)
 
     def classify(self, path: str) -> FileClass | None:
         parts = path.replace("\\", "/").split("/")
@@ -258,7 +297,7 @@ class JavaAdapter:
                     f"{JACOCO}:report",
                 )
             case Operation.FORMAT | Operation.LINT:
-                return NotSupported(operation.value, "the project does not declare that tool")
+                return self._own(operation, request, CONFIG_FILES)
             case _:
                 return NotSupported(operation.value, "the Java adapter does not offer it")
         return self._plan(request.root, argv, config_files=CONFIG_FILES)
@@ -300,7 +339,7 @@ class JavaAdapter:
             case Operation.COVERAGE:
                 argv = gradle.coverage_argv(tool)
             case Operation.FORMAT | Operation.LINT:
-                return NotSupported(operation.value, "the project does not declare that tool")
+                return self._own(operation, request, gradle.CONFIG_FILES)
             case _:
                 return NotSupported(operation.value, "the Java adapter does not offer it")
         if not fits_command_line(argv):
@@ -359,6 +398,33 @@ class JavaAdapter:
             config_files=CONFIG_FILES,
         )
 
+    def _own(
+        self, operation: Operation, request: OperationRequest, config_files: tuple[str, ...]
+    ) -> CommandPlan | NotSupported:
+        """The project declares no tool for this: the Forja's own formatter or linter, the same
+        command under Maven and under Gradle."""
+        lists = self._cache / "lists"
+        if operation is Operation.LINT:
+            if self._pmd is None:
+                return NotSupported(
+                    operation.value, f"the project declares no linter and {own.LINTER} is missing"
+                )
+            argv = own.lint_argv(_java(), self._pmd, request.files, lists)
+            return self._plan(request.root, argv, config_files=config_files)
+        if self._formatter is None:
+            return NotSupported(
+                operation.value, f"the project declares no formatter and {own.FORMATTER} is missing"
+            )
+        files = request.files or own.sources(request.root, _SKIPPED_DIRECTORIES)
+        if not files:
+            return NotSupported(operation.value, "the project has no Java file to format")
+        planned = own.format_argv(
+            self._formatter, files, check_only=request.check_only, lists=lists
+        )
+        if planned is None:
+            return NotSupported(operation.value, "the command line would not take these files")
+        return self._plan(request.root, planned, config_files=config_files)
+
     def _through_cmd(self) -> bool:
         return Path(self._maven[0]).suffix.lower() in {".cmd", ".bat"}
 
@@ -403,7 +469,12 @@ class JavaAdapter:
 
     def parse(self, operation: Operation, output: ToolOutput) -> ParseResult:
         gradle_run = self._uses_gradle
+        own_tool = self._left_to_the_forja(operation, output.root)
         match operation:
+            case Operation.FORMAT if own_tool:
+                return parsers.parse_own_format(output)
+            case Operation.LINT if own_tool:
+                return parsers.parse_own_lint(output, _SKIPPED_DIRECTORIES)
             case Operation.FORMAT:
                 return parsers.parse_format(output, gradle=gradle_run)
             case Operation.LINT:

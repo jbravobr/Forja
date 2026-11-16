@@ -40,6 +40,8 @@ DOTNET_HELP = "https://dotnet.microsoft.com/download"
 JAVA_HELP = "https://adoptium.net/installation/"
 MAVEN_HELP = "https://maven.apache.org/install.html"
 GRADLE_HELP = "https://gradle.org/install/"
+JAVA_FORMAT_HELP = "https://github.com/google/google-java-format"
+PMD_HELP = "https://pmd.github.io/"
 
 
 @dataclass(frozen=True)
@@ -189,6 +191,32 @@ def _java_checks(environ: Mapping[str, str], root: Path | None = None) -> list[C
     return checks
 
 
+def _java_own_checks(environ: Mapping[str, str]) -> list[Check]:
+    """The formatter and the linter of a Java project that declares none of its own."""
+    formatter = locate_in_path("google-java-format", environ.get("PATH")) is not None
+    linter = locate_in_path("pmd", environ.get("PATH")) is not None
+    return [
+        Check(
+            "google-java-format",
+            formatter,
+            _where("google-java-format", environ)
+            if formatter
+            else "google-java-format ausente: o formato de Java sem Spotless fica inconclusivo",
+            "" if formatter else _install_fix(JAVA_FORMAT_HELP),
+            required=False,
+        ),
+        Check(
+            "pmd",
+            linter,
+            _where("pmd", environ)
+            if linter
+            else "pmd ausente: o lint de Java sem linter declarado fica inconclusivo",
+            "" if linter else _install_fix(PMD_HELP),
+            required=False,
+        ),
+    ]
+
+
 def _gradle_check(environ: Mapping[str, str], root: Path) -> Check:
     wrapper = root / ("gradlew.bat" if sys.platform == "win32" else "gradlew")
     if wrapper.is_file():
@@ -259,6 +287,7 @@ async def run_checks(
             checks += _dotnet_checks(environ)
         if detection.java:
             checks += _java_checks(environ, detection.repo)
+            checks += _java_own_checks(environ)
     if semgrep_config or (detection.repo and _has_rules(detection.repo)):
         found = locate_in_path("semgrep", environ.get("PATH")) is not None
         checks.append(

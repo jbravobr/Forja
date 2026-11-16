@@ -225,7 +225,7 @@ A Forja roda neste terminal e não cria sandbox: leitura fora da cópia e rede s
 
 Verificação do ambiente num repositório limpo (`forja doctor`).
 
-Os itens variam com o repositório. Para cada linguagem detectada entram as ferramentas dela: `go` e `golangci-lint`, `node`, `dotnet`, `java` com `mvn` ou `gradle`. O `semgrep` só entra com `--semgrep-config` ou com `.semgrep.yml` ou `.semgrep/` no repositório. Itens opcionais (`mypy`, `golangci-lint` e as CLIs além da escolhida) aparecem como `[ok ]` ou `[FALTA]`, mas não contam para a saída.
+Os itens variam com o repositório. Para cada linguagem detectada entram as ferramentas dela: `go` e `golangci-lint`, `node`, `dotnet`, `java` com `mvn` ou `gradle`, mais `google-java-format` e `pmd`. O `semgrep` só entra com `--semgrep-config` ou com `.semgrep.yml` ou `.semgrep/` no repositório. Itens opcionais (`mypy`, `golangci-lint`, `google-java-format`, `pmd` e as CLIs além da escolhida) aparecem como `[ok ]` ou `[FALTA]`, mas não contam para a saída.
 
 Código de saída: `0` se nenhum item obrigatório falta; `1` caso contrário. A linha final é `Tudo pronto.` ou `N item(ns) a resolver.`.
 
@@ -310,7 +310,7 @@ forja agente medir src/inv
 | --- | --- | --- |
 | Python | `pytest`, com o Python do repositório | `ruff check` |
 | Go | `go test ./...` | `golangci-lint run` |
-| Java | `mvn test` ou `gradle test` | Checkstyle, PMD e SpotBugs, os que o projeto declara |
+| Java | `mvn test` ou `gradle test` | Checkstyle, PMD e SpotBugs, os que o projeto declara; sem nenhum, o PMD da Forja |
 | C# | `dotnet test` | `dotnet format analyzers` |
 | TypeScript e JavaScript | Vitest ou Jest | ESLint, se o projeto depende dele |
 
@@ -318,7 +318,7 @@ Depois da saída da ferramenta vem o que a Forja leu nela, uma linha para cada: 
 
 - Com mais de um projeto na cópia, cada um ganha um título (`== <linguagem>: <pasta> ==`). Os testes param no primeiro projeto que falha; o lint passa por todos.
 - Com `CAMINHO`, rodam só os projetos que o contêm. O caminho também restringe o que roda dentro do projeto onde a ferramenta aceita isso (os testes, só em Python); nas outras, roda o projeto inteiro.
-- Quando a linguagem não oferece a operação para o projeto (lint em Java ou TypeScript sem ferramenta declarada, Go sem `golangci-lint`), a fachada diz `<subcomando> não se aplica a este projeto (<linguagem>): <motivo>` e isso não conta como falha.
+- Quando a linguagem não oferece a operação para o projeto (lint em TypeScript sem ferramenta declarada, Go sem `golangci-lint`, Java sem linter declarado e sem o `pmd`), a fachada diz `<subcomando> não se aplica a este projeto (<linguagem>): <motivo>` e isso não conta como falha.
 - Numa pasta sem projeto de linguagem conhecida, a fachada diz isso e sai com `2`.
 
 O caminho deve ser relativo, existir dentro do diretório atual, não começar com `-` e não conter `..`. Senão a fachada sai com código `2` e diz "caminho não permitido" ou "caminho não encontrado dentro do projeto". Uso incorreto imprime `uso: forja agente testar|lint|medir [CAMINHO...]` e sai com `2`. A ferramenta tem limite de 600 segundos (código `124` e a mensagem "interrompido: passou de 600 s"); ferramenta que não pôde ser aberta sai com `127`. A saída mostra as últimas 80 linhas. O código de saída é o da ferramenta, ou `1` quando ela termina bem e a Forja leu nela teste que falhou ou violação de lint.
