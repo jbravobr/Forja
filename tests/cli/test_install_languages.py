@@ -47,8 +47,24 @@ def test_go_wants_go_and_golangci_lint(tmp_path: Path, environ: dict[str, str]) 
     assert names(environ, found(tmp_path, go=True)) == [*ALWAYS, "go", "golangci-lint"]
 
 
-def test_typescript_wants_node(tmp_path: Path, environ: dict[str, str]) -> None:
-    assert names(environ, found(tmp_path, typescript=True)) == [*ALWAYS, "node"]
+def test_typescript_wants_node_and_the_formatter_and_linter_of_a_project_without_them(
+    tmp_path: Path, environ: dict[str, str]
+) -> None:
+    wanted = [*ALWAYS, "node", "prettier", "eslint"]
+    assert names(environ, found(tmp_path, typescript=True)) == wanted
+
+
+def test_a_launcher_on_the_path_does_not_stand_for_a_tool_made_of_npm_packages(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    for name in ("prettier", "prettier.cmd", "eslint", "eslint.cmd", "node", "node.exe"):
+        (folder / name).write_text("x", encoding="utf-8")
+        (folder / name).chmod(0o755)
+    environ = {"PATH": str(folder), "FORJA_HOME": str(tmp_path / "home")}
+
+    assert names(environ, found(tmp_path, typescript=True)) == [*ALWAYS, "prettier", "eslint"]
 
 
 def test_csharp_wants_the_dotnet_sdk_and_dotnet_coverage(

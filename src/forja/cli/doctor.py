@@ -23,6 +23,7 @@ from forja.cli.settings import Perfil
 from forja.core.adapters.executor import locate_in_path
 from forja.executors import DEFAULT_CLI, KNOWN_CLIS, adapter_for
 from forja.executors.probe import executable_version, version_problem
+from forja.languages.typescript.own import find_eslint, find_prettier
 from forja.toolchain.install import tools_dir
 from forja.toolchain.resolve import installed_by_forja
 
@@ -42,6 +43,8 @@ MAVEN_HELP = "https://maven.apache.org/install.html"
 GRADLE_HELP = "https://gradle.org/install/"
 JAVA_FORMAT_HELP = "https://github.com/google/google-java-format"
 PMD_HELP = "https://pmd.github.io/"
+PRETTIER_HELP = "https://prettier.io/docs/install"
+ESLINT_HELP = "https://eslint.org/docs/latest/use/getting-started"
 
 
 @dataclass(frozen=True)
@@ -150,6 +153,35 @@ def _node_checks(environ: Mapping[str, str]) -> list[Check]:
             _where("node", environ) if found else "node ausente",
             "" if found else _install_fix(NODE_HELP),
         )
+    ]
+
+
+def _node_own_checks(environ: Mapping[str, str]) -> list[Check]:
+    """The formatter and the linter of a JavaScript or TypeScript project that has none of its
+    own. Only the Forja's count: a project that depends on Prettier or ESLint needs neither."""
+    prettier = find_prettier(environ)
+    eslint = find_eslint(environ)
+    return [
+        Check(
+            "prettier",
+            prettier is not None,
+            f"prettier instalado pela Forja ({prettier})"
+            if prettier
+            else "prettier ausente: o formato de um projeto sem Prettier fica inconclusivo",
+            ""
+            if prettier
+            else f"{INSTALL_HINT}, ou declare o Prettier no projeto ({PRETTIER_HELP})",
+            required=False,
+        ),
+        Check(
+            "eslint",
+            eslint is not None,
+            f"eslint instalado pela Forja ({eslint[0]})"
+            if eslint
+            else "eslint ausente: o lint de um projeto sem ESLint fica inconclusivo",
+            "" if eslint else f"{INSTALL_HINT}, ou declare o ESLint no projeto ({ESLINT_HELP})",
+            required=False,
+        ),
     ]
 
 
@@ -283,6 +315,7 @@ async def run_checks(
             checks += _go_checks(environ)
         if detection.typescript:
             checks += _node_checks(environ)
+            checks += _node_own_checks(environ)
         if detection.csharp:
             checks += _dotnet_checks(environ)
         if detection.java:

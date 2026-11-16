@@ -65,8 +65,9 @@ O `doctor` só lê e diz o que falta; não instala nada. Cada item sai numa linh
 - `[ok ]` indica item presente. `[FALTA]` indica item ausente, e a linha seguinte, com `->`, diz o que fazer.
 - Quando a ferramenta foi encontrada na pasta de ferramentas da Forja, o detalhe diz `instalado pela Forja` e mostra o caminho; quando veio do sistema, diz `no PATH`.
 - Sempre aparecem: `git`, `ruff`, `lizard`, `gitleaks`, `jscpd`, `disco` (espaço livre) e a CLI do agente. Esta última passa por uma prova de vida: a Forja pede à CLI uma tarefa pequena de teste, então a CLI precisa estar instalada e com login feito.
-- Dentro de um repositório entram também `repositório limpo` e, conforme as linguagens detectadas, `pytest no repositório` e `mypy` (Python), `go` e `golangci-lint`, `node`, `dotnet`, `java` com `maven` ou `gradle`, mais `google-java-format` e `pmd`. O `semgrep` entra com `--semgrep-config` ou quando o repositório tem `.semgrep.yml` ou `.semgrep/`.
-- `mypy`, `golangci-lint`, `google-java-format`, `pmd` e as CLIs de agente além da escolhida são opcionais: aparecem, mas não contam para o resultado. Sem o `golangci-lint`, o `lint` de um projeto Go fica inconclusivo, e com a política padrão a tarefa para (veja `gates/tipos.md`). O mesmo acontece num projeto Java que não declara formatador ou linter, sem o `google-java-format` ou sem o `pmd`.
+- Dentro de um repositório entram também `repositório limpo` e, conforme as linguagens detectadas, `pytest no repositório` e `mypy` (Python), `go` e `golangci-lint`, `node` com `prettier` e `eslint`, `dotnet`, `java` com `maven` ou `gradle`, mais `google-java-format` e `pmd`. O `semgrep` entra com `--semgrep-config` ou quando o repositório tem `.semgrep.yml` ou `.semgrep/`.
+- `mypy`, `golangci-lint`, `prettier`, `eslint`, `google-java-format`, `pmd` e as CLIs de agente além da escolhida são opcionais: aparecem, mas não contam para o resultado. Sem o `golangci-lint`, o `lint` de um projeto Go fica inconclusivo, e com a política padrão a tarefa para (veja `gates/tipos.md`). O mesmo acontece num projeto Java que não declara formatador ou linter, sem o `google-java-format` ou sem o `pmd`, e num projeto JavaScript ou TypeScript que não depende do Prettier ou do ESLint, sem os da Forja.
+- `prettier` e `eslint`, no `doctor`, são só os que a Forja instala. Um `prettier` ou `eslint` instalado para todos os projetos (`npm install -g`) não conta: é um lançador, sem as regras que acompanham o da Forja. O projeto que depende deles não precisa de nenhum dos dois.
 - A saída termina em `Tudo pronto.` ou em `N item(ns) a resolver.`
 
 ![Verificação do ambiente no terminal](imagens/terminal-doctor.png)
@@ -107,7 +108,7 @@ Por linguagem, só quando ela é detectada no repositório:
 | --- | --- |
 | Python | `mypy` (pacote Python em ambiente virtual próprio) |
 | Go | `go`, `golangci-lint` |
-| JavaScript e TypeScript | `node` |
+| JavaScript e TypeScript | `node`, `prettier` e `eslint` (pacotes npm em pasta própria), o formato e o lint do projeto que não depende deles |
 | C# | `dotnet-sdk` (o SDK do .NET) e `dotnet-coverage` (cobertura por teste, que a mutação usa para escolher os testes de cada linha) |
 | Java | `jdk` (Temurin), `maven` se o repositório usa Maven, `gradle` se usa Gradle, `google-java-format` (executável único) e `pmd`, o formato e o lint do projeto que não declara os seus |
 
@@ -123,6 +124,8 @@ Regras:
 Cada arquivo baixado tem o tamanho e o checksum (SHA-256 ou SHA-512, conforme a ferramenta) conferidos contra o manifesto antes de ser aberto. O download é interrompido se a origem anuncia ou envia mais bytes que o tamanho do manifesto. Arquivos compactados que tentam escrever fora da pasta de destino são recusados.
 
 Uma ferramenta fica instalada por inteiro ou não fica: o marcador `.forja-installed` é gravado por último, e uma falha em qualquer etapa remove o que foi feito. Não sobra instalação pela metade.
+
+`prettier` e `eslint` são pacotes npm. A Forja confere o tamanho e o checksum do pacote principal contra o manifesto e depois roda `npm ci --ignore-scripts` numa pasta própria, sobre um arquivo de travas (`package-lock.json`) que acompanha a Forja. Esse arquivo fixa cada pacote, com o checksum de cada um, e o `npm` confere todos; nenhum script de instalação dos pacotes roda. A instalação precisa do `npm` (vem com o `node`) e de acesso ao registro npm, ou ao que o seu `.npmrc` configurar. Quando uma versão nova da Forja muda as travas ou as regras do ESLint, a ferramenta é instalada de novo.
 
 Exceção a observar: `semgrep` e `mypy` vêm como pacotes Python. A Forja confere o checksum do pacote principal, mas o `pip` que o instala resolve as dependências dele sem checksum do manifesto. Essa instalação cria um ambiente virtual com o Python que roda a Forja e precisa de acesso ao índice de pacotes (PyPI, ou o índice que o seu ambiente configurar para o `pip`).
 

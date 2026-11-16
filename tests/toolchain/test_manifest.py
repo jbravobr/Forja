@@ -274,14 +274,14 @@ def test_a_problem_names_where_it_is(tmp_path: Path) -> None:
 LANGUAGE_TOOLS = {
     "python": {"mypy"},
     "go": {"go", "golangci-lint"},
-    "javascript": {"node"},
-    "typescript": {"node"},
+    "javascript": {"node", "prettier", "eslint"},
+    "typescript": {"node", "prettier", "eslint"},
     "csharp": {"dotnet-sdk", "dotnet-coverage"},
     "java": {"jdk", "maven", "gradle", "google-java-format", "pmd"},
 }
 
 
-def test_the_shipped_manifest_lists_the_fifteen_tools() -> None:
+def test_the_shipped_manifest_lists_the_seventeen_tools() -> None:
     assert sorted(tool.name for tool in load_manifest().tools) == sorted(
         [
             "gitleaks",
@@ -299,6 +299,8 @@ def test_the_shipped_manifest_lists_the_fifteen_tools() -> None:
             "gradle",
             "google-java-format",
             "pmd",
+            "prettier",
+            "eslint",
         ]
     )
 

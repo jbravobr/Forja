@@ -1,0 +1,9 @@
+{
+  "name": "forja-prettier",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The Prettier the Forja runs on a project that does not depend on one.",
+  "dependencies": {
+    "prettier": "3.10.1"
+  }
+}

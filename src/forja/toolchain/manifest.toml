@@ -396,3 +396,58 @@ algorithm = "sha256"
 checksum = "d27177c185b837fa57f097e482d1253468aa035379c5eb2671fa0a279109b179"
 checksum_source = "https://api.github.com/repos/pmd/pmd/releases/tags/pmd_releases/7.29.0"
 executable_path = "pmd-bin-7.29.0/bin/pmd"
+
+# The two below are npm packages: the artifact is the package's own tarball, and the checksum is
+# the registry's `dist.integrity` (sha512) written in hexadecimal. The packages each one needs
+# are pinned, with their checksums, by the lock file in `npm/<name>`.
+[[tools]]
+name = "prettier"
+executable = "prettier"
+purpose = "Formato de repositórios JavaScript e TypeScript que não dependem do Prettier."
+license = "MIT"
+version = "3.10.1"
+needed_by = ["javascript", "typescript"]
+
+[tools.artifacts.windows-x64]
+url = "https://registry.npmjs.org/prettier/-/prettier-3.10.1.tgz"
+kind = "npm"
+size = 3304604
+algorithm = "sha512"
+checksum = "ef4be9dd9518a0f9456c5f6e8937571d4502184229edde3eea9fbc0d86e49b68cfef1ff78bfa5a5d517a768a52237cddfc2122b6b64dd6b7388bce715a699796"
+checksum_source = "https://registry.npmjs.org/prettier/3.10.1"
+executable_path = "node_modules/prettier/bin/prettier.cjs"
+
+[tools.artifacts.linux-x64]
+url = "https://registry.npmjs.org/prettier/-/prettier-3.10.1.tgz"
+kind = "npm"
+size = 3304604
+algorithm = "sha512"
+checksum = "ef4be9dd9518a0f9456c5f6e8937571d4502184229edde3eea9fbc0d86e49b68cfef1ff78bfa5a5d517a768a52237cddfc2122b6b64dd6b7388bce715a699796"
+checksum_source = "https://registry.npmjs.org/prettier/3.10.1"
+executable_path = "node_modules/prettier/bin/prettier.cjs"
+
+[[tools]]
+name = "eslint"
+executable = "eslint"
+purpose = "Lint de repositórios JavaScript e TypeScript que não dependem do ESLint."
+license = "MIT"
+version = "10.15.0"
+needed_by = ["javascript", "typescript"]
+
+[tools.artifacts.windows-x64]
+url = "https://registry.npmjs.org/eslint/-/eslint-10.15.0.tgz"
+kind = "npm"
+size = 631085
+algorithm = "sha512"
+checksum = "fb95a0e29fb37b7b06d5612b62050eff71f521021f141ca6554034168fd74de04e2d2e9440851e929489f2c751927eceef08e1f386f9e70feba2a6af1f669272"
+checksum_source = "https://registry.npmjs.org/eslint/10.15.0"
+executable_path = "node_modules/eslint/bin/eslint.js"
+
+[tools.artifacts.linux-x64]
+url = "https://registry.npmjs.org/eslint/-/eslint-10.15.0.tgz"
+kind = "npm"
+size = 631085
+algorithm = "sha512"
+checksum = "fb95a0e29fb37b7b06d5612b62050eff71f521021f141ca6554034168fd74de04e2d2e9440851e929489f2c751927eceef08e1f386f9e70feba2a6af1f669272"
+checksum_source = "https://registry.npmjs.org/eslint/10.15.0"
+executable_path = "node_modules/eslint/bin/eslint.js"

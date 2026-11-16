@@ -72,6 +72,7 @@ def manifest_for(
         "tar.xz": ".tar.xz",
         "wheel": ".whl",
         "nupkg": ".nupkg",
+        "npm": ".tgz",
     }
     suffix = suffixes.get(kind, "")
     name = "toolpkg-1.0-py3-none-any" if kind == "wheel" else "tool"

@@ -60,6 +60,7 @@ from forja.languages.csharp.adapter import find_dotnet_coverage
 from forja.languages.go.adapter import find_golangci_lint
 from forja.languages.java.own import find_google_java_format, find_pmd
 from forja.languages.python.environment import RunEnvironment, VirtualEnvironment
+from forja.languages.typescript.own import find_eslint, find_prettier
 from forja.orchestrator.agent_runner import ExecutorAgentRunner
 from forja.orchestrator.budget import Meter
 from forja.orchestrator.config import (
@@ -150,7 +151,12 @@ def languages(
         lambda: PythonAdapter(python=(python_of or (lambda: python))(), mypy=mypy),
     )
     registry.register_language(GoAdapter(golangci_lint=lint), lambda: GoAdapter(golangci_lint=lint))
-    registry.register_language(TypeScriptAdapter(), TypeScriptAdapter)
+    # the formatter and the linter of a JavaScript or TypeScript project that has none
+    prettier, eslint = find_prettier(), find_eslint()
+    registry.register_language(
+        TypeScriptAdapter(prettier=prettier, eslint=eslint),
+        lambda: TypeScriptAdapter(prettier=prettier, eslint=eslint),
+    )
     # not a tool the Forja installs (its license is not a free one): the user's own, when there
     # is one, lets the adapter find the tests of each line
     snapshots = find_dotnet_coverage()
