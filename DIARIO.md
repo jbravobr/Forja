@@ -294,7 +294,7 @@ Com isso, mais duas decisões:
 | 8 | **Python: cosmic-ray.** O paralelismo e o limite de tempo são da Forja: uma sessão por cópia. | o mesmo |
 | 9 | **Fecho:** sai do motor tudo o que não é de Go, conferido no código; a suíte completa com `slow`; a mutação da própria Forja (`scripts/mutate.py`) passa ao cosmic-ray e ao método. | a leva pronta |
 
-**Andamento da fila em 16/11/2026:** tarefas 1 e 2 fechadas, com entrada abaixo. Tarefa 3 escrita e verificada, em `bc76b50`: a entrada dela diz o que foi medido. **A fila está parada antes da tarefa 4,** porque a medição da tarefa 3 mostrou perda no projeto pequeno, e o caso é do dono. Tarefas 4 a 9 não começadas.
+**Andamento da fila em 16/11/2026:** tarefas 1 e 2 fechadas, com entrada abaixo. Tarefa 3 escrita e verificada, em `bc76b50`: a entrada dela diz o que foi medido. A medição da tarefa 3 mostrou perda no projeto pequeno, e **o dono aceitou a perda em 16/11/2026: a fila segue, e a tarefa 4 é a próxima.** Tarefas 4 a 9 não começadas.
 
 A ordem: a tarefa 1 põe o método e o contrato no núcleo e os prova com Go. Depois vêm as ferramentas, da pilha mais cara para a mais barata pelas medições que há (Jest 356 s, Gradle 101 a 126 s, C# 36 s, Python 9,5 s no projeto gerado da fase 4), com as duas pilhas da mesma ferramenta em seguida.
 
@@ -476,7 +476,9 @@ O que mudou está no commit e no guia: `docs/guia/gates/mutacao.md`, seção "Ja
 
 ### Ponto para o dono, antes da tarefa 4
 
-A medição mostrou **perda no projeto pequeno de Jest** (13,4 s contra 10,4 s) e **ganho no projeto gerado** (22 s contra 356 s). O plano diz que medição com perda para a fila e volta ao dono. A primeira sessão seguiu sem levar o ponto. A fila está parada aqui: a tarefa 4 (Vitest, com a mesma ferramenta) só começa com a decisão do dono.
+A medição mostrou **perda no projeto pequeno de Jest** (13,4 s contra 10,4 s) e **ganho no projeto gerado** (22 s contra 356 s). O plano diz que medição com perda para a fila e volta ao dono. A primeira sessão seguiu sem levar o ponto, e a fila parou aqui até a decisão.
+
+**Decisão do dono, em 16/11/2026: aceitar a perda.** A tarefa 4 (Vitest, com a mesma ferramenta) pode começar. A regra do plano não mudou: a medição de cada tarefa seguinte que mostrar perda para a fila e volta ao dono.
 
 ### Decisões tomadas dentro da tarefa, para o dono vetar
 
@@ -556,10 +558,13 @@ Primeiro item da fila do suporte por linguagem. O que mudou está nos commits e 
 - O trabalho ficou em cinco commits de `correcoes-p0`, só na máquina: `5a53480` (Java), `9f440d1` (injeção de argumento), `479fd4f` (TypeScript e JavaScript), `4543d93` (um teste) e `3be17c4` (o diário de lá).
 - **Trabalho pago duas vezes:** lá eu escrevi um tipo `npm` para o instalador, sem saber que a tarefa 3 da fila da mutação já tinha escrito um aqui.
 - O dono mandou trazer tudo para cá. Entrou pelo commit de merge que traz esta entrada, com conflito em nove arquivos. `correcoes-p0` continua com os cinco commits.
+- **O prejuízo, medido:** o tipo `npm` descartado com 249 linhas de teste, e cerca de 1 h 07 min para validar, resolver os conflitos e verificar de novo. Em tokens não foi medido.
 
 ### Decisões do dono
 
 - **O que o `CLAUDE.md` desta branch diz sobre mutação é a verdade para o tema,** e não se questiona: vale para as ferramentas com que a Forja conduz um projeto e para o desenvolvimento da própria Forja.
+- **Um diário só, o desta branch.** O `DIARIO.md` de `correcoes-p0` virou um aviso que aponta para cá (`ae26b21`); o texto que estava lá fica no histórico (`git show 3be17c4:DIARIO.md`). Esse commit entrou aqui por um merge que mantém a árvore desta branch, para o diário não conflitar quando esta branch for para lá.
+- **A perda da tarefa 3 da fila da mutação está aceita,** e a tarefa 4 pode começar (entrada da tarefa 3).
 - **Modo manual só para a parte que roda ferramenta recém-baixada.** No modo automático o classificador de permissões recusou a execução do `google-java-format` baixado, e eu parei. O dono aprovou cada execução.
 
 ### O que ficou no merge
@@ -608,8 +613,8 @@ No worktree, com o merge resolvido e antes do commit dele, um comando de cada ve
 
 ### Para retomar
 
-- **Onde se trabalha:** no worktree `.claude/worktrees/mutacao-nova-abordagem`, branch `mutacao-nova-abordagem`. O checkout principal está em `correcoes-p0`, que tem um diário antigo: não é o que conduz.
-- **A tarefa 4 da fila da mutação** espera a decisão do dono sobre a perda no projeto pequeno (entrada da tarefa 3). Uma sessão nova serve, com aquela entrada, o plano e o guia. O contrato continua congelado.
+- **Onde se trabalha:** no worktree `.claude/worktrees/mutacao-nova-abordagem`, branch `mutacao-nova-abordagem`. O checkout principal está em `correcoes-p0`, e o `DIARIO.md` de lá só aponta para este.
+- **A tarefa 4 da fila da mutação é a próxima:** o dono aceitou a perda no projeto pequeno (entrada da tarefa 3). Uma sessão nova serve, com aquela entrada, o plano e o guia. O contrato continua congelado.
 - **No `scripts/mutate.py`, usar `--max-workers 4`:** é a condição em que a memória foi medida. Com oito, o que a esgotou em 16/11 não foi achado.
 - **Seguinte na fila do suporte por linguagem:** instalar dependência nova só existe para PyPI (`checks/dependency_install.py`).
 - **Modo automático:** o classificador recusou, nesta sessão, executar um binário recém-baixado. Se a prova de uma ferramenta nova for recusada de novo, o caminho é o modo manual só para aquela parte.
