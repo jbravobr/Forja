@@ -1559,7 +1559,7 @@ Sessão nova, no worktree `.claude/worktrees/mutacao-nova-abordagem`. O worktree
 
 ## 16/11/2026 — tarefa 1 da fila da mutação: o método do Google no núcleo, com Go no motor da Forja
 
-Sessão nova, no worktree `.claude/worktrees/mutacao-nova-abordagem`, a partir de `a1f39cf`. Commit `36ad0be`, na branch `mutacao-nova-abordagem`, só na máquina. Só Go mudou de comportamento. Python, Java, C#, JavaScript e TypeScript continuam com a nota e as regras de antes, até a tarefa da ferramenta de cada uma.
+Sessão nova, no worktree `.claude/worktrees/mutacao-nova-abordagem`, a partir de `a1f39cf`. Commits `36ad0be` e `7de8335` (a correção da revisão de segurança), na branch `mutacao-nova-abordagem`, só na máquina. Só Go mudou de comportamento. Python, Java, C#, JavaScript e TypeScript continuam com a nota e as regras de antes, até a tarefa da ferramenta de cada uma.
 
 ### Orçamento
 
@@ -1586,7 +1586,7 @@ Declarado antes de começar: até 4 horas; a suíte rápida com 8 processos e a 
 | Resumo | Seção "Mutantes vivos", só quando há: cada mutante vivo de uma tentativa que virou commit, com o motivo dado ou a frase de que o autor não respondeu. | `orchestrator/summary.py` |
 | Guia | Seção "Go: o método do Google" em `gates/mutacao.md`, com a tabela de código árido, o veredito por modo e o "não é útil"; `min_score` sem efeito em Go. | `docs/guia/gates/mutacao.md`, `docs/guia/forja-toml.md` |
 
-Testes novos: `tests/mutation/test_arid.py` (71 casos), `tests/mutation/test_choice.py` (9), `tests/checks/test_mutation_method.py` (10), `tests/orchestrator/test_live_mutant_return.py` (7), um em `tests/checks/test_languages_together.py` e cinco casos em `tests/core/artifacts/test_llm_output.py`. Em `tests/languages/go/test_mutation.py`, com Go de verdade, os casos que afirmavam a nota passaram a afirmar o achado, e entraram três: o mutante que continua vivo depois da cobrança é aprovado com nota, o código que só registra não ganha mutante, e esse mesmo código é aprovado quando o que calcula é conferido.
+Testes novos: `tests/mutation/test_arid.py` (81 casos), `tests/mutation/test_choice.py` (9), `tests/checks/test_mutation_method.py` (10), `tests/orchestrator/test_live_mutant_return.py` (8), um em `tests/checks/test_languages_together.py` e cinco casos em `tests/core/artifacts/test_llm_output.py`. Em `tests/languages/go/test_mutation.py`, com Go de verdade, os casos que afirmavam a nota passaram a afirmar o achado, e entraram três: o mutante que continua vivo depois da cobrança é aprovado com nota, o código que só registra não ganha mutante, e esse mesmo código é aprovado quando o que calcula é conferido.
 
 ### Como o veredito novo corre, em `blocking`
 
@@ -1606,10 +1606,10 @@ Leituras das referências:
 4. **Corpo vazio é árido.** "Todo o corpo é árido" vale para corpo sem nada.
 5. **`log.Fatal` e `log.Panic` não são áridos:** encerram o programa.
 6. **Regras de outras linguagens valem no equivalente de Go** (regra 7): o `print` de Python virou `fmt.Print*` e `println`; a mensagem de exceção de Java virou os argumentos de `errors.New`, `fmt.Errorf` e `panic`. O texto do `panic` é árido como expressão, não como comando: a condição que leva a ele continua mutada.
-7. **Tempo:** além de `time.Sleep` e dos prazos, é árida toda conta com uma unidade de tempo (`20 * time.Second`), que é o exemplo do blog. A espera por serviço pronto (o `Wait` do gRPC) não entrou: não achei forma geral em Go, e ela só importa para a remoção de comando.
+7. **Tempo:** além de `time.Sleep`, dos temporizadores de `time` e de `context.WithTimeout` e `WithDeadline`, é árida toda conta com uma unidade de tempo (`20 * time.Second`), que é o exemplo do blog. A espera por serviço pronto (o `Wait` do gRPC) não entrou: não achei forma geral em Go, e ela só importa para a remoção de comando.
 8. **`len(x)` contra `0`:** o artigo fala de trocar `>` por `<`. O motor troca `>` por `>=`; a regra ficou "nunca vira comparação sempre verdadeira ou nunca verdadeira", nos dois lados.
 9. **`<` por `!=` em laço** não precisa de regra: o motor nunca faz essa troca.
-10. **O log é reconhecido pelo nome** (`log`, `logger`, `slog`, `klog`, `glog`, em pacote, variável ou campo). Um registrador com outro nome não é reconhecido, nem o que vem de uma chamada (`log.With(k).Print(...)`).
+10. **O log é reconhecido pelo nome** (`log`, `logger`, `slog`, `klog`, `glog`, em pacote, variável ou campo) e pelo começo do nome do que é chamado (`Print`, `Debug`, `Info`, `Warn`, `Error`, `Trace`). Um registrador com outro nome não é reconhecido, nem o que vem de uma chamada (`log.With(k).Print(...)`), nem `logger.Log(...)`.
 
 Desenho:
 
@@ -1640,6 +1640,17 @@ No gerado, os 2 vivos de depois (`calc.go:54` e `calc.go:81`) estão entre os 13
 - **Mutante equivalente deixou de ser cobrado para sempre.** Antes, `a - 0` por `a + 0` baixava a nota em toda tentativa. Agora é cobrado uma vez, e o autor de testes pode responder que não é útil.
 - **O contrato para as ferramentas está posto no núcleo:** um achado por mutante vivo com arquivo e linha, `LIVE_MUTANT`, `charged`, `Approved.notes`, `not_useful` e a seção do resumo não sabem de linguagem. O que cada tarefa de ferramenta traz é quem gera e roda os mutantes, e a tabela de nó árido da gramática.
 
+### A revisão de segurança do commit
+
+A revisão automática de `36ad0be` apontou dois pontos, os dois procedentes em parte. Corrigidos em `7de8335`, com os números na verificação abaixo.
+
+- **O motivo do `not_useful` ia cru para o resumo.** É texto do agente, e com quebras de linha podia se passar por título ou por outro item do resumo que o dono lê. Agora vai para o log numa linha só, antes do corte em 500 caracteres. O alvo e a mudança de cada mutante são do gate, não do agente, e a resposta só é lida quando o alvo é o de um mutante que o gate achou vivo; isso já era assim.
+- **As regras de nó árido por nome eram largas demais,** e tiravam mutante de código que não é árido:
+  - *Qualquer método de algo chamado `log` era linha de log.* `log.Append(...)` pode ser o log de um livro-razão. Agora só o que começa por `Print`, `Debug`, `Info`, `Warn`, `Error` ou `Trace`. `Fatal` e `Panic` ficam de fora por essa mesma regra.
+  - *`Grow` e `SetDeadline`, `SetReadDeadline`, `SetWriteDeadline` em qualquer tipo.* Eram extensões minhas (o equivalente em Go do `reserve` e do prazo do artigo), e um método de mesmo nome num tipo do projeto perdia os mutantes, com a condição do `if` em volta. Saíram. O que o artigo nomeia para Go (`make`, `runtime.KeepAlive`) fica, e o tempo continua coberto por `time.Sleep`, pelos temporizadores e pela unidade de tempo.
+  - *A função escrita dentro de código árido era árida junto.* Em `log.Print(func() int { ... }())` o corpo da função é código como outro qualquer. A caminhada agora para na função literal.
+- **Não segui uma sugestão:** reconhecer o log só quando o pacote `log` ou `slog` da biblioteca padrão está importado. O registrador num campo (`s.logger.Info`) é a forma mais comum em Go, e o motor não resolve tipos nem importações. O limite está no guia: uma variável chamada `logger` que não seja um registrador perde os mutantes das chamadas `Info`, `Error` e semelhantes.
+
 ### Achados fora da tarefa, não tratados
 
 - **Em `observation`, o achado de um gate não chega a lugar nenhum que eu tenha achado.** `PipelineOutcome.reports` não tem quem o leia em `src`. O guia diz "só aparece no relatório". Vale para todo gate em observação, e a mutação nasce em observação.
@@ -1648,9 +1659,9 @@ No gerado, os 2 vivos de depois (`calc.go:54` e `calc.go:81`) estão entre os 13
 ### Verificação
 
 - `ruff check .`, `ruff format --check src tests scripts/mutate.py` e `mypy` strict: limpos, 659 arquivos.
-- `pytest -m "not slow" -n 8`, Python 3.12, no código final: 10184 aprovados, 41 pulados, nenhuma falha, 227 s. A primeira rodada, em Python 3.13, deu 10159 aprovados e a falha conhecida de `tests/ui/test_panels_exact.py`.
-- `tests/languages/go` inteiro, com Go 1.27.4 de verdade, no código final: 78 aprovados em 62 s.
-- Mutação da própria Forja, `scripts/mutate.py`, sobre os dois módulos novos. Primeira rodada: 16 sobreviventes, 13 em `mutation/arid.py` (92 mutantes) e 3 em `mutation/choice.py` (7), e 3 sítios em linhas sem teste. Quase todos estavam em conferências redundantes (`is None` de nó que nunca falta, o tipo do nó conferido duas vezes); essas saíram por reescrita. Os que apontavam teste que faltava ganharam teste: o `else if` que faz alguma coisa, o `if` que só parece consulta a cache (cinco formas), `time.January` e `unit.Second`, e `0 < a`. Um deles mostrou um defeito: `dial().SetDeadline(...)` não era reconhecido como prazo, porque quem recebe a chamada não é um nome; passou a ser. Segunda rodada, com `--mutate-all`: `arid.py` com 54 mutantes e nenhum vivo; `choice.py` com 4 e um vivo (`number - 1` por `number - 0`), morto por teste novo e conferido à mão (com a mutação aplicada o teste falha). O script não rodou de novo sobre `choice.py`.
+- `pytest -m "not slow" -n 8`, Python 3.12, no código final, depois da correção da revisão de segurança: 10195 aprovados, 41 pulados, nenhuma falha, 228 s. Em `36ad0be`, 10184 aprovados. A primeira rodada, em Python 3.13, deu 10159 aprovados e a falha conhecida de `tests/ui/test_panels_exact.py`.
+- `tests/languages/go` inteiro, com Go 1.27.4 de verdade, no código final: 78 aprovados em 71 s.
+- Mutação da própria Forja, `scripts/mutate.py`, sobre os dois módulos novos. Primeira rodada: 16 sobreviventes, 13 em `mutation/arid.py` (92 mutantes) e 3 em `mutation/choice.py` (7), e 3 sítios em linhas sem teste. Quase todos estavam em conferências redundantes (`is None` de nó que nunca falta, o tipo do nó conferido duas vezes); essas saíram por reescrita. Os que apontavam teste que faltava ganharam teste: o `else if` que faz alguma coisa, o `if` que só parece consulta a cache (cinco formas), `time.January` e `unit.Second`, e `0 < a`. Segunda rodada, com `--mutate-all`: `arid.py` com 54 mutantes e nenhum vivo; `choice.py` com 4 e um vivo (`number - 1` por `number - 0`), morto por teste novo e conferido à mão (com a mutação aplicada o teste falha). Terceira rodada, depois da correção da revisão de segurança, com `--mutate-all`: `arid.py` com 49 mutantes e `choice.py` com 4, todos mortos.
 - `tests/checks/test_characterization.py` e `tests/checks/test_real_languages.py` com `-k "go or characteriz or weak or protect"`, que por causa de `goes` no nome do teste pegou o reparo de ponta a ponta de todos os projetos: 27 aprovados ao fim. Na primeira rodada, 23 aprovados e 4 falhas, as quatro de Java (Maven e Gradle), porque eu não tinha definido `JAVA_HOME`; com o JDK 21, as quatro passaram (349 s).
 - Não rodou: a suíte completa com `slow`; os testes `slow` de mutação de Python, Java, C# e TypeScript (o caminho delas no gate não mudou, e a suíte rápida tem um teste que o afirma); a mutação dos outros arquivos de `src` tocados (`checks/mutation.py`, `checks/each.py`, `mutation/sites.py`, `mutation/model.py`, `orchestrator/task_cycle.py`, `orchestrator/summary.py`, `orchestrator/measurer.py`, `core/gates/models.py`, `core/artifacts/llm_output.py`); execução com agente real, e com ela o caminho de `blocking` de ponta a ponta com uma CLI de verdade; Linux e macOS.
 
