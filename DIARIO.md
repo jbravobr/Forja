@@ -1668,3 +1668,112 @@ A revisão automática de `36ad0be` apontou dois pontos, os dois procedentes em 
 ### Para retomar
 
 Sessão nova, no mesmo worktree, que agora tem ambiente próprio em Python 3.12. Seguinte: a tarefa 2 da fila, a remoção de comando (SBR) em Go, no motor da Forja. Ela lê de novo o apêndice do artigo: as regras de declaração, de `return`, de rótulo e de bloco vazio são dela. O contrato continua congelado.
+
+## 16/11/2026 — tarefa 2 da fila da mutação: a remoção de comando (SBR) em Go, no motor da Forja
+
+Sessão nova, no worktree `.claude/worktrees/mutacao-nova-abordagem`, a partir de `557f020`. Commit `e282378`, na branch `mutacao-nova-abordagem`, só na máquina, feito quando o dono pediu. Só Go mudou de comportamento. O contrato não mudou.
+
+### Orçamento
+
+Declarado antes de começar: até 3 horas; a suíte rápida com 8 processos e a medição de Go sozinha, com a máquina parada; cerca de 1 milhão de tokens, com os agentes. Gasto: cerca de uma hora e cinco minutos de relógio. Os tokens não foram medidos por mim. Um agente de leitura, um só.
+
+### O que foi lido
+
+- Deste diário: os títulos de todas as entradas e, por inteiro, as três de 16/11 (as pendências abertas, a mudança de referência com o plano, e a tarefa 1). As entradas anteriores não foram relidas.
+- Os dois artigos do Google, por inteiro, de novo nesta sessão: o PDF com o texto extraído pelo `pypdf` (as nove páginas, com o apêndice A) e o corpo da página do blog. As figuras 1 e 2 do artigo são imagens e não foram lidas.
+- A pasta `mutation/` e `checks/mutation.py`, por inteiro; o leitor do perfil de cobertura de Go, em `core/reports/coverage_readers.py`; os testes de `tests/mutation`, `tests/checks/test_mutation_method.py` e `tests/languages/go/test_mutation.py`.
+- Conferido rodando, não lido: a forma que o tree-sitter dá a cada comando de Go (a árvore impressa de um arquivo com todos eles) e o que o compilador recusa (`go build`, Go 1.27.4, 20 casos). O que saiu daí: `x++` e `x += 1` contam como leitura da variável, `x = 1` não; `p.campo = 1` e `xs[0] = 1` contam; a variável do `range` e a do `switch v := x.(type)` não lidas são erro; rótulo sem salto é erro; função com retorno que não termina num comando terminal é erro.
+
+### O que foi feito
+
+| Parte | Mudança | Arquivos |
+| --- | --- | --- |
+| A remoção | Módulo novo. Lista os comandos de Go que saem inteiros e os blocos que viram `{}`, e tira da lista o que deixaria um arquivo que não compila. `GoReadings` percorre o arquivo uma vez, com os escopos de Go, e sabe onde cada variável de função, cada import e cada rótulo é lido. | `mutation/removal.py` (novo) |
+| Os sítios | `productive()` passou a devolver também os sítios de remoção, das famílias `statement` e `block`, as duas SBR. `discover()` não mudou: as outras linguagens e a conta de linha sem teste seguem como estavam. O sítio de um bloco tem `inside`, a linha do primeiro comando de dentro, que é a que diz se um teste chega lá. | `mutation/sites.py`, `mutation/model.py` |
+| Nó árido | `Arid.keeps()`: um comando ou bloco não sai quando é árido, quando está dentro de nó árido, ou quando a linguagem diz que nunca sai. Em Go, nunca sai o comando que só reserva memória ou só diz quanto tempo. | `mutation/arid.py` |
+| A escolha | SBR entrou no sorteio das famílias. | `mutation/choice.py` |
+| O achado | A alteração de um comando removido aparece como `delete <primeira linha>`, com `...` quando o comando tem mais linhas, e a de um bloco como `empty the block`. | `mutation/model.py` |
+| Guia | Seção "Remoção de comando (SBR)" em "Go: o método do Google": o que sai, o que nunca sai e por quê, e os textos do achado. | `docs/guia/gates/mutacao.md` |
+
+Testes novos: `tests/mutation/test_removal.py` (90 casos), um em `tests/checks/test_mutation_method.py` (o bloco só ganha mutante quando um teste executa o que há dentro dele) e dois em `tests/languages/go/test_mutation.py`, com Go de verdade: o comando que nenhum teste confere (`calls++`) é um mutante vivo, e é aprovado quando o teste confere a contagem. Em `tests/mutation/test_arid.py` o auxiliar passou a olhar só as trocas de operador, e em `tests/mutation/test_choice.py` o sorteio tem cinco famílias.
+
+### O que sai e o que não sai
+
+- **Sai:** chamada, atribuição, `x++`, `x--`, envio e recebimento em canal, `go`, `defer`, `break`, `continue`, `fallthrough`; `if`, `for`, `switch` e `select` inteiros; o bloco de um `if`, de um `else`, de um `for` e o bloco solto, que viram `{}`.
+- **Nunca sai, pelo apêndice:** `return`, declaração (`var`, `const`, `type`, `:=`) e comando com rótulo.
+- **Nunca sai, porque Go não compila sem:** a única leitura de uma variável da função, o único uso de um import, o único salto para um rótulo, e o comando com que uma função que devolve valor tem de terminar (o último e, descendo pelos ramos dele, o último de cada um).
+- **Nunca sai, por ser árido:** o comando árido, o comando composto árido (nem o bloco dele é esvaziado), e o comando que só reserva memória ou só diz quanto tempo.
+
+### Decisões minhas dentro da tarefa, para o dono vetar
+
+Leituras das referências:
+
+1. **O que Go não compila não vira mutante.** O apêndice tira `return`, declaração e rótulo pelo erro de compilação que a remoção causa, e diz o que Go tem de particular: "deleting the only statement using a variable in Go will result in a compilation error in the line declaring the variable". Ele usa isso para justificar a declaração árida, e não diz que deixa de apagar o único uso. Levei o princípio até lá: um mutante que não compila morre pela compilação, com qualquer teste, e ocupa o único mutante da linha. Sem essa regra, 9% das remoções possíveis nos pacotes medidos abaixo não compilariam.
+2. **`panic(...)` e a atribuição de um erro saem.** Em Java o apêndice não apaga `throw` porque "can cause compilation errors". Em Go esse erro é o "missing return", que a regra do fim de função já cobre. Sem o `panic` ou sem `err = errors.New(...)` o erro deixa de existir, e isso um teste confere. O texto do erro continua árido (decisão 6 da tarefa 1).
+3. **O comando que só reserva memória ou só diz quanto tempo não sai:** `buf = make(...)`, `espera = 20 * time.Second`, `<-time.After(d)`, `t = time.NewTimer(d)`, `time.AfterFunc(d, f)`, `ctx, stop = context.WithTimeout(...)`. O apêndice fala de apagar a linha tanto quanto de mudar o valor ("deleting this line or changing the allocation size"), e diz que mutação de tempo é evitada. Na tarefa 1 essas eram expressões áridas num comando que não era árido; agora o comando feito só delas também não sai. Um comando que faz mais alguma coisa sai (`a = len(make([]int, b))`).
+4. **`break`, `continue` e `fallthrough` saem.** O apêndice não os exclui, e são comandos. Com rótulo, só quando há outro salto para o mesmo rótulo.
+5. **O `if` ou o laço que tem um `return` dentro sai inteiro.** O `return` nunca é apagado como comando, e o apêndice diz que "both the if statement and its block can be fully removed by SBR"; o exemplo da consulta a cache é um `if` com `return` removido.
+6. **O corpo de uma função não é esvaziado.** É da declaração, e declaração não é mutada. O `case` não tem bloco na gramática de Go: os comandos dele saem um a um.
+
+Desenho:
+
+7. **O mutante fica na linha em que o comando começa,** e só existe se essa linha é da tentativa. Um `if` cuja linha mudou sai com o corpo inteiro, mesmo que o corpo seja antigo.
+8. **Na linha do `if`, o SBR é o `if` inteiro;** o bloco só é o mutante quando o `if` não pode sair. É a regra da tarefa 1: da família sorteada, o primeiro sítio da linha na ordem do arquivo. O caso comum é `x, err := f(); if err != nil { return err }`: tirar o `if` deixaria `err` sem leitura, e o que sai é o bloco.
+9. **O bloco conta como executado pela linha do primeiro comando de dentro.** A linha em que ele abre é a do `if`, que o perfil de Go dá como executada mesmo quando o bloco não roda.
+10. **A leitura das variáveis é por nome, com os escopos de Go e sem tipos.** Onde um nome é chave de um literal de struct e também variável, a conta erra. O erro custa um mutante: sai um que não compila (morre, e nada é cobrado), ou deixa de sair um que compilaria.
+11. **O nome de um pacote importado sem apelido é procurado nos dois últimos trechos do caminho,** sem o que um nome não pode ter (`yaml` de `yaml.v3`, `multierror` de `go-multierror`, `chi` e `v5` de `chi/v5`). O último trecho de qualquer import vale antes do penúltimo de outro: `unicode` é o import desse caminho, e não o de `unicode/utf8`. O nome de verdade é o que o pacote declara, e a Forja não o lê.
+12. **SBR só entra em `productive()`,** que é a lista do método. Em `discover()` mudaria a nota das outras cinco linguagens e a conta de linha sem teste, que o contrato diz que não muda.
+
+### A prova de que o que sai compila
+
+Um script copia pacotes da biblioteca padrão de Go 1.27.4 para um módulo próprio, tira um comando ou bloco de cada vez e roda `go build` do pacote. Dos 22 pacotes escolhidos, 17 compilam sozinhos fora da biblioteca; os outros 5 dependem de pacotes internos e ficaram de fora.
+
+| O que foi tirado | Tentados | Compilam |
+| --- | --- | --- |
+| Sítios SBR que a Forja faz, 25 por pacote, de 8065 nos 17 pacotes | 425 | 425 |
+| Remoções que a Forja recusa pelas regras de compilação, 25 por pacote, em 5 pacotes (`bufio`, `encoding/csv`, `text/scanner`, `go/scanner`, `flag`) | 115 | 0 |
+
+Nesses 5 pacotes havia 1789 remoções possíveis pelo tipo do comando, e as regras de compilação recusaram 157 (9%). Os números da tabela são do código final. As duas linhas também rodaram antes da reescrita descrita na verificação, com o mesmo resultado.
+
+### Medições
+
+`MutationCheck.evaluate` em segundos, duas rodadas, uma execução de cada vez, máquina parada. "Antes" é `557f020`. Os dois primeiros projetos são os da fase 4 da leva de desempenho, com o mesmo medidor (`%LOCALAPPDATA%\forja-fase4\go\medir.py`). O terceiro é desta tarefa.
+
+| Projeto | Antes | Depois | Veredito |
+| --- | --- | --- | --- |
+| Pequeno (um caso aprovado, um rejeitado) | 5,72 / 5,64 | 5,46 / 5,65 | igual: aprovado, e rejeitado em `calc.go:8` |
+| Gerado (12 funções novas, 300 testes em 30 arquivos) | 4,54 / 4,31 | 4,29 / 4,30 | igual: rejeitado em `calc.go:54` e `calc.go:81` |
+| Só comandos (12 funções novas de dois comandos, `s.sum += a` e `s.calls++`, 36 testes; os de três funções só chamam) | 0,83 / 0,78 | 4,00 / 3,80 | antes aprovado, sem nenhum mutante; depois rejeitado em `calc.go:20` |
+
+### Conclusões
+
+- **Sem perda nos projetos da fase 4:** mesmo tempo e mesmo veredito. Neles toda linha já tinha um operador para trocar, e o SBR só entrou no sorteio.
+- **O terceiro projeto mostra o que o SBR é para:** um arquivo só de comandos era aprovado em menos de um segundo porque nenhum mutante era feito, com três funções que os testes só chamavam. Agora sete mutantes rodam e um deles vive. O tempo a mais é o desses sete mutantes, e o limite de sete por arquivo é o teto dele.
+- **Sete por arquivo esconde linha fraca, como na tarefa 1.** No terceiro projeto, das seis linhas das três funções só chamadas, uma foi sorteada.
+- **A regra de compilação é o que faz o SBR valer em Go.** Sem ela, uma em cada onze remoções morreria pela compilação e contaria como teste bom.
+- **Custo conhecido, não tratado:** tirar o comando que faz um laço andar (`i++` num `for` sem cláusula) ou esvaziar o corpo de um `for` sem condição dá um mutante que não termina. Ele morre por tempo, depois de dez vezes a duração da base (no mínimo 2 s), e é julgado de novo sozinho. As referências não falam disso.
+
+### A revisão independente
+
+Um agente de leitura revisou `mutation/removal.py` sem rodar nada, com a pergunta de onde o código diria "pode sair" e Go não compilaria, ou o contrário. Não achou defeito no percurso dos escopos, nas regras de fim de função nem nas de rótulo. Dois pontos procedentes, corrigidos: o nome do pacote com hífen ou com versão no meio do caminho não era reconhecido (decisão 11), e a pergunta "é o último comando da lista" refazia a lista a cada comando, quadrático numa função muito longa. A minha primeira correção do nome do pacote tinha um defeito, que a prova de compilação mostrou pela contagem de sítios (8074 no lugar de 8065): num arquivo que importa `unicode` e `unicode/utf8`, o segundo ficava com as leituras do primeiro. Corrigido, com teste nas duas ordens de import. Dois pontos registrados e não tratados, de custo desprezível segundo o próprio agente: o pacote usado só num parâmetro de tipo (`func F[T pkg.C]()`) não é visto como uso, e `.parent` no tree-sitter custa a profundidade do nó.
+
+### Achados fora da tarefa, não tratados
+
+- `scripts/mutate.py` acusa 2 sítios de `mutation/sites.py` em linhas que nenhum teste rápido executa. Estão em código que esta tarefa não tocou; não conferi quais são.
+
+### Verificação
+
+- `ruff check .`, `ruff format --check src tests scripts/mutate.py` e `mypy` strict: limpos, 661 arquivos, no código final.
+- `pytest -m "not slow" -n 8`, Python 3.12, no código final: 10287 aprovados, 41 pulados, nenhuma falha, 221 s. Antes da reescrita, 10278.
+- `tests/languages/go` inteiro, com Go 1.27.4 de verdade, no código final: 80 aprovados em 72 s. Os casos da tarefa 1 deram o mesmo veredito (aprova a função conferida, acha o teste que só chama).
+- `tests/cli/test_links_da_documentacao.py` e `tests/cli/test_guia_cobre_codigo.py`: 173 aprovados, depois da mudança do guia.
+- Mutação da própria Forja, `scripts/mutate.py`, sobre os cinco arquivos de `src` tocados. Primeira rodada: `arid.py` (60 mutantes), `sites.py` (55), `model.py` (5) e `choice.py` (4) sem sobrevivente; `removal.py` com 82 mutantes e 14 vivos, e um sítio em linha sem teste. Dos 14, doze estavam em código que pedia reescrita (comparações de posição com constantes, duas conferências que nunca falham, o nome do pacote) e saíram com ela; dois apontavam teste que faltava, e ganharam: o `switch v := ...` com outra variável `v` do lado de fora, e o rótulo de mesmo nome numa função de dentro. Entraram mais dois testes, para o que a reescrita deixou sem prova: a leitura que é a primeira coisa do comando (`v++`) e o comentário na mesma linha do último comando. Segunda rodada, só `removal.py`, diferencial: 61 mutantes, nenhum vivo, nenhuma linha sem teste. Terceira rodada, depois da correção do nome do pacote: 65 mutantes, nenhum vivo. Na segunda rodada os testes de `test_removal.py` executavam todas as 182 instruções do módulo; depois da correção do nome do pacote isso não foi medido de novo.
+- Não rodou: a suíte completa com `slow`; os testes `slow` de mutação das outras cinco linguagens (o caminho delas não mudou: `discover()` é o mesmo); `scripts/mutate.py` com `--mutate-all`; execução com agente real; Linux e macOS.
+
+### Material fora do repositório
+
+Em `%LOCALAPPDATA%\forja-fase4\go`, ao lado do medidor da fase 4: `tarefa2_medir_comandos.py` (o terceiro projeto), `tarefa2_compila.py` e `tarefa2_recusados.py` (a prova de compilação), `tarefa2_resultados.jsonl` e `tarefa2_compila.log`.
+
+### Para retomar
+
+Sessão nova, no mesmo worktree. Seguinte: a tarefa 3 da fila, TypeScript e JavaScript com Jest pelo StrykerJS. Ela começa provando, antes de qualquer código, o que o levantamento não provou: que o StrykerJS roda no Windows, que roda sem alterar o projeto do usuário, a sintaxe que restringe às linhas e os campos do relatório. O contrato continua congelado.
