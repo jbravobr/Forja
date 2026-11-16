@@ -375,3 +375,111 @@ algorithm = "sha512"
 checksum = "e31240382c3dbad24c2f2ad393d808362e37e2d0719f2bb0b7c954fc89f2a0a6a029ddbfce1ff6ba2ee7716a03d2a65e26bc42958cdb960f22521e5ec01001dd"
 checksum_source = "https://registry.npmjs.org/@stryker-mutator/core/10.1.1"
 executable_path = "node_modules/@stryker-mutator/core/bin/stryker.js"
+
+[[tools]]
+name = "google-java-format"
+executable = "google-java-format"
+purpose = "Formato de repositórios Java que não declaram um formatador."
+license = "Apache-2.0"
+version = "2.0.0"
+needed_by = ["java"]
+
+[tools.artifacts.windows-x64]
+url = "https://github.com/google/google-java-format/releases/download/v2.0.0/google-java-format_windows-x86-64.exe"
+kind = "binary"
+size = 32956416
+algorithm = "sha256"
+checksum = "6e757021d3b5a8133ca3b5b1915c4cf38dc46ad0886bc9059fcc2ccb7b6036e5"
+checksum_source = "https://api.github.com/repos/google/google-java-format/releases/tags/v2.0.0"
+executable_path = "google-java-format.exe"
+
+[tools.artifacts.linux-x64]
+url = "https://github.com/google/google-java-format/releases/download/v2.0.0/google-java-format_linux-x86-64"
+kind = "binary"
+size = 33687816
+algorithm = "sha256"
+checksum = "c351f587e6dd1f11836be7296894ea2ab3bd91847dbd14101f4f04d390380fe9"
+checksum_source = "https://api.github.com/repos/google/google-java-format/releases/tags/v2.0.0"
+executable_path = "google-java-format"
+
+[[tools]]
+name = "pmd"
+executable = "pmd"
+purpose = "Lint de repositórios Java que não declaram um linter."
+license = "BSD-4-Clause AND Apache-2.0"
+version = "7.29.0"
+needed_by = ["java"]
+
+[tools.artifacts.windows-x64]
+url = "https://github.com/pmd/pmd/releases/download/pmd_releases%2F7.29.0/pmd-dist-7.29.0-bin.zip"
+kind = "zip"
+size = 134606804
+algorithm = "sha256"
+checksum = "d27177c185b837fa57f097e482d1253468aa035379c5eb2671fa0a279109b179"
+checksum_source = "https://api.github.com/repos/pmd/pmd/releases/tags/pmd_releases/7.29.0"
+executable_path = "pmd-bin-7.29.0/bin/pmd.bat"
+
+[tools.artifacts.linux-x64]
+url = "https://github.com/pmd/pmd/releases/download/pmd_releases%2F7.29.0/pmd-dist-7.29.0-bin.zip"
+kind = "zip"
+size = 134606804
+algorithm = "sha256"
+checksum = "d27177c185b837fa57f097e482d1253468aa035379c5eb2671fa0a279109b179"
+checksum_source = "https://api.github.com/repos/pmd/pmd/releases/tags/pmd_releases/7.29.0"
+executable_path = "pmd-bin-7.29.0/bin/pmd"
+
+# The two below are npm packages, as `stryker-js` is: the artifact is the package's own tarball,
+# and the checksum is
+# the registry's `dist.integrity` (sha512) written in hexadecimal. The packages each one needs
+# are pinned, with their checksums, by the lock file in `npm/<name>`.
+[[tools]]
+name = "prettier"
+executable = "prettier"
+purpose = "Formato de repositórios JavaScript e TypeScript que não dependem do Prettier."
+license = "MIT"
+version = "3.10.1"
+needed_by = ["javascript", "typescript"]
+
+[tools.artifacts.windows-x64]
+url = "https://registry.npmjs.org/prettier/-/prettier-3.10.1.tgz"
+kind = "npm"
+size = 3304604
+algorithm = "sha512"
+checksum = "ef4be9dd9518a0f9456c5f6e8937571d4502184229edde3eea9fbc0d86e49b68cfef1ff78bfa5a5d517a768a52237cddfc2122b6b64dd6b7388bce715a699796"
+checksum_source = "https://registry.npmjs.org/prettier/3.10.1"
+executable_path = "node_modules/prettier/bin/prettier.cjs"
+
+[tools.artifacts.linux-x64]
+url = "https://registry.npmjs.org/prettier/-/prettier-3.10.1.tgz"
+kind = "npm"
+size = 3304604
+algorithm = "sha512"
+checksum = "ef4be9dd9518a0f9456c5f6e8937571d4502184229edde3eea9fbc0d86e49b68cfef1ff78bfa5a5d517a768a52237cddfc2122b6b64dd6b7388bce715a699796"
+checksum_source = "https://registry.npmjs.org/prettier/3.10.1"
+executable_path = "node_modules/prettier/bin/prettier.cjs"
+
+[[tools]]
+name = "eslint"
+executable = "eslint"
+purpose = "Lint de repositórios JavaScript e TypeScript que não dependem do ESLint."
+license = "MIT"
+version = "10.15.0"
+needed_by = ["javascript", "typescript"]
+
+[tools.artifacts.windows-x64]
+url = "https://registry.npmjs.org/eslint/-/eslint-10.15.0.tgz"
+kind = "npm"
+size = 631085
+algorithm = "sha512"
+checksum = "fb95a0e29fb37b7b06d5612b62050eff71f521021f141ca6554034168fd74de04e2d2e9440851e929489f2c751927eceef08e1f386f9e70feba2a6af1f669272"
+checksum_source = "https://registry.npmjs.org/eslint/10.15.0"
+executable_path = "node_modules/eslint/bin/eslint.js"
+
+[tools.artifacts.linux-x64]
+url = "https://registry.npmjs.org/eslint/-/eslint-10.15.0.tgz"
+kind = "npm"
+size = 631085
+algorithm = "sha512"
+checksum = "fb95a0e29fb37b7b06d5612b62050eff71f521021f141ca6554034168fd74de04e2d2e9440851e929489f2c751927eceef08e1f386f9e70feba2a6af1f669272"
+checksum_source = "https://registry.npmjs.org/eslint/10.15.0"
+executable_path = "node_modules/eslint/bin/eslint.js"

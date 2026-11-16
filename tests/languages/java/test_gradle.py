@@ -111,10 +111,12 @@ def test_a_plugin_name_inside_another_word_is_not_the_plugin(tmp_path: Path) -> 
 
 
 @pytest.mark.parametrize("operation", [Operation.FORMAT, Operation.LINT])
-def test_an_undeclared_tool_is_not_supported(tmp_path: Path, operation: Operation) -> None:
+def test_an_undeclared_tool_the_forja_did_not_install_either_is_not_supported(
+    tmp_path: Path, operation: Operation
+) -> None:
     result = ADAPTER.plan(operation, OperationRequest(root=project(tmp_path, "plugins {}")))
     assert isinstance(result, NotSupported)
-    assert "does not declare" in result.reason
+    assert "the project declares no" in result.reason
 
 
 def test_format_apply_to_one_file_goes_through_the_ide_hook(tmp_path: Path) -> None:

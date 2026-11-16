@@ -2,9 +2,13 @@
 Vitest or Jest (whichever the project depends on) for tests and coverage (istanbul JSON).
 
 It only describes commands and reads their output; the core runs them. Every tool is the one the
-project installed in its own ``node_modules``, started through ``node``: Forja installs none of
-them. A tool the project does not depend on makes its operations not supported, and nothing
-pretends otherwise.
+project installed in its own ``node_modules``, started through ``node``. Two have a stand-in: a
+project that does not depend on Prettier is formatted by the one the Forja installs, and one that
+does not depend on ESLint is checked by the Forja's, with the rules ESLint itself recommends
+(``own``). Format and lint are measured in every project, as they are in every other language;
+without the Forja's tool the adapter says the operation cannot be measured (``unmeasurable``),
+which the check answers as inconclusive. The compiler and the test runner are the project's
+alone: without them their operations are not supported, and nothing pretends otherwise.
 
 The mutants are another matter. In a project that runs Jest they are made and run by StrykerJS,
 which the Forja installs in its own folder and no project has to depend on: it is handed the
@@ -41,7 +45,7 @@ from forja.core.adapters import (
 )
 from forja.core.adapters.common import fits_command_line
 from forja.core.reports import MUTATION_DIRECTORY, TEST_LINES_DIRECTORY, ReportFormat, ReportSpec
-from forja.languages.typescript import parsers
+from forja.languages.typescript import own, parsers
 from forja.languages.typescript.manifest import declared_dependencies
 from forja.languages.typescript.template import template
 
@@ -185,9 +189,18 @@ class TypeScriptAdapter:
         }
     )
 
-    def __init__(self, *, node: tuple[str, ...] = ("node",), stryker: str | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        node: tuple[str, ...] = ("node",),
+        stryker: str | None = None,
+        prettier: Path | None = None,
+        eslint: tuple[Path, Path] | None = None,
+    ) -> None:
         self._node = node
         self._stryker = stryker
+        self._prettier = prettier  # the Forja's own script, for a project that has none
+        self._eslint = eslint  # the Forja's own script, and the rules that go with it
         # the mutants need StrykerJS: without it the adapter does not offer to run them
         if stryker is not None:
             self.capabilities = type(self).capabilities | {LanguageCapability.MUTATION}
@@ -222,6 +235,22 @@ class TypeScriptAdapter:
         """The packages a manifest declares; ``None`` when ``path`` is not one of this
         language's manifests, ``ValueError`` when it is one that cannot be read."""
         return declared_dependencies(path, text)
+
+    def unmeasurable(self, operation: Operation, root: Path) -> str | None:
+        """Why ``operation`` cannot measure the project at ``root``, or ``None`` when it can. A
+        project that depends on no formatter or on no linter is measured by the one the Forja
+        installs: without it the code was not checked, which is not the same as having nothing
+        to show."""
+        if not is_project(root):
+            return None
+        dependencies = _dependencies(root)
+        if operation is Operation.FORMAT and own.PRETTIER not in dependencies:
+            missing = own.PRETTIER if self._prettier is None else None
+        elif operation is Operation.LINT and own.ESLINT not in dependencies:
+            missing = own.ESLINT if self._eslint is None else None
+        else:
+            missing = None
+        return f"{missing} is not installed (forja instalar installs it)" if missing else None
 
     def classify(self, path: str) -> FileClass | None:
         parts = path.replace("\\", "/").split("/")
@@ -268,9 +297,18 @@ class TypeScriptAdapter:
             case Operation.FORMAT if "prettier" in dependencies:
                 write = () if request.check_only else ("--write",)
                 argv = (*node, PRETTIER, "-l", *write, "--", *targets)
+            case Operation.FORMAT if self._prettier is not None:
+                write = () if request.check_only else ("--write",)
+                sources = request.files or own.SOURCES
+                argv = (*node, str(self._prettier), "-l", *write, "--", *sources)
             case Operation.LINT | Operation.LINT_FIX if "eslint" in dependencies:
                 fix = ("--fix",) if operation is Operation.LINT_FIX else ()
                 argv = (*node, ESLINT, "-f", ESLINT_FORMATTER, *fix, "--", *targets)
+            case Operation.LINT | Operation.LINT_FIX if self._eslint is not None:
+                script, rules = self._eslint
+                fix = ("--fix",) if operation is Operation.LINT_FIX else ()
+                settings = ("--config", str(rules), "-f", ESLINT_FORMATTER)
+                argv = (*node, str(script), *settings, *fix, "--", *targets)
             case Operation.BUILD if not (request.root / TSCONFIG).is_file():
                 # plain JavaScript has nothing ``tsc`` could read: Node checks each file's syntax
                 argv = (*node, JS_SYNTAX, *sorted(_SKIPPED_DIRECTORIES))
@@ -294,7 +332,15 @@ class TypeScriptAdapter:
                 argv = lines
             case Operation.MUTATION:
                 return self._mutation(request)
-            case Operation.FORMAT | Operation.LINT | Operation.LINT_FIX | Operation.BUILD:
+            case Operation.FORMAT:
+                return NotSupported(
+                    operation.value, f"the project has no formatter and {own.PRETTIER} is missing"
+                )
+            case Operation.LINT | Operation.LINT_FIX:
+                return NotSupported(
+                    operation.value, f"the project has no linter and {own.ESLINT} is missing"
+                )
+            case Operation.BUILD:
                 return NotSupported(operation.value, "the project does not depend on that tool")
             case _:
                 return NotSupported(operation.value, "the JavaScript adapter does not offer it")

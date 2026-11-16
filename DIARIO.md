@@ -83,11 +83,10 @@ Rodadas minhas, uma execução de cada vez, máquina parada, `MutationCheck.eval
 
 A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item está como a entrada de origem o escreveu; nenhum estado foi conferido de novo ao montar a lista. Onde um item cita uma daquelas entradas, o texto dela está em `927a809`. Os itens sobre o motor de mutação da Forja em Python, Java, C#, JavaScript e TypeScript e sobre a chave `line_tests` são revistos na tarefa da ferramenta de cada pilha e no fecho da fila da mutação (tarefa 9), quando o motor sai dessas linguagens.
 
-**Fila do suporte por linguagem** (da entrada de 15/11 sobre o suporte por linguagem; o agente rodar testes e lint em todas as linguagens e o JavaScript sem `tsconfig.json` estão feitos)
+**Fila do suporte por linguagem** (da entrada de 15/11 sobre o suporte por linguagem; o agente rodar testes e lint em todas as linguagens, o JavaScript sem `tsconfig.json` e o formato e o lint em Java e em TypeScript sem ferramenta declarada estão feitos)
 
-1. Formato e lint em Java e em TypeScript só rodam se o projeto declara a ferramenta.
-2. Instalar dependência nova só existe para PyPI.
-3. `red_green` só reconhece o erro do próprio teste em Python.
+1. Instalar dependência nova só existe para PyPI.
+2. `red_green` só reconhece o erro do próprio teste em Python.
 
 **Decidido pelo dono em 14/11, a fazer, com mudança em `src`**
 
@@ -96,7 +95,7 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 - Item 6, resto: lista de permissão de opções por subcomando na fachada de git e `protocol.ext.allow=never`.
 - Item 2, resto: o `pip` ainda resolve as dependências do wheel do Semgrep sem `--require-hashes`; pede um arquivo de travas com hashes por plataforma, gerado com rede.
 - Item 34: rodar a própria Forja sobre as 21 funções com CCN acima de 15 (`prepare`, CCN 48, primeiro), o que entrega também o E2E com agente real. A versão fica `0.0.0` até essa primeira execução com agente real.
-- Item 30 (CI): adiado. Até haver GitHub, a suíte completa com `slow` na ponta fecha cada leva; a última rodada inteira registrada é a de `c4ff3ab`, em 14/11.
+- Item 30 (CI): adiado. Até haver GitHub, a suíte completa com `slow` na ponta fecha cada leva; a última rodada inteira registrada é a do merge de `correcoes-p0` nesta branch, em 16/11 (10945 aprovados).
 
 **Pontos para o dono**
 
@@ -106,6 +105,7 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 - O `build` de JavaScript pelo `node --check`, com o limite do JSX em arquivo `.js`.
 - A regra do executor de testes: projeto de JavaScript com outro executor (mocha, `node:test`) continua recusado.
 - `forja criar` não tem modelo de JavaScript.
+- Os sete pontos da entrada de 16/11 sobre o formato e o lint em Java e em TypeScript e JavaScript: o primeiro commit `style:` reescreve o projeto inteiro, as regras padrão de cada linter, a falta da ferramenta como inconclusivo, o `prettier` e o `eslint` globais que não contam, o tamanho do PMD, a fachada e as rodadas com oito workers.
 
 **Mutações e verificações que não rodaram**
 
@@ -115,6 +115,7 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 - Mutação do JavaScript sem `tsconfig.json`: `languages/typescript/adapter.py` e `parsers.py`, `cli/detect.py` e `cli/prepare.py`.
 - Mutação do que o pull request 1 mudou em `src`.
 - Mutações antigas, da lista de 14/11: os `parsers.py` de C# e Java, `cli/session.py`, `cli/detect.py`, `testing/workspace.py`, `testing/repo.py`, e `languages/java/adapter.py` depois de `17d06c6`. `core/adapters/common.py` e `checks/mutation.py`, da mesma lista, rodaram sem sobrevivente na fase 1 da leva de desempenho.
+- Mutação do formato e do lint próprios (entrada de 16/11): `languages/java/adapter.py` e `parsers.py`, `checks/layout.py`, `cli/doctor.py`, `cli/install.py` e `cli/session.py`. Os dois `own.py`, `toolchain/install.py` e `languages/typescript/adapter.py` rodaram.
 - Os testes de C# com os testes por linha, numa máquina com o `dotnet-coverage`.
 - O efeito do defeito do Gradle (o projeto recebia uma instância do adaptador que não tinha visto o manifesto) nos gates de uma execução real, e um teste do pipeline que registre os adaptadores com fábrica, como a sessão faz.
 
@@ -124,6 +125,7 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 - `thresholds.javascript` é aceito, mas os gates que medem pelo adaptador leem `typescript`; num projeto de JavaScript o limite vale em `thresholds.typescript`.
 - Achados da revisão dos adaptadores na fase 4, que só valem com `line_tests` ligado: em Maven e Gradle de vários módulos a pasta dos dados por teste é relativa ao módulo, e pode ficar lixo fora da raiz; a configuração da Forja para o Vitest só carrega `vitest.config.*`; em C#, id com `\\` não casa no filtro, e o índice dos snapshots não foi provado com mais de um projeto de teste; a pasta raiz do cache do lançador de Java só é restringida quando é criada.
 - O `doctor` não lista o `dotnet-coverage`.
+- Limites do formato e do lint próprios (entrada de 16/11): um PMD 6 no `PATH` é tomado pelo da Forja e o lint fica inconclusivo; o `google-java-format` não formata o projeto inteiro quando a lista de arquivos não cabe na linha de comando e algum caminho tem espaço; o `tool_info` de Java ainda diz `spotless` e `checkstyle, pmd, spotbugs` para o projeto que não os declara.
 - O gate de escopo não procura teste pulado em TypeScript (`it.skip`), Java (`@Disabled`), C# (`Skip =`) e Python (`pytest.mark.skip`).
 - A Forja não passa nos próprios testes em Python 3.13: o teste de painéis (`tests/ui/test_panels_exact.py`).
 - Item 40, resto: `ruff format --check .` acusa `scripts/capturas/terminal.py` e um bloco de código de `docs/guia/documentacao-gerada.md`; na fase 2 da leva de desempenho, acusava dois arquivos em `scripts/capturas`.
@@ -148,6 +150,7 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 - `tests/mutation/test_mutate_script.py::test_each_line_gets_the_test_files_that_ran_it` falha no Linux desde `8b61fbe`: compara um caminho com barra invertida com um caminho com barra. Não é da leva de desempenho e não foi corrigido.
 - Na fase 4, o WSL tinha Python 3.10 e a Forja não importava lá; só o driver de Go rodou. A suíte inteira nunca rodou no Linux.
 - macOS nunca foi provado: não há máquina.
+- O `google-java-format`, o PMD, o Prettier e o ESLint da Forja não rodaram no Linux. O executável de Linux do `google-java-format` foi baixado e o hash conferido; não foi executado.
 
 **Pull request 1**
 
@@ -179,7 +182,7 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 - `dotnet-coverage`: o GitHub dá o repositório que o pacote indica (`microsoft/codecoverage`) como MIT, e por isso ele entrou. O pacote NuGet traz um `License.txt` próprio (Microsoft Software License Terms) e pede aceite de licença.
 - Na fachada do agente, o caminho dado restringe os testes só em Python. Os outros adaptadores recusam filtro por arquivo, e a fachada roda o projeto inteiro.
 - A regra do projeto só de JavaScript não é igual à do TypeScript: com `tsconfig.json` o projeto é achado mesmo sem executor de testes, e então a base é recusada.
-- Não rodou: o lint com ESLint, Checkstyle, PMD e SpotBugs de verdade pela fachada do agente; ESLint e Prettier num projeto de JavaScript; a escolha dos testes da linha (`line_tests`) em JavaScript com Vitest (com Jest ela deixou de existir na tarefa 3 da fila da mutação).
+- Não rodou: o lint com o ESLint, o Checkstyle, o PMD e o SpotBugs que o projeto declara, pela fachada do agente (o PMD e o ESLint da Forja rodaram por ela em 16/11, e os dois e o Prettier rodaram num projeto de JavaScript); a escolha dos testes da linha (`line_tests`) em JavaScript com Vitest (com Jest ela deixou de existir na tarefa 3 da fila da mutação).
 
 ## 16/11/2026 — a mutação muda de referência: o método do Google e a ferramenta de cada linguagem
 
@@ -543,7 +546,72 @@ Tudo depois do reinício, no código do commit, um comando de cada vez.
 - Em `%LOCALAPPDATA%\forja-fase4\typescript\tarefa3`: `medir.py`, `prova.py`, `prova_nome.py`, `prova_tempo.py`, `instalar.py`, `resultados.jsonl`, quatro relatórios do StrykerJS (`relatorio-*.json`), a árvore `antes` (o `src` e o `tests` de `927a809`) e as pastas `stryker`, `tools` e `lock`.
 - Em `%TEMP%`: seis pastas `forja-mutants-*`, de 14/11 a 16/11 (uma é da rodada das 12:38 de 16/11), e as pastas `forja-fase4-jest-*` das medições, que a primeira sessão deixou e não foram conferidas agora.
 
+## 16/11/2026 — formato e lint em Java e em TypeScript e JavaScript sem ferramenta declarada: feito em `correcoes-p0` por engano e trazido para esta branch
+
+Primeiro item da fila do suporte por linguagem. O que mudou está nos commits e no guia (`docs/guia/gates/tipos.md`, `comandos.md` e `instalacao.md`). Esta entrada guarda o que eles não dizem. O texto longo da sessão está em `git show 3be17c4:DIARIO.md`.
+
+### O engano de branch
+
+- A sessão abriu no checkout principal, em `correcoes-p0`. O diário de lá não citava esta branch, e eu não listei branches nem worktrees antes de começar. "Leia o diário e continue" era o diário daqui.
+- O trabalho ficou em cinco commits de `correcoes-p0`, só na máquina: `5a53480` (Java), `9f440d1` (injeção de argumento), `479fd4f` (TypeScript e JavaScript), `4543d93` (um teste) e `3be17c4` (o diário de lá).
+- **Trabalho pago duas vezes:** lá eu escrevi um tipo `npm` para o instalador, sem saber que a tarefa 3 da fila da mutação já tinha escrito um aqui.
+- O dono mandou trazer tudo para cá. Entrou pelo commit de merge que traz esta entrada, com conflito em nove arquivos. `correcoes-p0` continua com os cinco commits.
+
+### Decisões do dono
+
+- **O que o `CLAUDE.md` desta branch diz sobre mutação é a verdade para o tema,** e não se questiona: vale para as ferramentas com que a Forja conduz um projeto e para o desenvolvimento da própria Forja.
+- **Modo manual só para a parte que roda ferramenta recém-baixada.** No modo automático o classificador de permissões recusou a execução do `google-java-format` baixado, e eu parei. O dono aprovou cada execução.
+
+### O que ficou no merge
+
+- **Um tipo `npm` só, o desta branch** (`_install_npm`, `_locked`, `_npm`). O meu saiu. Dele entraram duas coisas que o daqui não tinha: os outros arquivos que a Forja entrega para a ferramenta são copiados para a instalação (as regras do ESLint), e o marcador da instalação leva um checksum de tudo o que a Forja entrega para ela.
+- **Efeito no StrykerJS:** o marcador de uma instalação anterior não tem esse checksum, e a ferramenta é instalada de novo uma vez. Daí em diante, mudar o arquivo de travas sem mudar a versão também reinstala.
+- **Um lançador no `PATH` não vale por uma ferramenta de pacotes npm** (`cli/install.py`). Vale para as três; o `stryker-js` já se protegia pelo nome do executável.
+- O adaptador de TypeScript recebe o StrykerJS, o Prettier e o ESLint da Forja; a operação de mutação não mudou.
+
+### O que as ferramentas mostraram, rodando
+
+- **`google-java-format` 2.0.0:** não aceita pasta, só arquivos; lê nomes de um arquivo (`@lista`) separados por espaço, e caminho com espaço quebra ali; não tem `--` para encerrar as opções.
+- **PMD 7.29.0:** o formato `text` dá uma linha por achado e uma por arquivo que não leu; roda em Java 8 e em Java 21; sobre a raiz, entra em `target/`.
+- **ESLint 10.15.0:** roda de fora do projeto com `--config`, e a configuração tem de ficar na pasta dos pacotes que importa. Por isso ela é copiada para a instalação, e não fica no pacote da Forja como a do StrykerJS.
+- **A primeira tentativa de baixar pelo instalador falhou** com `CERTIFICATE_VERIFY_FAILED` no endereço para onde o GitHub redireciona; a segunda, um minuto depois, passou. Não investiguei.
+
+### Conclusões
+
+- **O commit `style:` do começo de toda execução reescreve o projeto inteiro** (`measurer.py`, `format_worktree`). Num projeto Java sem Spotless, a primeira execução reescreve todos os `.java` no estilo do Google; num projeto sem Prettier, todos os scripts. É o que já acontece em Python com o ruff. Eu tinha dito ao dono que só o arquivo tocado mudaria.
+- **Por que não o Spotless:** sem declaração no `pom.xml` ou no `build.gradle` ele não roda, e não aceita pela linha de comando qual formatador usar.
+- **Por que só o PMD:** o Checkstyle confere estilo e precisa de um conjunto de regras que o projeto não escolheu; o SpotBugs lê o projeto compilado. As regras iniciais do PMD rodaram sobre o código-fonte e apontaram defeito.
+- **O Prettier da Forja, sobre o projeto inteiro, recebe só os scripts.** Sobre `.` ele reescreveria o README e o `package.json` de um projeto que nunca o escolheu. Provado: o README fora do formato fica como estava, e o `.prettierrc` do projeto é lido.
+- **Um defeito meu, pego pela prova com a ferramenta:** a primeira configuração do ESLint só valia para JavaScript, e um `if` vazio num `.ts` passava. Os testes de unidade passavam todos.
+- **Outro, pego pela revisão automática de segurança:** um arquivo chamado `--replace.java` ou `@x.java` seria lido pelo `google-java-format` como opção. Corrigido em `9f440d1`.
+
+### Pontos para o dono
+
+1. **O primeiro commit `style:` reescreve o projeto inteiro** em Java sem Spotless e em TypeScript ou JavaScript sem Prettier, e aplica as correções automáticas das regras recomendadas do ESLint (provada a de `no-extra-boolean-cast`; não levantei quais outras reescrevem código).
+2. **As regras padrão são escolha minha:** `quickstart.xml` no PMD; `recommended` do `@eslint/js` e do `typescript-eslint` no ESLint, com os globais de Node, navegador, Jest e Vitest; o estilo padrão do `google-java-format` e do Prettier.
+3. **A falta da ferramenta da Forja deixa o gate inconclusivo,** e com a política padrão a tarefa para, como em Go sem o `golangci-lint`. Vale agora para o formato também.
+4. **`prettier` e `eslint` globais não contam,** só os que a Forja instala.
+5. **O PMD pesa 134 MB** no download e 142 MB instalado. A licença é BSD de quatro cláusulas mais Apache 2.0, lida no arquivo que vem com ele.
+6. **A fachada do agente diz "não se aplica"** quando falta a ferramenta da Forja, e o gate diz inconclusivo. Já era assim em Go sem o `golangci-lint`.
+7. **Rodei `scripts/mutate.py --max-workers 8` duas vezes e a suíte completa com `-n 8`** em `correcoes-p0`, sem ter lido o aviso desta branch sobre a memória. Não houve incidente.
+
+### Verificação
+
+No worktree, com o merge resolvido e antes do commit dele, um comando de cada vez.
+
+- `ruff check .`, `ruff format --check src tests scripts/mutate.py` e `mypy` strict: limpos, 676 arquivos.
+- Suíte rápida, `-n 8`: 10599 aprovados e 41 pulados, em 305 s.
+- **Suíte completa com `slow`, `-n 8`, com o JDK 21 em `JAVA_HOME` e as cinco ferramentas da Forja no `PATH`: 10945 aprovados, 52 pulados, nenhuma falha, 32 min 37 s.** Os pulados: `dotnet-coverage`, `osv-scanner` e `semgrep` fora do `PATH`, os que pedem `FORJA_LIVE=1`, os que só valem em POSIX e o de `no-undef`, que não vale para TypeScript. Rodaram nela, com a ferramenta de verdade: o formato e o lint próprios em Java com Maven e com Gradle, em TypeScript e em JavaScript de módulos e de CommonJS; o reparo de ponta a ponta com formato e lint bloqueantes; e os testes do StrykerJS.
+- `prettier`, `eslint` e `stryker-js` foram instalados pelo instalador desta branch, com o `npm ci` de verdade. `google-java-format` e `pmd` tinham sido instalados pelo instalador em `correcoes-p0`, com o mesmo código.
+- Mutação da própria Forja, `scripts/mutate.py --max-workers 4`: `toolchain/install.py` (62 mutantes, 18 já mortos antes), `languages/typescript/adapter.py` (48), `languages/java/own.py` (12) e `languages/typescript/own.py` (5). Todos mortos. A cobertura por teste levou 428 s. Continuam os 2 sítios de `toolchain/install.py` em linha que nenhum teste roda nesta máquina (entrada da tarefa 3).
+- Não rodou: a mutação dos outros arquivos de `src` do item (estão em "Pendências abertas"); Linux e macOS; execução com agente real; `forja instalar` e `forja doctor` pelo executável.
+
 ### Para retomar
 
-- **A tarefa 4** espera a decisão do dono sobre a perda no projeto pequeno. Uma sessão nova serve, com esta entrada, o plano e o guia. O contrato continua congelado.
+- **Onde se trabalha:** no worktree `.claude/worktrees/mutacao-nova-abordagem`, branch `mutacao-nova-abordagem`. O checkout principal está em `correcoes-p0`, que tem um diário antigo: não é o que conduz.
+- **A tarefa 4 da fila da mutação** espera a decisão do dono sobre a perda no projeto pequeno (entrada da tarefa 3). Uma sessão nova serve, com aquela entrada, o plano e o guia. O contrato continua congelado.
 - **No `scripts/mutate.py`, usar `--max-workers 4`:** é a condição em que a memória foi medida. Com oito, o que a esgotou em 16/11 não foi achado.
+- **Seguinte na fila do suporte por linguagem:** instalar dependência nova só existe para PyPI (`checks/dependency_install.py`).
+- **Modo automático:** o classificador recusou, nesta sessão, executar um binário recém-baixado. Se a prova de uma ferramenta nova for recusada de novo, o caminho é o modo manual só para aquela parte.
+- **As ferramentas da Forja estão instaladas** em `%LOCALAPPDATA%\forja\tools`. Os testes `slow` que as usam são pulados sem elas no `PATH`. Para rodá-los, pôr na frente do `PATH`, só no comando: `tools\google-java-format\2.0.0`, `tools\pmd\7.29.0\pmd-bin-7.29.0\bin`, `tools\prettier\3.10.1\node_modules\prettier\bin`, `tools\eslint\10.15.0\node_modules\eslint\bin` e `tools\stryker-js\10.1.1\node_modules\@stryker-mutator\core\bin`.
+- **Mudar a versão de uma ferramenta npm** é mudar o `package.json` em `src/forja/toolchain/npm/<nome>`, refazer as travas (`npm install --package-lock-only --ignore-scripts`) e pôr no manifesto o tamanho e o `dist.integrity` do pacote, em hexadecimal.

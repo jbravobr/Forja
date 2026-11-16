@@ -76,8 +76,14 @@ def wanted(manifest: Manifest, detection: Detection | None = None) -> list[Tool]
 
 
 def is_present(manifest: Manifest, tool: Tool, root: Path, environ: Mapping[str, str]) -> bool:
-    """On the PATH, or installed whole by the Forja in its own folder."""
-    if locate_in_path(tool.executable, environ.get("PATH")) is not None:
+    """On the PATH, or installed whole by the Forja in its own folder. A tool made of npm
+    packages is only ever the Forja's: a command of that name on the PATH is a launcher the
+    user installed, without the packages and the settings the Forja's has beside it."""
+    try:
+        packages = artifact_for(manifest, tool.name).kind == "npm"
+    except NoArtifactForPlatform:
+        packages = False
+    if not packages and locate_in_path(tool.executable, environ.get("PATH")) is not None:
         return True
     return find_installed(manifest, tool.name, root) is not None
 

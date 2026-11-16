@@ -27,8 +27,10 @@ from forja.languages.go import GoAdapter
 from forja.languages.go.adapter import GO_ENVIRONMENT, find_golangci_lint
 from forja.languages.java import JavaAdapter
 from forja.languages.java.adapter import JAVA_ENVIRONMENT
+from forja.languages.java.own import find_google_java_format, find_pmd
 from forja.languages.typescript import TypeScriptAdapter
 from forja.languages.typescript.adapter import NODE_ENVIRONMENT
+from forja.languages.typescript.own import find_eslint, find_prettier
 from forja.orchestrator.config import ExecutorRef, FixRequest, Objective
 from forja.orchestrator.measurer import PipelineMeasurer
 from forja.orchestrator.ports import PlannedTask
@@ -75,6 +77,8 @@ class Project:
     where: str = ""  # the directory of the project in the repository; empty for the root
     also: tuple[Callable[[Path], LanguageAdapter], ...] = ()  # the other projects of the repository
     packages_at: str | None = None  # where the installed TypeScript packages are linked
+    # what finds each tool the Forja brings that is no command of the PATH (``None``: missing)
+    needs: tuple[Callable[[], object], ...] = ()
     label: str = ""
 
 
@@ -152,7 +156,7 @@ JAVA_TEST = (
 )
 JAVA = Project(
     language="java",
-    tools=("mvn", "java"),
+    tools=("mvn", "java", "google-java-format", "pmd"),
     base={
         "pom.xml": POM,
         ".gitignore": "target/\n",
@@ -172,7 +176,8 @@ JAVA = Project(
     fix={"src/main/java/com/acme/Calc.java": JAVA_CALC.replace("a - b", "a + b")},
     scope=("src/main/java/com/acme/Calc.java",),
     env=frozenset({n.upper() for n in JAVA_ENVIRONMENT} | {"TEMP", "TMP", "SYSTEMROOT", "PATHEXT"}),
-    adapter=lambda root: JavaAdapter(),
+    # the project declares no formatter and no linter: the Forja's own measure it
+    adapter=lambda root: JavaAdapter(google_java_format=find_google_java_format(), pmd=find_pmd()),
 )
 BUILD_GRADLE = """plugins {
     id 'java'
@@ -199,7 +204,7 @@ test {
 GRADLE = replace(
     JAVA,
     language="gradle",
-    tools=("gradle", "java"),
+    tools=("gradle", "java", "google-java-format", "pmd"),
     base={
         **{k: v for k, v in JAVA.base.items() if k not in ("pom.xml", ".gitignore")},
         "build.gradle": BUILD_GRADLE,
@@ -240,7 +245,9 @@ TYPESCRIPT = Project(
     fix={"calc.ts": TS_CALC.replace("a - b", "a + b")},
     scope=("calc.ts",),
     env=frozenset(NODE_ENVIRONMENT | {"TEMP", "TMP", "USERPROFILE", "SYSTEMROOT", "PATHEXT"}),
-    adapter=lambda root: TypeScriptAdapter(),
+    # the project depends on no formatter and on no linter: the Forja's own measure it
+    adapter=lambda root: TypeScriptAdapter(prettier=find_prettier(), eslint=find_eslint()),
+    needs=(find_prettier, find_eslint),
 )
 JS_CALC = "export function add(a, b) {\n  return a - b;\n}\n"
 # No ``tsconfig.json`` and no compiler: the same adapter, and the tests are what loads the code.
@@ -456,6 +463,13 @@ def packages_of(project: Project, request: pytest.FixtureRequest) -> Path | None
     return found
 
 
+def missing(project: Project) -> bool:
+    """Whether a tool the project is measured with is not installed here."""
+    return any(shutil.which(tool) is None for tool in project.tools) or any(
+        find() is None for find in project.needs
+    )
+
+
 def why(log: EventLog) -> str:
     """The reasons attempts were rejected, for a failure to explain itself."""
     return "; ".join(
@@ -470,7 +484,7 @@ def why(log: EventLog) -> str:
 def test_a_repair_goes_through_every_gate_and_is_delivered(
     project: Project, tmp_path: Path, request: pytest.FixtureRequest
 ) -> None:
-    if any(shutil.which(tool) is None for tool in project.tools):
+    if missing(project):
         pytest.skip(f"{project.language}: the tool chain is not installed")
 
     world, outcome, log = repair(project, tmp_path, packages_of(project, request))
@@ -486,7 +500,7 @@ def test_a_repair_goes_through_every_gate_and_is_delivered(
 def test_an_implementer_that_touches_the_frozen_tests_is_sent_back(
     project: Project, tmp_path: Path, request: pytest.FixtureRequest
 ) -> None:
-    if any(shutil.which(tool) is None for tool in project.tools):
+    if missing(project):
         pytest.skip(f"{project.language}: the tool chain is not installed")
     path, text = next(iter(project.tests.items()))
     # a comment: the formatter that runs before the gates would take a blank line back out

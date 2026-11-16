@@ -58,8 +58,10 @@ from forja.languages import (
 )
 from forja.languages.csharp.adapter import find_dotnet_coverage
 from forja.languages.go.adapter import find_golangci_lint
+from forja.languages.java.own import find_google_java_format, find_pmd
 from forja.languages.python.environment import RunEnvironment, VirtualEnvironment
 from forja.languages.typescript.adapter import find_stryker
+from forja.languages.typescript.own import find_eslint, find_prettier
 from forja.orchestrator.agent_runner import ExecutorAgentRunner
 from forja.orchestrator.budget import Meter
 from forja.orchestrator.config import (
@@ -150,10 +152,12 @@ def languages(
         lambda: PythonAdapter(python=(python_of or (lambda: python))(), mypy=mypy),
     )
     registry.register_language(GoAdapter(golangci_lint=lint), lambda: GoAdapter(golangci_lint=lint))
-    # the StrykerJS the Forja installed runs the mutants of the projects that run Jest
-    stryker = find_stryker()
+    # the StrykerJS the Forja installed runs the mutants of the projects that run Jest; its
+    # Prettier and its ESLint are the formatter and the linter of a project that has none
+    stryker, prettier, eslint = find_stryker(), find_prettier(), find_eslint()
     registry.register_language(
-        TypeScriptAdapter(stryker=stryker), lambda: TypeScriptAdapter(stryker=stryker)
+        TypeScriptAdapter(stryker=stryker, prettier=prettier, eslint=eslint),
+        lambda: TypeScriptAdapter(stryker=stryker, prettier=prettier, eslint=eslint),
     )
     # not a tool the Forja installs (its license is not a free one): the user's own, when there
     # is one, lets the adapter find the tests of each line
@@ -162,7 +166,12 @@ def languages(
         CSharpAdapter(dotnet_coverage=snapshots),
         lambda: CSharpAdapter(dotnet_coverage=snapshots),
     )
-    registry.register_language(JavaAdapter(), JavaAdapter)
+    # the formatter and the linter of a Java project that declares none
+    formatter, pmd = find_google_java_format(), find_pmd()
+    registry.register_language(
+        JavaAdapter(google_java_format=formatter, pmd=pmd),
+        lambda: JavaAdapter(google_java_format=formatter, pmd=pmd),
+    )
     return registry
 
 

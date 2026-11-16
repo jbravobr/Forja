@@ -23,6 +23,7 @@ from forja.cli.settings import Perfil
 from forja.core.adapters.executor import locate_in_path
 from forja.executors import DEFAULT_CLI, KNOWN_CLIS, adapter_for
 from forja.executors.probe import executable_version, version_problem
+from forja.languages.typescript.own import find_eslint, find_prettier
 from forja.toolchain.install import tools_dir
 from forja.toolchain.resolve import installed_by_forja
 
@@ -40,6 +41,10 @@ DOTNET_HELP = "https://dotnet.microsoft.com/download"
 JAVA_HELP = "https://adoptium.net/installation/"
 MAVEN_HELP = "https://maven.apache.org/install.html"
 GRADLE_HELP = "https://gradle.org/install/"
+JAVA_FORMAT_HELP = "https://github.com/google/google-java-format"
+PMD_HELP = "https://pmd.github.io/"
+PRETTIER_HELP = "https://prettier.io/docs/install"
+ESLINT_HELP = "https://eslint.org/docs/latest/use/getting-started"
 
 
 @dataclass(frozen=True)
@@ -151,6 +156,35 @@ def _node_checks(environ: Mapping[str, str]) -> list[Check]:
     ]
 
 
+def _node_own_checks(environ: Mapping[str, str]) -> list[Check]:
+    """The formatter and the linter of a JavaScript or TypeScript project that has none of its
+    own. Only the Forja's count: a project that depends on Prettier or ESLint needs neither."""
+    prettier = find_prettier(environ)
+    eslint = find_eslint(environ)
+    return [
+        Check(
+            "prettier",
+            prettier is not None,
+            f"prettier instalado pela Forja ({prettier})"
+            if prettier
+            else "prettier ausente: o formato de um projeto sem Prettier fica inconclusivo",
+            ""
+            if prettier
+            else f"{INSTALL_HINT}, ou declare o Prettier no projeto ({PRETTIER_HELP})",
+            required=False,
+        ),
+        Check(
+            "eslint",
+            eslint is not None,
+            f"eslint instalado pela Forja ({eslint[0]})"
+            if eslint
+            else "eslint ausente: o lint de um projeto sem ESLint fica inconclusivo",
+            "" if eslint else f"{INSTALL_HINT}, ou declare o ESLint no projeto ({ESLINT_HELP})",
+            required=False,
+        ),
+    ]
+
+
 def _dotnet_checks(environ: Mapping[str, str]) -> list[Check]:
     found = locate_in_path("dotnet", environ.get("PATH")) is not None
     return [
@@ -187,6 +221,32 @@ def _java_checks(environ: Mapping[str, str], root: Path | None = None) -> list[C
         )
     )
     return checks
+
+
+def _java_own_checks(environ: Mapping[str, str]) -> list[Check]:
+    """The formatter and the linter of a Java project that declares none of its own."""
+    formatter = locate_in_path("google-java-format", environ.get("PATH")) is not None
+    linter = locate_in_path("pmd", environ.get("PATH")) is not None
+    return [
+        Check(
+            "google-java-format",
+            formatter,
+            _where("google-java-format", environ)
+            if formatter
+            else "google-java-format ausente: o formato de Java sem Spotless fica inconclusivo",
+            "" if formatter else _install_fix(JAVA_FORMAT_HELP),
+            required=False,
+        ),
+        Check(
+            "pmd",
+            linter,
+            _where("pmd", environ)
+            if linter
+            else "pmd ausente: o lint de Java sem linter declarado fica inconclusivo",
+            "" if linter else _install_fix(PMD_HELP),
+            required=False,
+        ),
+    ]
 
 
 def _gradle_check(environ: Mapping[str, str], root: Path) -> Check:
@@ -255,10 +315,12 @@ async def run_checks(
             checks += _go_checks(environ)
         if detection.typescript:
             checks += _node_checks(environ)
+            checks += _node_own_checks(environ)
         if detection.csharp:
             checks += _dotnet_checks(environ)
         if detection.java:
             checks += _java_checks(environ, detection.repo)
+            checks += _java_own_checks(environ)
     if semgrep_config or (detection.repo and _has_rules(detection.repo)):
         found = locate_in_path("semgrep", environ.get("PATH")) is not None
         checks.append(

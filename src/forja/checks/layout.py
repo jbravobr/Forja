@@ -84,6 +84,13 @@ class FormatCheck:
         files = self.changes.current(owned_by(self.projects))
         if not files:
             return Approved()
+        refuse_unmeasurable(
+            by_adapter(self.projects, files),
+            self.worktree,
+            Operation.FORMAT,
+            "format",
+            InconclusiveReason.TOOL_FAILED,
+        )
         findings: list[Finding] = []
         offered = False
         for adapter, own in by_adapter(self.projects, files):
@@ -104,6 +111,24 @@ class FormatCheck:
         if not offered:
             return NotApplicable(missing_capability=Operation.FORMAT.value)
         return rejected(findings) if findings else Approved()
+
+
+def refuse_unmeasurable(
+    groups: Sequence[tuple[ScopedAdapter, tuple[str, ...]]],
+    worktree: Path,
+    operation: Operation,
+    name: str,
+    reason: InconclusiveReason,
+) -> None:
+    """An adapter may say it cannot measure a project the way the project is meant to be
+    measured (its formatter or its linter is not installed, its settings load plugins the Forja
+    does not run). That is not a language without the operation: the answer is inconclusive,
+    never a pass and never a count."""
+    for adapter, _ in groups:
+        ask = getattr(adapter.inner, "unmeasurable", None)
+        why = ask(operation, adapter.directory(worktree)) if callable(ask) else None
+        if why:
+            raise Undecided(Inconclusive(reason=reason, detail=f"{name}: {why}"))
 
 
 def skip_git_and_links(directory: str, names: list[str]) -> set[str]:
@@ -154,7 +179,13 @@ class LintCheck:
         files = self.changes.current(owned_by(self.projects))
         if not files:
             return Approved()
-        self._refused(files)
+        refuse_unmeasurable(
+            by_adapter(self.projects, files),
+            self.worktree,
+            self.operation,
+            self.name,
+            self.unmeasurable,
+        )
         findings: list[Finding] = []
         offered = False
         for adapter, own in by_adapter(self.projects, files):
@@ -187,18 +218,6 @@ class LintCheck:
         if not offered:
             return NotApplicable(missing_capability=self.operation.value)
         return rejected(findings) if findings else Approved()
-
-    def _refused(self, files: tuple[str, ...]) -> None:
-        """An adapter may say it cannot measure a project the way the project is meant to be
-        measured (its linter is not installed, its settings load plugins the Forja does not
-        run). That is not a language without the operation: the answer is inconclusive, never
-        a pass and never a count."""
-        for adapter, _ in by_adapter(self.projects, files):
-            ask = getattr(adapter.inner, "unmeasurable", None)
-            why = ask(self.operation, adapter.directory(self.worktree)) if callable(ask) else None
-            if why:
-                detail = f"{self.name}: {why}"
-                raise Undecided(Inconclusive(reason=self.unmeasurable, detail=detail))
 
     def _origin(self, path: str) -> str:
         """Where the file was before this attempt: its old name if it was renamed."""

@@ -276,14 +276,14 @@ def test_a_problem_names_where_it_is(tmp_path: Path) -> None:
 LANGUAGE_TOOLS = {
     "python": {"mypy"},
     "go": {"go", "golangci-lint"},
-    "javascript": {"node", "stryker-js"},
-    "typescript": {"node", "stryker-js"},
+    "javascript": {"node", "stryker-js", "prettier", "eslint"},
+    "typescript": {"node", "stryker-js", "prettier", "eslint"},
     "csharp": {"dotnet-sdk", "dotnet-coverage"},
-    "java": {"jdk", "maven", "gradle"},
+    "java": {"jdk", "maven", "gradle", "google-java-format", "pmd"},
 }
 
 
-def test_the_shipped_manifest_lists_the_fourteen_tools() -> None:
+def test_the_shipped_manifest_lists_the_eighteen_tools() -> None:
     assert sorted(tool.name for tool in load_manifest().tools) == sorted(
         [
             "gitleaks",
@@ -300,6 +300,10 @@ def test_the_shipped_manifest_lists_the_fourteen_tools() -> None:
             "maven",
             "gradle",
             "stryker-js",
+            "google-java-format",
+            "pmd",
+            "prettier",
+            "eslint",
         ]
     )
 
@@ -314,7 +318,7 @@ def test_the_lock_file_of_every_npm_tool_names_the_artifact_of_the_manifest() ->
         for artifact in tool.artifacts.values()
         if artifact.kind == "npm"
     ]
-    assert {tool.name for tool, _ in npm_tools} == {"stryker-js"}
+    assert {tool.name for tool, _ in npm_tools} == {"stryker-js", "prettier", "eslint"}
     for tool, artifact in npm_tools:
         package, lock = _locked(tool, artifact)
         packages = json.loads(lock)["packages"]
