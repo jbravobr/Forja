@@ -118,10 +118,20 @@ def test_a_project_without_a_formatter_is_formatted_by_google_java_format(
     java = adapter(tmp_path)
     files = ("src/main/java/A.java", "src/test/java/ATest.java")
 
+    named = tuple(f"./{name}" for name in files)
     assert argv(java, Operation.FORMAT, root, files=files, check_only=True) == (
-        "gjf", "--dry-run", *files
+        "gjf", "--dry-run", *named
     )  # fmt: skip
-    assert argv(java, Operation.FORMAT, root, files=files) == ("gjf", "--replace", *files)
+    assert argv(java, Operation.FORMAT, root, files=files) == ("gjf", "--replace", *named)
+
+
+def test_a_file_named_like_an_option_is_given_as_a_path(tmp_path: Path) -> None:
+    root = project(tmp_path / "p", "maven")
+    files = ("--replace.java", "@options.java")
+
+    command = argv(adapter(tmp_path), Operation.FORMAT, root, files=files, check_only=True)
+
+    assert command == ("gjf", "--dry-run", "./--replace.java", "./@options.java")
 
 
 @pytest.mark.parametrize("build", BUILDS)
@@ -141,7 +151,9 @@ def test_the_whole_project_is_every_java_file_outside_what_a_build_writes(
 
     command = argv(adapter(tmp_path), Operation.FORMAT, root)
 
-    assert command == ("gjf", "--replace", "src/main/java/demo/A.java", "src/main/java/demo/B.java")
+    assert command == (
+        "gjf", "--replace", "./src/main/java/demo/A.java", "./src/main/java/demo/B.java"
+    )  # fmt: skip
 
 
 @pytest.mark.parametrize("build", BUILDS)
@@ -164,7 +176,7 @@ def test_more_files_than_a_command_line_takes_go_in_a_file_of_their_names(tmp_pa
     assert len(command) == 3 and command[2].startswith("@")
     listed = Path(command[2][1:])
     assert listed.parent == tmp_path / "cache" / "lists"
-    assert listed.read_text(encoding="utf-8").splitlines() == list(files)
+    assert listed.read_text(encoding="utf-8").splitlines() == [f"./{name}" for name in files]
     again = argv(adapter(tmp_path), Operation.FORMAT, root, files=files, check_only=True)
     assert again == command  # the same files, the same file
 

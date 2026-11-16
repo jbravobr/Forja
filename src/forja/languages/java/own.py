@@ -67,14 +67,18 @@ def format_argv(
     tool: tuple[str, ...], files: tuple[str, ...], *, check_only: bool, lists: Path
 ) -> tuple[str, ...] | None:
     """google-java-format over ``files``: it names the ones it would change, or rewrites them.
-    ``None`` when the command line does not take them and the list cannot go in a file."""
+    ``None`` when the command line does not take them and the list cannot go in a file.
+
+    Every path is given from ``./``: a file of the repository called ``-x.java`` or ``@x.java``
+    would otherwise be read as an option, or as a file of options."""
     mode = "--dry-run" if check_only else "--replace"
-    argv = (*tool, mode, *files)
+    named = tuple(f"./{name}" for name in files)
+    argv = (*tool, mode, *named)
     if fits_command_line(argv):
         return argv
-    if any(character.isspace() for name in files for character in name):
+    if any(character.isspace() for name in named for character in name):
         return None
-    return (*tool, mode, f"@{_listed(files, lists)}")
+    return (*tool, mode, f"@{_listed(named, lists)}")
 
 
 def lint_argv(java: str, home: Path, files: tuple[str, ...], lists: Path) -> tuple[str, ...]:

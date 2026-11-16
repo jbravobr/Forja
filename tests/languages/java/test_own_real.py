@@ -78,6 +78,25 @@ def test_a_file_out_of_the_format_is_named_and_the_formatter_puts_it_right(
     assert text.index("api.Test;") < text.index("params.ParameterizedTest;")
 
 
+def test_a_file_named_like_an_option_is_checked_as_a_file_and_left_as_it_was(
+    java: JavaAdapter, project: Path, tmp_path: Path
+) -> None:
+    unformatted = "class A {int f( ) {return 1 ;}}\n"
+    for name in ("--replace.java", "@options.java"):
+        (project / name).write_text(unformatted, encoding="utf-8", newline="\n")
+    files = ("--replace.java", "@options.java", PRODUCTION)
+
+    found = measured(
+        java, Operation.FORMAT, project, tmp_path / "f.txt", files=files, check_only=True
+    )
+
+    assert found == [
+        ("format.unformatted", "--replace.java", 1),
+        ("format.unformatted", "@options.java", 1),
+    ]
+    assert (project / "--replace.java").read_text(encoding="utf-8") == unformatted
+
+
 def test_a_file_that_is_not_java_is_said_not_to_parse(
     java: JavaAdapter, project: Path, tmp_path: Path
 ) -> None:
