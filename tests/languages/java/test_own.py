@@ -222,6 +222,18 @@ def test_the_files_pmd_checks_are_named_in_a_file_one_in_each_line(tmp_path: Pat
     assert "-d" not in command
 
 
+def test_a_second_list_of_files_goes_beside_the_first(tmp_path: Path) -> None:
+    root = project(tmp_path / "p", "gradle")
+    java = adapter(tmp_path)
+
+    first = argv(java, Operation.LINT, root, files=("src/main/java/A.java",))
+    second = argv(java, Operation.LINT, root, files=("src/main/java/B.java",))
+
+    assert first[6] != second[6]
+    assert Path(first[6]).read_text(encoding="utf-8") == "src/main/java/A.java\n"
+    assert Path(second[6]).read_text(encoding="utf-8") == "src/main/java/B.java\n"
+
+
 @pytest.mark.parametrize("build", BUILDS)
 def test_what_the_project_declares_still_runs_through_its_build_tool(
     tmp_path: Path, build: str
