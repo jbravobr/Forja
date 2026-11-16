@@ -182,6 +182,17 @@ class LeftOut(BaseModel):
         )
 
 
+class NotUseful(BaseModel):
+    """A change to the code that the tests do not notice and the test author writes no test for:
+    where it is (``file:line``, as the finding gave it) and why no test worth keeping would
+    notice it."""
+
+    model_config = _strict()
+
+    target: NonEmpty
+    reason: NonEmpty
+
+
 class LlmOutput(BaseModel):
     """The only shape a role may answer with."""
 
@@ -194,6 +205,7 @@ class LlmOutput(BaseModel):
     criteria: tuple[Criterion, ...] = ()  # only the specifier declares these
     left_out: tuple[LeftOut, ...] = ()  # and the elements of the input it leaves out
     generators: tuple[DataGenerator, ...] = ()  # the test author's seeded data generators
+    not_useful: tuple[NotUseful, ...] = ()  # the test author's answer to a mutant left alive
 
 
 class ChangeDeclaration(BaseModel):

@@ -1,4 +1,5 @@
-"""Mutation of Go code, for real: ``go test`` runs on copies changed by the mutator's rules.
+"""Mutation of Go code, for real: ``go test`` runs on copies changed by the engine of the Forja,
+judged by Google's method (one mutant for a line of the diff, no arid code, no score).
 
 Needs the Go tool chain; the tests are skipped without it.
 """
@@ -16,7 +17,7 @@ from forja.checks.tooling import Tools
 from forja.core.adapters import CommandPlan, NotSupported, Operation, OperationRequest
 from forja.core.events import EventLog
 from forja.core.gates import GateInput
-from forja.core.gates.models import Approved, GateResult, Rejected
+from forja.core.gates.models import Approved, FindingKind, GateResult, Rejected
 from forja.core.states import ExecutionState, Level
 from forja.languages.go import GoAdapter
 from forja.languages.go.adapter import GO_ENVIRONMENT
@@ -67,10 +68,12 @@ def judge_change(
     changed: str,
     adapter: GoAdapter,
     line_tests: bool = False,
+    charged: bool = False,
 ) -> GateResult:
     """Commit ``base``, then write ``change`` over it and judge the lines ``changed`` gained: by
     the package of the file first, or with ``line_tests`` by the tests of the lines first, as the
-    policy may ask."""
+    policy may ask. ``charged`` says the mutants that live were already handed to the test
+    author."""
     write(repo, base)
     repo.sh("add", "-A")
     repo.sh("commit", "-m", "module")
@@ -97,6 +100,8 @@ def judge_change(
         (changed,),
         host_env,
         language="go",
+        seed="run",
+        charged=charged,
     )
     values = {"limits": {"line_tests": 1}} if line_tests else {}
     data = GateInput(Path("."), "c" * 40, "t", "s", "a", values=values)  # type: ignore[arg-type]
@@ -113,13 +118,69 @@ def test_a_test_that_checks_nothing_is_rejected(repo: Repo, tmp_path: Path, test
 
     assert isinstance(result, Rejected)
     if test_text is TEST_THAT_ONLY_CALLS:  # the line runs, and no change to it is noticed
-        assert result.findings[0].measured == 0.0
-        assert result.findings[0].limit == 0.70
-        assert any(f.target == "calc.go:8" for f in result.findings)
+        (finding,) = result.findings  # the mutant that lives, and no score
+        assert finding.target == "calc.go:8"
+        assert finding.message == "change not noticed (survived): - -> +"
+        assert finding.kind is FindingKind.LIVE_MUTANT
+        assert finding.measured is None
     else:  # no test runs the new line at all
         # the body and the closing brace the profile counts in the same block
         assert {f.target for f in result.findings} == {"calc.go:8", "calc.go:9"}
         assert "no test runs this new line" in result.findings[0].message
+        assert {f.kind for f in result.findings} == {FindingKind.UNTESTED_LINE}
+
+
+def test_the_mutant_that_still_lives_after_the_test_author_was_told_is_noted_and_approved(
+    repo: Repo, tmp_path: Path
+) -> None:
+    change = {"calc.go": WITH_SUB, "calc_test.go": TEST_THAT_ONLY_CALLS}
+
+    result = judge_change(repo, tmp_path, BASE, change, "calc.go", GoAdapter(), charged=True)
+
+    assert isinstance(result, Approved)
+    assert [(note.target, note.kind) for note in result.notes] == [
+        ("calc.go:8", FindingKind.LIVE_MUTANT)
+    ]
+
+
+WITH_LOG = (
+    'package calc\n\nimport "log"\n\n'
+    "func Add(a, b int) int {\n\treturn a + b\n}\n\n"
+    "func Sub(a, b int) int {\n"
+    "\tif a < b {\n"  # 10: arid, for all it leads to is a log line
+    '\t\tlog.Printf("below zero by %d", b-a)\n'  # 11: arid
+    "\t}\n"
+    "\treturn a - b\n"  # 13
+    "}\n"
+)
+TEST_BOTH_SIDES_ONLY_CALLED = (
+    TEST_ADD + "\nfunc TestSub(t *testing.T) {\n\tSub(3, 1)\n\tSub(1, 3)\n}\n"
+)
+TEST_BOTH_SIDES_CHECKED = TEST_ADD + (
+    "\nfunc TestSub(t *testing.T) {\n"
+    '\tif Sub(3, 1) != 2 || Sub(1, 3) != -2 {\n\t\tt.Fatal("sub")\n\t}\n}\n'
+)
+
+
+def test_code_that_only_logs_gets_no_mutant_and_the_tests_need_not_notice_it(
+    repo: Repo, tmp_path: Path
+) -> None:
+    """The tests run the log line and its condition and check neither. A mutant there would
+    live; none is made, and only the line that computes is charged."""
+    called = {"calc.go": WITH_LOG, "calc_test.go": TEST_BOTH_SIDES_ONLY_CALLED}
+
+    result = judge_change(repo, tmp_path, BASE, called, "calc.go", GoAdapter())
+
+    assert isinstance(result, Rejected)
+    assert [f.target for f in result.findings] == ["calc.go:13"]
+
+
+def test_code_that_only_logs_is_approved_when_what_computes_is_checked(
+    repo: Repo, tmp_path: Path
+) -> None:
+    checked = {"calc.go": WITH_LOG, "calc_test.go": TEST_BOTH_SIDES_CHECKED}
+
+    assert isinstance(judge_change(repo, tmp_path, BASE, checked, "calc.go", GoAdapter()), Approved)
 
 
 # -- a module of two packages: the package of the file judges first, every package after it --------
@@ -193,8 +254,9 @@ def test_a_line_no_package_checks_survives_its_package_and_every_package(
     result = judge_change(repo, tmp_path, TWO_PACKAGES, change, "calc/calc.go", adapter, line_tests)
 
     assert isinstance(result, Rejected)
-    assert result.findings[0].measured == 0.0
-    assert any(f.target == "calc/calc.go:8" for f in result.findings)
+    assert [(f.target, f.kind) for f in result.findings] == [
+        ("calc/calc.go:8", FindingKind.LIVE_MUTANT)
+    ]
     # whoever judges first passes on the unchanged copy and lets the mutant live; only then does
     # the whole command get its baseline and judge the mutant
     first = (("example.com/calc/uses/TestSub",), "./uses") if line_tests else PACKAGE

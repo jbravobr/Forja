@@ -95,6 +95,9 @@ class AttemptContext:
     diary: str = ""  # what the earlier attempts of this stage did and how they ended, whole
     previous_said: str = ""  # what the agent said in the last rejected attempt, whole
     hypothesis: str = ""  # the request to state the hypothesis, after repeated rejections
+    # the mutants the tests let live were already handed to the task's test author once: the
+    # mutation gate notes the ones that still live and stops nothing for them
+    charged: bool = False
 
 
 @dataclass(frozen=True)

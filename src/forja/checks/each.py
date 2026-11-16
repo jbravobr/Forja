@@ -28,7 +28,8 @@ class EachLanguage:
     """Runs a check made for each language and merges the answers.
 
     A part whose adapter lacks a capability the check needs is not applicable. A rejection wins,
-    then an inconclusive part (a language nobody could measure is not a pass), then an approval.
+    then an inconclusive part (a language nobody could measure is not a pass), then an approval,
+    with the notes of every part that approved.
     """
 
     parts: Sequence[Part]
@@ -54,7 +55,8 @@ def merge(results: Sequence[GateResult]) -> GateResult:
     for result in results:
         if isinstance(result, Inconclusive):
             return result
-    for result in results:
-        if isinstance(result, Approved):
-            return result
+    approved = [result for result in results if isinstance(result, Approved)]
+    if approved:
+        # what each language let pass is kept: the summary shows the notes of all of them
+        return Approved(notes=tuple(note for result in approved for note in result.notes))
     return results[0]

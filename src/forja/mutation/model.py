@@ -2,6 +2,20 @@
 
 from dataclasses import dataclass
 
+# The operator families Google's mutation service uses (Petrović and Ivanković, "State of Mutation
+# Testing at Google", figure 3), by the category of a site. Removing a statement (SBR), the fifth
+# family, is not a change of a token and has no category here. A category outside the table (the
+# optional chaining of TypeScript) belongs to no family.
+FAMILIES = {
+    "arithmetic": "AOR",
+    "comparison": "ROR",
+    "equality": "ROR",
+    "logical": "LCR",
+    "unary": "UOI",
+    "boolean": "UOI",
+    "constant": "UOI",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class Site:
@@ -24,6 +38,11 @@ class Site:
     def lines(self) -> tuple[int, ...]:
         """The lines whose coverage says a test reaches the site."""
         return (self.line,) if self.anchor_line == self.line else (self.line, self.anchor_line)
+
+    @property
+    def family(self) -> str | None:
+        """The operator family of the change, or ``None`` when it belongs to none of them."""
+        return FAMILIES.get(self.category)
 
     @property
     def description(self) -> str:

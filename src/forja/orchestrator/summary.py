@@ -36,6 +36,7 @@ DIFFERENTIAL = "differential"
 PREMISE = "premise"
 DOCUMENTATION = "documentation"
 TRACE = "trace"
+MUTANT = "mutant"
 ADR_DIR = "docs/adr/"
 NOT_APPLICABLE = "Não se aplica nesta versão."
 
@@ -81,11 +82,24 @@ class Traced:
     tests: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class Alive:
+    """A mutant the tests let live in an approved attempt: where, the change, and why the test
+    author wrote no test for it, when it said (``reason``)."""
+
+    task: str
+    attempt: str
+    target: str
+    change: str
+    reason: str = ""
+
+
 @dataclass
 class Facts:
     """What the log says that the states alone do not: assumptions and the measured numbers."""
 
     premises: list[Premise] = field(default_factory=list)
+    alive: list[Alive] = field(default_factory=list)
     documented: dict[str, Documented] = field(default_factory=dict)
     traced: dict[str, tuple[Traced, ...]] = field(default_factory=dict)
     baseline: dict[str, float] = field(default_factory=dict)
@@ -135,6 +149,17 @@ def read_facts(log_path: Path) -> Facts:
             if premise.id not in {known.id for known in seen}:
                 seen.add(premise)
                 facts.premises.append(premise)
+        elif kind == MUTANT:
+            mutant = Alive(
+                str(payload.get("task")),
+                str(payload.get("attempt")),
+                str(payload.get("target")),
+                str(payload.get("change")),
+                str(payload.get("reason", "")),
+            )
+            # an attempt judged again after a cut notes the same mutants again
+            if mutant not in facts.alive:
+                facts.alive.append(mutant)
         elif kind == DOCUMENTATION:
             files = payload.get("files")
             if isinstance(files, list):
@@ -233,6 +258,7 @@ def render_summary(
         "",
         *_blocked(state),
         "",
+        *_alive(state, facts),
         "## Diário de bordo",
         "",
         *diary_lines(state),
@@ -415,6 +441,29 @@ def _affected(state: RunState, premise: Premise) -> list[str]:
         if state.state_of(Level.STAGE, stage) is StageState.COMMITTED
         and stage not in {f"{premise.task}-{letter}" for letter in NO_COMMIT_STAGES}
     ]
+
+
+def _alive(state: RunState, facts: Facts) -> list[str]:
+    """The section of the mutants the tests let live in what was delivered; nothing when there is
+    none. Only an attempt that was committed counts: an approved one may still be thrown away."""
+    lines = [
+        f"- `{mutant.target}` ({mutant.change}); tarefa `{mutant.task}`, tentativa "
+        f"`{mutant.attempt}`. "
+        + (
+            f"O autor de testes respondeu que não é útil: {mutant.reason}"
+            if mutant.reason
+            else "O autor de testes não escreveu teste que o mate nem disse por quê."
+        )
+        for mutant in facts.alive
+        if state.state_of(Level.ATTEMPT, mutant.attempt) is AttemptState.COMMITTED
+    ]
+    if not lines:
+        return []
+    intro = (
+        "Mudanças no código novo que os testes não percebem. O gate de mutação já as devolveu "
+        "ao autor de testes uma vez e não bloqueia por elas de novo."
+    )
+    return ["## Mutantes vivos", "", intro, "", *lines, ""]
 
 
 def _blocked(state: RunState) -> list[str]:

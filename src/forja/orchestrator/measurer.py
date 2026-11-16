@@ -703,7 +703,8 @@ class PipelineMeasurer:
         self, worktree: Path, sinks: SinkFactory, functions: Sequence[tuple[str, str]]
     ) -> frozenset[tuple[str, str]]:
         """The functions of ``functions`` (file, name) the tests do not protect as gate 7 asks of
-        new code: a line no test runs, or a mutation score under the limit. For the planner.
+        new code: a line no test runs, or a mutation score under the limit (in Go, a chosen mutant
+        that lives). For the planner.
 
         A function that cannot be measured (no coverage tool, a file the mutation rules cannot
         read, tests that do not run) is not called weak: nothing was seen of it."""
@@ -735,6 +736,7 @@ class PipelineMeasurer:
                 adapter.language,
                 share=shares[id(adapter)],
                 history=self._workdir / MUTATION_HISTORY_FILE,
+                seed=self._run_id,
             )
             try:
                 lines = {file: frozenset(range(span.first, span.last + 1))}
@@ -890,6 +892,8 @@ class PipelineMeasurer:
                 a.language,
                 share=shares[id(a)],
                 history=self._workdir / MUTATION_HISTORY_FILE,
+                seed=self._run_id,
+                charged=read.ctx.charged,
             ),
         )
         complexity = self._each(

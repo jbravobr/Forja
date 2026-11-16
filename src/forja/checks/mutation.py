@@ -18,6 +18,15 @@ they judge anybody; if they do not, the whole command judges the mutant. Killed 
 mutant is killed. One that survives them is judged by the whole command before it counts, so no
 verdict depends on the choice. Which test killed each mutant is kept from one attempt to the
 next, and serves that order and nothing else: every mutant is run every time.
+
+Go is judged by the method Google describes ("State of Mutation Testing at Google" and "Mutation
+Testing", Google Testing Blog), on this same engine (``BY_THE_METHOD``): only the lines the
+attempt added or modified, that a test runs and that are not arid; one mutant for a line and
+seven for a file; and no score. A mutant that lives is a finding. The attempt goes back to the
+test author with the findings once (``charged`` says it already did); what still lives after
+that is approved and noted for the summary, because a mutant no test can kill would otherwise
+stop the task for ever. The other languages are judged as above until the tool of each one takes
+their mutation over.
 """
 
 import asyncio
@@ -58,6 +67,7 @@ from forja.core.gates.models import InconclusiveReason
 from forja.core.process import Outcome, ProcessIdentity, ProcessRunner
 from forja.core.reports.models import CoverageReport, MutantStatus, MutationReport
 from forja.mutation.apply import apply_site
+from forja.mutation.choice import choose
 from forja.mutation.executor import (
     BaselineFailed,
     Mutant,
@@ -66,8 +76,11 @@ from forja.mutation.executor import (
     run_mutants,
 )
 from forja.mutation.model import Site
-from forja.mutation.sites import discover, function_spans
+from forja.mutation.sites import discover, function_spans, productive
 
+# The languages judged by Google's method on the engine of the Forja. The others keep the score
+# until the mutation tool of each one is the one that runs their mutants.
+BY_THE_METHOD = frozenset({"go"})
 DEFAULT_MIN_SCORE = 0.80
 LOWER_MIN_SCORE = 0.70  # Python and Go are slower and more fragile (Especificação)
 LOWER_LANGUAGES = frozenset({"python", "go"})
@@ -151,31 +164,60 @@ def build_mutants(
             sites = discover(source, path)
             touched = touched_functions(source, path, wanted) if whole_functions else frozenset()
         except (OSError, SyntaxError, ValueError) as error:
-            # the build gate has already passed: the file is good and the rules cannot read it,
-            # so nothing is known about its new lines, which is not the same as their being tested
-            raise Undecided(
-                Inconclusive(
-                    reason=InconclusiveReason.UNSUPPORTED_CONSTRUCT,
-                    detail=f"mutation: the rules cannot read {path} ({error})",
-                )
-            ) from None
+            raise _unreadable(path, error) from None
         for site in sites:
             if site.line not in wanted and site.function not in touched:
                 continue
-            mutated = apply_site(source, site).encode("utf-8")
             covered = any(coverage.is_covered(path, line) for line in site.lines)
-            mutants.append(
-                Mutant(
-                    path,
-                    site.line,
-                    site.description,
-                    site.function,
-                    mutated,
-                    covered,
-                    id=mutant_id(path, site),
-                    lines=site.lines,
-                )
-            )
+            mutants.append(_mutant(path, source, site, covered))
+    return mutants
+
+
+def _unreadable(path: str, error: Exception) -> Undecided:
+    # the build gate has already passed: the file is good and the rules cannot read it,
+    # so nothing is known about its new lines, which is not the same as their being tested
+    return Undecided(
+        Inconclusive(
+            reason=InconclusiveReason.UNSUPPORTED_CONSTRUCT,
+            detail=f"mutation: the rules cannot read {path} ({error})",
+        )
+    )
+
+
+def _mutant(path: str, source: str, site: Site, covered: bool) -> Mutant:
+    return Mutant(
+        path,
+        site.line,
+        site.description,
+        site.function,
+        apply_site(source, site).encode("utf-8"),
+        covered,
+        id=mutant_id(path, site),
+        lines=site.lines,
+    )
+
+
+def chosen_mutants(
+    worktree: Path, lines: Mapping[str, frozenset[int]], coverage: CoverageReport, seed: str
+) -> list[Mutant]:
+    """The mutants of Google's method: of the places on a changed line that a test runs and that
+    are in no arid node, one for each line and seven for each file, drawn with ``seed``. A file
+    the rules cannot read stops the measurement, as in ``build_mutants``."""
+    mutants: list[Mutant] = []
+    for path, wanted in sorted(lines.items()):
+        try:
+            source = (worktree / path).read_text(encoding="utf-8")
+            sites = productive(source, path)
+        except (OSError, SyntaxError, ValueError) as error:
+            raise _unreadable(path, error) from None
+        candidates = [
+            site
+            for site in sites
+            if site.line in wanted and any(coverage.is_covered(path, line) for line in site.lines)
+        ]
+        mutants += [
+            _mutant(path, source, site, True) for site in choose(candidates, source, path, seed)
+        ]
     return mutants
 
 
@@ -446,6 +488,12 @@ class MutationCheck:
     # where the test that killed each mutant is kept from one attempt to the next; ``None`` keeps
     # none
     history: Path | None = None
+    # what the choice of the mutants is drawn from, in a language of ``BY_THE_METHOD``: the same
+    # for every judgment of a run, so the same line gets the same mutant
+    seed: str = ""
+    # the mutants that live were already handed to the test author of this task once: the ones
+    # that still live are noted and stop nothing
+    charged: bool = False
 
     async def evaluate(self, data: GateInput) -> GateResult:
         return await decided(self._judge(data))
@@ -456,6 +504,8 @@ class MutationCheck:
             return Approved()
         share = self._share()
         coverage = await run_coverage(self.tools, self.adapter, self.worktree, data, share)
+        if self.language in BY_THE_METHOD:
+            return await self._by_the_method(data, lines, coverage, share)
         mutants = build_mutants(self.worktree, lines, coverage)
         # a line the attempt did not write is not its to cover: its mutant is only not run
         written = [m for m in mutants if m.line in lines.get(m.file, frozenset())]
@@ -466,6 +516,45 @@ class MutationCheck:
             return Approved()
         report = await self._run(data, mutants, share)
         return self._verdict(report, min_score(data, self.language))
+
+    async def _by_the_method(
+        self,
+        data: GateInput,
+        lines: Mapping[str, frozenset[int]],
+        coverage: CoverageReport,
+        share: CoverageShare,
+    ) -> GateResult:
+        """Google's method: a new line no test runs still reproves; then one mutant for a line
+        and seven for a file, and each one that lives is a finding, with no score."""
+        every = build_mutants(self.worktree, lines, coverage, whole_functions=False)
+        untested = untested_lines(lines, every, coverage)
+        if untested:
+            return self._unprotected(untested)
+        alive = await self._alive(data, lines, coverage, share)
+        if not alive:
+            return Approved()
+        return Approved(notes=tuple(alive)) if self.charged else rejected(alive)
+
+    async def _alive(
+        self,
+        data: GateInput,
+        lines: Mapping[str, frozenset[int]],
+        coverage: CoverageReport,
+        share: CoverageShare,
+    ) -> list[Finding]:
+        """A finding for each chosen mutant of ``lines`` the tests let live."""
+        mutants = chosen_mutants(self.worktree, lines, coverage, self.seed)
+        if not mutants:
+            return []
+        report = await self._run(data, mutants, share)
+        return [
+            Finding(
+                message=f"change not noticed ({m.status.value}): {m.change}",
+                target=f"{m.file}:{m.line}",
+                kind=FindingKind.LIVE_MUTANT,
+            )
+            for m in report.with_status(MutantStatus.SURVIVED)
+        ]
 
     def _share(self) -> CoverageShare:
         """Where the coverage of this judgment is kept: the one shared with the other checks, or
@@ -483,13 +572,16 @@ class MutationCheck:
 
     async def protects(self, data: GateInput, lines: Mapping[str, frozenset[int]]) -> bool:
         """Whether the tests protect ``lines`` as the gate asks of the lines an attempt adds: a
-        test runs every one of them and the score of their mutants reaches the limit. The planner
-        asks it of code nobody changed yet. Raises ``Undecided`` where the gate is inconclusive."""
+        test runs every one of them and the score of their mutants reaches the limit or, in a
+        language of ``BY_THE_METHOD``, none of their chosen mutants lives. The planner asks it of
+        code nobody changed yet. Raises ``Undecided`` where the gate is inconclusive."""
         share = self._share()
         coverage = await run_coverage(self.tools, self.adapter, self.worktree, data, share)
         mutants = build_mutants(self.worktree, lines, coverage, whole_functions=False)
         if untested_lines(lines, mutants, coverage):
             return False
+        if self.language in BY_THE_METHOD:
+            return not await self._alive(data, lines, coverage, share)
         if not mutants:
             return True
         score = (await self._run(data, mutants, share)).score

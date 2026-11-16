@@ -15,6 +15,7 @@ from functools import cache
 from tree_sitter import Language, Node, Parser
 
 from forja.checks.structure import Dialect, dialect_of
+from forja.mutation.arid import RULES, Arid
 from forja.mutation.model import Site
 
 BINARY = {
@@ -231,12 +232,7 @@ def supports(path: str) -> bool:
     return dialect_of(path) is not None
 
 
-def discover(source: str, path: str) -> list[Site]:
-    """The sites of ``source`` in file order, in the language of ``path``.
-
-    Raises ``ValueError`` for a file of a language without rules and ``SyntaxError`` if the text
-    does not parse.
-    """
+def _found(source: str, path: str, productive_only: bool) -> list[Site]:
     dialect = dialect_of(path)
     if dialect is None:
         raise ValueError(f"no mutation rules for {path}")
@@ -245,6 +241,8 @@ def discover(source: str, path: str) -> list[Site]:
         raise SyntaxError(f"{path} does not parse")
     language = "typescript" if dialect.language == "javascript" else dialect.language  # same rules
     functions = FUNCTIONS[language]
+    rules = RULES.get(dialect.language) if productive_only else None
+    arid = Arid(rules) if rules is not None else None
     found: list[Site] = []
     for leaf in _leaves(tree.root_node):
         change = _change(leaf, language)
@@ -252,6 +250,8 @@ def discover(source: str, path: str) -> list[Site]:
         if change is None or owner is None:
             continue
         original, mutant, category = change
+        if arid is not None and arid.suppresses(leaf, mutant):
+            continue
         found.append(
             Site(
                 line=leaf.start_point[0] + 1,
@@ -265,6 +265,22 @@ def discover(source: str, path: str) -> list[Site]:
             )
         )
     return sorted(found, key=lambda site: (site.line, site.start, site.end))
+
+
+def discover(source: str, path: str) -> list[Site]:
+    """The sites of ``source`` in file order, in the language of ``path``.
+
+    Raises ``ValueError`` for a file of a language without rules and ``SyntaxError`` if the text
+    does not parse.
+    """
+    return _found(source, path, productive_only=False)
+
+
+def productive(source: str, path: str) -> list[Site]:
+    """The sites of ``source`` outside its arid nodes (``forja.mutation.arid``): the ones a test
+    worth keeping could notice. A language with no arid rules gets every site. Same errors as
+    ``discover``."""
+    return _found(source, path, productive_only=True)
 
 
 def function_spans(source: str, path: str) -> list[tuple[str, int, int]]:

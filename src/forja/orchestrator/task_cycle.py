@@ -5,10 +5,16 @@ The implementer's attempts are numbered ``<task>-a<n>`` and its stage is ``<task
 has the test author first, with stage ``<task>-t`` and attempts ``<task>-ta<n>``; the task joins the
 run only after its last stage is committed.
 
-An implementer attempt that the mutation gate rejects only because new lines have no test is kept
-in a commit and sent to an extra test author stage, ``<task>-t<n>`` (n from 2) with attempts
-``<task>-t<n>a<k>``. That stage judges the committed code and the new tests together, mutation
-included; once it commits, the implementer's stage is committed with it.
+An implementer attempt that the mutation gate rejects only because new lines have no test, or only
+because the tests let a mutant of a new line live, is kept in a commit and sent to an extra test
+author stage, ``<task>-t<n>`` (n from 2) with attempts ``<task>-t<n>a<k>``. That stage judges the
+committed code and the new tests together, mutation included; once it commits, the implementer's
+stage is committed with it.
+
+The mutants that live are handed to the test author once in a task. The author writes a test for
+each or says, with a reason, that no test worth keeping would notice it (``not_useful`` in its
+answer). After that the gate stops nothing for a mutant that lives: the ones left go to the
+summary, each with the reason the author gave for it, for a person to read.
 """
 
 import asyncio
@@ -26,7 +32,15 @@ from forja.core.artifacts.models import ArtifactType, Executor, Producer
 from forja.core.artifacts.schemas import CriteriaBody
 from forja.core.events.models import MAX_PAYLOAD_BYTES, canonical_json
 from forja.core.events.state import RunState
-from forja.core.gates import Approved, CheckRun, FindingKind, Inconclusive, Rejected, Verdict
+from forja.core.gates import (
+    Approved,
+    CheckRun,
+    FindingKind,
+    Inconclusive,
+    PipelineOutcome,
+    Rejected,
+    Verdict,
+)
 from forja.core.idempotency import OperationName
 from forja.core.states import AttemptState, Level, StageState, TaskState
 from forja.orchestrator.budget import consecutive_infra_failures, quality_attempts
@@ -52,13 +66,21 @@ from forja.orchestrator.ports import (
     RunContext,
     TaskInfo,
 )
-from forja.orchestrator.summary import DOCUMENTATION, PREMISE, TRACE
+from forja.orchestrator.summary import DOCUMENTATION, MUTANT, PREMISE, TRACE
 from forja.orchestrator.workspace_git import CommitMessage, IntegrationConflict, StageFacts
 
 UNTESTED_LIMIT = 200
+REASON_CUT = 500  # of what the test author says of a mutant it leaves alive: events are small
 TRACE_BYTES = MAX_PAYLOAD_BYTES - 512  # the margin holds the task id and the key of the event
 RETURNED = (
     "Returned to the test author: the new code has lines no test runs. Write tests for them; "
+)
+ALIVE = (
+    "The tests run the new code and do not notice the changes to it listed below. For each one, "
+    "write a test that fails when the change is made. Where no test worth keeping would notice "
+    "the change (it alters nothing a caller of the code can see), write no test for it: answer "
+    'it in the output file, under the key "not_useful", as a list of objects {"target": '
+    '"<file>:<line>", "reason": "why no test should notice it"}; '
 )
 # The test author of a refactoring is told so; short, for the subject of its commit to keep the
 # name of the file.
@@ -89,6 +111,16 @@ def untested_targets(run: CheckRun) -> list[str]:
     if not isinstance(result, Rejected):
         return []
     if any(finding.kind is not FindingKind.UNTESTED_LINE for finding in result.findings):
+        return []
+    return [finding.target for finding in result.findings][:UNTESTED_LIMIT]
+
+
+def alive_targets(run: CheckRun) -> list[str]:
+    """Where a change to the new code went unnoticed, if that is the only thing the check found."""
+    result = run.result
+    if not isinstance(result, Rejected):
+        return []
+    if any(finding.kind is not FindingKind.LIVE_MUTANT for finding in result.findings):
         return []
     return [finding.target for finding in result.findings][:UNTESTED_LIMIT]
 
@@ -249,12 +281,34 @@ class TaskCycle:
         found = payload.get("untested") if payload else None
         return found if isinstance(found, list) else []
 
+    def _alive_by(self, attempt: str) -> list[JsonValue]:
+        """The changes the tests of a rejected attempt did not notice; empty if it was rejected
+        otherwise."""
+        payload = self._state.transition_payload(Level.ATTEMPT, attempt, AttemptState.REJECTED)
+        found = payload.get("alive") if payload else None
+        return found if isinstance(found, list) else []
+
+    def _sent_back_for(self, attempt: str) -> list[JsonValue]:
+        """What an attempt of the implementer left for the test author: lines with no test, or
+        changes no test notices."""
+        return self._untested_by(attempt) or self._alive_by(attempt)
+
+    def _charged(self, task_id: str) -> bool:
+        """Whether the mutants the tests let live were already handed to the task's test author:
+        an attempt of the task was rejected for them. They are handed over once."""
+        state = self._state
+        return any(
+            self._alive_by(attempt)
+            for stage in state.children_of(Level.STAGE, task_id)
+            for attempt in state.children_of(Level.ATTEMPT, stage)
+        )
+
     def _returns(self, info: TaskInfo) -> list[str]:
         """The attempts of an implementer stage that went back to the test author, in order."""
         if info.role is not Producer.IMPLEMENTER or info.reviews:
             return []
         attempts = self._state.children_of(Level.ATTEMPT, info.stage_id)
-        return [a for a in attempts if self._untested_by(a)]
+        return [a for a in attempts if self._sent_back_for(a)]
 
     def _returned(self, info: TaskInfo) -> str | None:
         """The attempt the stage is waiting on the test author for, if it is."""
@@ -290,7 +344,7 @@ class TaskCycle:
                 info,
                 "tests_for_new_lines_exhausted",
                 detail=detail,
-                lines=self._untested_by(attempt),
+                lines=self._sent_back_for(attempt),
             )
         payload = self._state.transition_payload(Level.STAGE, info.stage_id, StageState.EXHAUSTED)
         self._journal.enter(Level.TASK, info.task_id, TaskState.BLOCKED, payload=payload)
@@ -311,6 +365,7 @@ class TaskCycle:
                 diary=stage_diary(self._state, info.stage_id, attempt),
                 previous_said=stage_last_said(self._state, info.stage_id, attempt),
                 hypothesis=stage_hypothesis(self._state, info.stage_id, attempt),
+                charged=self._charged(info.task_id),
             )
             await self._work(attempt_ctx)
         elif self._state.state_of(Level.ATTEMPT, attempt) is AttemptState.COMMITTED:
@@ -321,7 +376,7 @@ class TaskCycle:
                 StageState.COMMITTED,
                 payload=await self._frozen(info, ctx.workspace.attempt_worktree(attempt)),
             )
-        elif self._untested_by(attempt):
+        elif attempt in self._returns(info):
             await self._commit_attempt(info, attempt)
         await journal.operate(
             OperationName.REMOVE_WORKTREE,
@@ -331,22 +386,38 @@ class TaskCycle:
             ctx.workspace.remove_worktree(attempt),
         )
 
-    def _own_rejection(self, info: TaskInfo) -> str | None:
+    def _last_rejected(self, info: TaskInfo) -> str | None:
+        """The last attempt of the stage that was rejected, if any was."""
         state = self._state
         for attempt in reversed(state.children_of(Level.ATTEMPT, info.stage_id)):
             if state.state_of(Level.ATTEMPT, attempt) is AttemptState.REJECTED:
-                payload = state.transition_payload(Level.ATTEMPT, attempt, AttemptState.REJECTED)
-                assert payload is not None  # _reject always says why
-                return str(payload["reason"])
+                return attempt
         return None
+
+    def _own_rejection(self, info: TaskInfo) -> str | None:
+        attempt = self._last_rejected(info)
+        if attempt is None:
+            return None
+        payload = self._state.transition_payload(Level.ATTEMPT, attempt, AttemptState.REJECTED)
+        assert payload is not None  # _reject always says why
+        return str(payload["reason"])
 
     def _last_rejection(self, info: TaskInfo) -> str | None:
         """Why the stage's last attempt was rejected. An extra test stage starts from the reason
-        the implementer's attempt was sent back to it."""
-        own = self._own_rejection(info)
-        if own is not None or not info.reviews:
-            return own
-        return f"{RETURNED}{self._own_rejection(self.info(info.task_id))}"
+        the implementer's attempt was sent back to it. A rejection for mutants the tests let live
+        comes with what the test author may answer."""
+        attempt = self._last_rejected(info)
+        if attempt is not None:
+            own = self._own_rejection(info)
+            return f"{ALIVE}{own}" if self._alive_by(attempt) else own
+        if not info.reviews:
+            return None
+        implementer = self.info(info.task_id)
+        sent = self._last_rejected(implementer)
+        reason = self._own_rejection(implementer)
+        if sent is not None and self._alive_by(sent):
+            return f"Returned to the test author. {ALIVE}{reason}"
+        return f"{RETURNED}{reason}"
 
     async def _work(self, ctx: AttemptContext) -> None:
         run, journal = self._ctx, self._journal
@@ -421,10 +492,18 @@ class TaskCycle:
             )
         return result, [difference.describe() for difference in watch.differences]
 
-    def _reject(self, attempt: str, reason: str, untested: list[str] | None = None) -> None:
+    def _reject(
+        self,
+        attempt: str,
+        reason: str,
+        untested: list[str] | None = None,
+        alive: list[str] | None = None,
+    ) -> None:
         payload: dict[str, JsonValue] = {"reason": reason}
         if untested:
             payload["untested"] = [*untested]
+        if alive:
+            payload["alive"] = [*alive]
         self._log.append_transition(
             Level.ATTEMPT,
             attempt,
@@ -477,6 +556,7 @@ class TaskCycle:
                 Level.ATTEMPT, attempt, AttemptState.APPROVED, payload={"gates_passed": passed}
             )
             self._note_declared_premises(ctx)
+            self._note_live_mutants(ctx, outcome)
             if ctx.task.role is Producer.DOCUMENTER:
                 journal.note(
                     DOCUMENTATION,
@@ -487,9 +567,10 @@ class TaskCycle:
                     },
                 )
         elif outcome.verdict is Verdict.REJECTED:
-            untested = untested_targets(stopper)
-            sent_back = bool(untested) and ctx.task.role is Producer.IMPLEMENTER
-            self._reject(attempt, describe_stop(stopper), untested if sent_back else None)
+            untested, alive = untested_targets(stopper), alive_targets(stopper)
+            sent_back = bool(untested or alive) and ctx.task.role is Producer.IMPLEMENTER
+            # the mutants that live are recorded whoever wrote the attempt: they are charged once
+            self._reject(attempt, describe_stop(stopper), untested if sent_back else None, alive)
             if sent_back:
                 await self._commit_attempt(ctx.task, attempt)
         else:
@@ -547,6 +628,34 @@ class TaskCycle:
                     "statement": assumption.statement,
                     "reason": assumption.reason,
                     "missing_evidence": assumption.missing_evidence,
+                },
+            )
+
+    def _note_live_mutants(self, ctx: AttemptContext, outcome: PipelineOutcome) -> None:
+        """The mutants the tests let live and the gate let pass go to the summary, each with what
+        the agent of the attempt said of it (``not_useful``), when it said anything: a person
+        reads them and decides what becomes a rule for arid code."""
+        alive = [
+            note
+            for run in outcome.runs
+            if isinstance(run.result, Approved)
+            for note in run.result.notes
+            if note.kind is FindingKind.LIVE_MUTANT
+        ]
+        if not alive:
+            return
+        output = self._ctx.runner(ctx.task.role).declared_output(ctx)
+        said = {answer.target: answer.reason for answer in output.not_useful}
+        for note in alive:
+            self._journal.note(
+                MUTANT,
+                {
+                    "task": ctx.task.task_id,
+                    "stage": ctx.task.stage_id,
+                    "attempt": ctx.attempt_id,
+                    "target": note.target,
+                    "change": note.message,
+                    "reason": said.get(note.target, "")[:REASON_CUT],
                 },
             )
 

@@ -43,6 +43,8 @@ nota = mortos / (mortos + sobreviventes)
 
 Um mutante que estoura o tempo conta como morto, desde que a máquina não seja a causa (veja "Quando roda"). Um mutante em linha que nenhum teste executa não roda e fica fora da nota; num comando que ocupa várias linhas, basta que o relatório de cobertura marque a linha do mutante ou a linha onde o comando começa. Se nenhum mutante rodou, não há nota e o gate passa. Uma nota abaixo de `min_score` reprova.
 
+Em Go não há nota. O gate segue o método que o Google descreve: um mutante por linha da mudança, nenhum em código árido, e cada mutante vivo é um achado (veja "Go: o método do Google"). As outras linguagens passam a esse método quando a mutação delas for feita pela ferramenta de cada uma; até lá valem a nota e as regras desta página.
+
 ### Que alterações a Forja faz
 
 As regras são as do `unclebob/mutator`. O conjunto do Java é a base, e as demais linguagens são esse conjunto escrito na sintaxe delas.
@@ -132,6 +134,8 @@ O comando de testes dos mutantes é o do adaptador da linguagem. Em projeto Mave
 
 ### Mutação incremental
 
+Esta seção vale para Python, Java, C#, JavaScript e TypeScript. Em Go só entram as linhas da mudança (veja "Go: o método do Google").
+
 A Forja não muta o projeto todo, só o que a tentativa tocou. Entram:
 
 - todo ponto de mutação nas linhas que a tentativa acrescentou;
@@ -148,17 +152,60 @@ Uma função que a tentativa não tocou não entra, e um sobrevivente que já ex
 | Duas definições com o mesmo nome qualificado (sobrecarga) | entram juntas |
 | Função grande | tocá-la custa muitos mutantes a mais; funções menores deixam a mutação mais rápida |
 
+### Go: o método do Google
+
+Em Go o gate faz o que o Google aplica e descreve em "State of Mutation Testing at Google" (Petrović e Ivanković, 2018) e em "Mutation Testing" (blog de testes do Google, 2021). Os mutantes continuam sendo feitos e rodados pela Forja; muda quais são feitos e o que o resultado quer dizer.
+
+**Quais mutantes.** Só nas linhas que a tentativa acrescentou ou modificou, que algum teste executa e que não são áridas. O resto da função tocada não entra. Cada linha ganha no máximo um mutante, e cada arquivo no máximo sete: os mutantes de uma mesma linha quase sempre morrem ou vivem juntos, e um basta para dizer que o teste daquela linha é fraco.
+
+Para cada linha, as famílias de operador são embaralhadas e a primeira que cabe na linha faz o mutante. As famílias são as do Google, com as alterações da tabela acima: aritmética (AOR), comparação e igualdade (ROR), lógica (LCR), e negação, booleano e constante (UOI). A remoção de comando (SBR) ainda não existe. O sorteio usa a identificação da execução e o texto da linha: a mesma execução sorteia o mesmo mutante para a mesma linha, mesmo que o arquivo mude em volta, e uma execução retomada sorteia o que já tinha sorteado.
+
+**Código árido.** É o código em que um mutante vivo não diz nada sobre os testes, porque ninguém escreveria um teste bom para ele. Ali nenhum mutante é feito:
+
+| Árido em Go | Exemplo |
+| --- | --- |
+| linha de log: chamada ao pacote `log`, `slog`, `klog` ou `glog`, ou a uma variável ou campo de nome `log` ou `logger` | `log.Printf("%d", a+b)`, `s.logger.Info(...)` |
+| escrita na saída padrão | `fmt.Println(...)`, `fmt.Printf(...)`, `println(...)` |
+| definição de flag, com o valor padrão | `flag.Bool("dry", true, "...")` |
+| tempo: espera, prazo, temporizador e toda conta com uma unidade de tempo | `time.Sleep(...)`, `conn.SetDeadline(...)`, `context.WithTimeout(...)`, `time.NewTimer(...)`, `20 * time.Second` |
+| reserva de memória | `make([]T, n+2)`, `buf.Grow(n)`, `runtime.KeepAlive(x)` |
+| texto de erro | os argumentos de `errors.New`, de `fmt.Errorf` e de `panic` |
+| consulta a cache | `if v, ok := cache[k]; ok { return v }`, inteiro |
+| comando composto só com código árido | um `if`, `for`, `switch` ou `case` cujo corpo só tem código árido é árido inteiro, com a condição; vale também para o corpo vazio |
+
+Duas alterações ficam de fora mesmo em código que não é árido: comparar `len(x)` com `0` nunca vira uma comparação sempre verdadeira ou nunca verdadeira (`len(x) > 0` não vira `len(x) >= 0`).
+
+O que não é árido: `log.Fatal` e `log.Panic`, que encerram o programa; a condição de um `if` cujo corpo faz alguma coisa além de registrar; a declaração de variável (`x := a + b` ganha mutante); `fmt.Sprintf` e `fmt.Fprintln`.
+
+**O veredito.** A linha acrescentada que nenhum teste executa continua reprovando, árida ou não (veja "Linha sem teste"). Depois disso, cada mutante vivo é um achado `change not noticed (survived): <original> -> <mutante>`, com arquivo e linha. Não há nota: um mutante vivo basta, e `thresholds.go.min_score` não tem efeito.
+
+| Modo | O que acontece com um mutante vivo |
+| --- | --- |
+| `observation` | o achado só aparece no relatório |
+| `blocking`, na primeira vez na tarefa | a tentativa é guardada num commit e vai ao autor de testes, com os achados |
+| `blocking`, depois que o autor de testes respondeu | a tentativa é aprovada; o que continua vivo vai para o resumo da execução, na seção "Mutantes vivos" |
+
+Os achados são cobrados uma vez por tarefa. Cobrar sempre travaria a tarefa num mutante que nenhum teste consegue matar (um mutante equivalente ao código original).
+
+**"Não é útil".** O autor de testes pode responder a um achado sem escrever teste, quando nenhum teste bom perceberia a mudança. Ele diz isso na resposta, com o motivo:
+
+```json
+{"not_useful": [{"target": "calc.go:8", "reason": "o sinal só aparece numa linha de log"}]}
+```
+
+O resumo mostra cada mutante que ficou vivo com o motivo dado, ou diz que o autor de testes não respondeu. É a leitura dessa lista que mostra que regra de código árido falta.
+
 ### Chaves
 
 | Chave | Tipo | Padrão | Efeito |
 | --- | --- | --- | --- |
 | `mode` | `blocking` ou `observation` | `observation` | `blocking` exige `promotion` |
 | `on_inconclusive` | `block` ou `premise` | `premise` | o que fazer quando a medição não pôde ser feita |
-| `thresholds.<linguagem>.min_score` | número maior que `0` e até `1` | `0.80`; `0.70` para `python` e `go` | nota mínima. Valor fora dessa faixa é ignorado e vale o padrão. |
+| `thresholds.<linguagem>.min_score` | número maior que `0` e até `1` | `0.80`; `0.70` para `python` | nota mínima. Valor fora dessa faixa é ignorado e vale o padrão. Não vale para `go`, que não tem nota. |
 | `limits.workers` | inteiro maior que `0` | o número de processadores | quantos mutantes rodam em paralelo, no máximo. Cada trabalhador usa uma cópia do projeto, e nunca há mais trabalhadores que mutantes a rodar. Valor que não é inteiro positivo é ignorado. |
 | `limits.line_tests` | inteiro | `0` (desligado) | `1` ou mais liga "Os testes da linha primeiro". Não muda veredito, só o tempo. |
 
-Os padrões menores de Python e Go existem porque a mutação nessas linguagens é mais lenta e mais frágil.
+O padrão menor de Python existe porque a mutação nessa linguagem é mais lenta e mais frágil.
 
 ```toml
 # Torna a mutação bloqueante. Ela nasce em observação, então a promoção
@@ -191,11 +238,11 @@ Se a tentativa acrescenta uma linha com ponto de mutação que nenhum teste exec
 no test runs this new line; a test for it is needed before mutation
 ```
 
-Em observação, o achado só aparece no relatório. Em bloqueio, a tentativa volta ao agente com a lista de linhas.
+Em observação, o achado só aparece no relatório. Em bloqueio, a tentativa volta ao agente com a lista de linhas. Em Go a regra é a mesma, e vale também para linha de código árido.
 
 ### Quando a nota fica abaixo do limite
 
-O resultado é reprovado, com:
+Em Go não há nota; o que acontece com um mutante vivo está em "Go: o método do Google". Nas outras linguagens, o resultado é reprovado, com:
 
 - um achado `the tests do not notice enough changes to the new code`, com a nota medida (duas casas) e o limite;
 - um achado por mutante sobrevivente, no formato `change not noticed (survived): <original> -> <mutante>`, com arquivo e linha.
@@ -416,7 +463,7 @@ Detecta código duplicado novo nos arquivos de produção alterados. Chaves: `li
 | Quero | Configuração |
 | --- | --- |
 | mutação bloqueando | `[checks.mutation]` com `mode = "blocking"` e `promotion` |
-| nota de mutação diferente em uma linguagem | `[checks.mutation.thresholds.<linguagem>]` com `min_score` |
+| nota de mutação diferente em uma linguagem (não em Go) | `[checks.mutation.thresholds.<linguagem>]` com `min_score` |
 | menos processos de mutação em paralelo | `[checks.mutation.limits]` com `workers` |
 | limite de complexidade por linguagem | `[checks.complexity.thresholds.<linguagem>]` com `max_ccn` |
 | complexidade só reportando | `[checks.complexity]` com `mode = "observation"` |

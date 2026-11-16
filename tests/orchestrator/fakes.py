@@ -9,7 +9,14 @@ from pathlib import Path
 from typing import Any
 
 from forja.core.adapters.executor import ErrorActivity, ErrorKind
-from forja.core.artifacts.llm_output import Claim, Criterion, DeclaredTest, LeftOut, LlmOutput
+from forja.core.artifacts.llm_output import (
+    Claim,
+    Criterion,
+    DeclaredTest,
+    LeftOut,
+    LlmOutput,
+    NotUseful,
+)
 from forja.core.artifacts.models import Assumption, Executor
 from forja.core.dependencies import is_dependency
 from forja.core.events import OpenOperation
@@ -72,6 +79,36 @@ _NO_TEST = Rejected(
 )
 UNTESTED = PipelineOutcome(
     (CheckRun("mutation", 7, BLOCKING, _NO_TEST, decide_effect(BLOCKING, _NO_TEST)),)
+)
+_ALIVE = (
+    Finding(
+        message="change not noticed (survived): - -> +",
+        target="src/a.py:2",
+        kind=FindingKind.LIVE_MUTANT,
+    ),
+)
+# the mutation gate the first time a mutant lives, and after the test author was told of it
+ALIVE = PipelineOutcome(
+    (
+        CheckRun(
+            "mutation",
+            7,
+            BLOCKING,
+            Rejected(findings=_ALIVE),
+            decide_effect(BLOCKING, Rejected(findings=_ALIVE)),
+        ),
+    )
+)
+STILL_ALIVE = PipelineOutcome(
+    (
+        CheckRun(
+            "mutation",
+            7,
+            BLOCKING,
+            Approved(notes=_ALIVE),
+            decide_effect(BLOCKING, Approved(notes=_ALIVE)),
+        ),
+    )
 )
 INCONCLUSIVE = outcome(
     Inconclusive(reason=InconclusiveReason.TOOL_FAILED, detail="the tool crashed")
@@ -178,6 +215,7 @@ class ScriptedAgent:
     left_out: tuple[LeftOut, ...] = ()
     assumptions: tuple[Assumption, ...] = ()
     claims: tuple[Claim, ...] = ()  # what an archaeologist or a documenter declares
+    not_useful: tuple[NotUseful, ...] = ()  # what a test author says of a mutant it leaves alive
     die_after_the_call: bool = False
     by_feedback: bool = False
     in_process: bool = True  # False starts a real process, as the resume tests need
@@ -290,6 +328,7 @@ class ScriptedAgent:
             left_out=self.left_out,
             assumptions=self.assumptions,
             tests=self.tests,
+            not_useful=self.not_useful,
         )
 
     async def reconcile(self, operation: OpenOperation) -> Reconciliation:
