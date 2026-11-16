@@ -1342,13 +1342,101 @@ Só documentação mudou. Nada rodou.
 
 ### Pendências abertas
 
-Esta lista substitui a corrente "as demais pendências da entrada anterior continuam" das entradas anteriores. Cada item está como a entrada de origem o escreveu; nenhum estado foi conferido de novo nesta sessão.
+A lista única passou para a entrada seguinte, de 16/11, sobre o formato e o lint em Java e em TypeScript e JavaScript, com o que aquela entrada fechou e abriu.
 
-**Fila do suporte por linguagem** (da entrada de 15/11 sobre o suporte por linguagem; o agente rodar testes e lint em todas as linguagens e o JavaScript sem `tsconfig.json` estão feitos)
+## 16/11/2026 — formato e lint em Java e em TypeScript e JavaScript, mesmo sem o projeto declarar a ferramenta
 
-1. Formato e lint em Java e em TypeScript só rodam se o projeto declara a ferramenta.
-2. Instalar dependência nova só existe para PyPI.
-3. `red_green` só reconhece o erro do próprio teste em Python.
+Primeiro item da fila do suporte por linguagem (ponto 3 da entrada de 15/11 sobre o suporte por linguagem): em Java e em TypeScript, formato e lint só rodavam se o projeto declarava a ferramenta. Sem ela os dois gates davam "não aplicável", que passa. Em Python o ruff vem da Forja, em Go o `gofmt` e o `golangci-lint` vêm do preparo, em C# vêm do SDK.
+
+### Decisão do dono
+
+- **Modo manual só para esta tarefa.** No modo automático, o classificador de permissões recusou a execução do `google-java-format` recém-baixado, e eu parei. O dono pôs a sessão em modo manual e aprovou cada execução até o fim da tarefa.
+
+### O que foi lido
+
+Por mim: os cinco adaptadores (formato e lint em cada um), `checks/layout.py`, `toolchain/install.py`, `resolve.py`, `manifest.py` e o manifesto, `cli/install.py`, `cli/doctor.py`, os dois trechos de `orchestrator/measurer.py` que pedem formato e lint, e os testes de Java e de TypeScript. Por dois agentes de leitura, com arquivo e linha em cada fato: como uma ferramenta instalada chega a um adaptador, e os testes e trechos do guia que diziam o comportamento antigo.
+
+### O que foi provado antes de escrever
+
+Cada ferramenta foi baixada, teve o hash conferido e rodou sobre um projeto de amostra, uma de cada vez.
+
+- **`google-java-format` 2.0.0** (executável único). `--dry-run` imprime o caminho de cada arquivo que mudaria e sai com 0; arquivo que não é Java sai com 1 e `arquivo:linha:coluna: error:`. Não aceita pasta, só arquivos. Lê opções e nomes de um arquivo (`@lista`), separados por espaço: caminho com espaço quebra ali. Não tem `--` para encerrar as opções.
+- **PMD 7.29.0** (zip de 134 MB). O formato `text` dá uma linha por achado (`arquivo:linha:<tab>Regra:<tab>mensagem`) e uma por arquivo que não leu (`arquivo<tab>-<tab>ParseException: ...`). Roda em Java 8 e em Java 21. `--file-list` lê um caminho por linha e aceita espaço. Sobre a raiz, entra em `target/`.
+- **Prettier 3.10.1.** Pacote sem dependências; roda de fora do `node_modules` do projeto com a mesma saída que o leitor já lia.
+- **ESLint 10.15.0.** Tem árvore de dependências (99 pacotes com `@eslint/js`, `typescript-eslint`, `globals` e `typescript`). Roda de fora do projeto com `--config`, e a configuração precisa ficar ao lado dos pacotes que importa. Nenhum dos 99 pacotes tem script de instalação.
+
+### O que foi feito
+
+Em fila, uma pilha de cada vez, cada uma provada com a ferramenta de verdade antes da seguinte: Maven, Gradle, TypeScript, JavaScript.
+
+| Mudança | Arquivos | Teste novo | Commit |
+| --- | --- | --- | --- |
+| **Java, Maven e Gradle.** O projeto que não declara o Spotless é formatado pelo `google-java-format` da Forja; o que não declara Checkstyle, PMD nem SpotBugs é conferido pelo PMD da Forja, com as regras iniciais dele (`rulesets/java/quickstart.xml`). Nenhum dos dois passa pelo Maven nem pelo Gradle: o comando é o mesmo nas duas pilhas. O que o projeto declara continua rodando como antes. | `languages/java/own.py` (novo), `adapter.py`, `parsers.py` | `tests/languages/java/test_own.py`, 37 casos; `test_own_real.py` (`slow`), 12 casos com a ferramenta de verdade | `5a53480` |
+| **A falta da ferramenta é inconclusiva no formato também.** O gate de formato passou a perguntar ao adaptador se ele consegue medir (`unmeasurable`), como o de lint já fazia. | `checks/layout.py` | dois em `tests/checks/test_layout_adapters.py` | `5a53480` |
+| **Manifesto, sessão e `doctor`.** `google-java-format` e `pmd` entram no manifesto para repositórios Java, a sessão os entrega ao adaptador e o `doctor` os lista como opcionais. | `toolchain/manifest.toml`, `cli/session.py`, `cli/doctor.py` | ajustes em `test_manifest.py` e `test_install_languages.py` | `5a53480` |
+| **Injeção de argumento.** Cada caminho vai para o `google-java-format` com `./` na frente. | `languages/java/own.py` | um de unidade e um com a ferramenta de verdade | `9f440d1` |
+| **TypeScript e JavaScript.** O projeto que não depende do Prettier é formatado pelo da Forja; o que não depende do ESLint é conferido pelo da Forja, com o `recommended` do `@eslint/js` e, nos arquivos TypeScript, o do `typescript-eslint`. O projeto que depende de um deles é medido pelo dele. | `languages/typescript/own.py` (novo), `adapter.py`, `toolchain/npm/eslint/eslint.config.mjs` (novo) | `tests/languages/typescript/test_own.py`, 20 casos; `test_own_real.py` (`slow`), 21 casos em três projetos: TypeScript, JavaScript de módulos e JavaScript de CommonJS | `479fd4f` |
+| **Tipo `npm` no instalador.** O pacote principal é baixado e conferido contra o manifesto; depois `npm ci --ignore-scripts` instala, numa pasta própria, o que um arquivo de travas que acompanha a Forja fixa, cada pacote com o seu checksum. As travas têm de fixar o mesmo pacote que o manifesto nomeia. O marcador de instalação leva um checksum do que a Forja entrega para a ferramenta: mudou a configuração ou as travas, instala de novo. | `toolchain/install.py`, `manifest.py`, `manifest.toml`, `toolchain/npm/{eslint,prettier}/` (novos) | `tests/toolchain/test_install_npm.py`, 19 casos | `479fd4f` |
+| **Um lançador no `PATH` não vale por uma ferramenta de pacotes npm.** `prettier` ou `eslint` instalado para todos os projetos não impede a instalação nem é usado. | `cli/install.py`, `cli/doctor.py`, `cli/session.py` | um em `test_install_languages.py` | `479fd4f` |
+| **Guia.** O que roda em cada linguagem, quando é inconclusivo, o que é instalado e como. | `docs/guia/gates/tipos.md`, `comandos.md`, `instalacao.md` | nenhum | os dois `feat` |
+
+### Conclusões
+
+- **Corrijo o que eu disse ao dono antes de começar.** Eu disse que o arquivo tocado pela tentativa passaria a ser reformatado. É mais que isso: o commit `style:` do começo de toda execução roda as correções seguras do lint e o formatador sobre o projeto inteiro (`measurer.py`, `format_worktree`). Num projeto Java sem Spotless, a primeira execução reescreve todos os arquivos `.java` no estilo do Google. Num projeto sem Prettier, reescreve todos os scripts. É o que já acontece em Python com o ruff. Está no guia.
+- **Por que não o Spotless.** O Spotless não aceita, pela linha de comando, a configuração de qual formatador usar; sem declaração no `pom.xml` ou no `build.gradle` ele não roda. O `google-java-format` é o formatador que os projetos de exemplo da Forja já usavam por baixo do Spotless.
+- **Por que o PMD e não os três.** O Checkstyle confere estilo e precisa de um conjunto de regras que o projeto não escolheu (o padrão dele, pelo que conheço, é o da Sun; não conferi nesta sessão); o SpotBugs lê o projeto compilado. As regras iniciais do PMD rodaram sobre o código-fonte e apontaram defeito (campo privado sem uso, bloco vazio), como as padrão do ruff e do `golangci-lint`. Um arquivo que o PMD não lê conta como achado (`pmd.ParseException`): o código não foi conferido.
+- **O Prettier da Forja não reescreve tudo o que conhece.** Sobre o projeto inteiro ele recebe só os scripts, fora de `dist`, `build` e `coverage`. O Prettier sobre `.` formata todo tipo de arquivo que conhece, e o commit `style:` reescreveria o README e o `package.json` de um projeto que nunca o escolheu. O Prettier do próprio projeto continua rodando sobre `.`, como o projeto o configurou. Conferido com a ferramenta: o README fora do formato fica como estava, e o `.prettierrc` do projeto é lido.
+- **Um defeito meu, pego pela prova com a ferramenta.** A primeira configuração do ESLint aplicava o `recommended` do `@eslint/js` só aos arquivos JavaScript, e um `if` vazio num arquivo `.ts` passava. Os testes de unidade passavam todos. A configuração passou a valer para os dois, e o `typescript-eslint` desliga, nos arquivos dele, o que o compilador já responde.
+- **Outro, pego pela revisão automática de segurança de `5a53480`.** Um arquivo do repositório chamado `--replace.java` ou `@x.java` seria lido pelo `google-java-format` como opção ou como arquivo de opções: uma conferência viraria reescrita. Corrigido em `9f440d1` e provado com a ferramenta.
+- **A configuração do ESLint mora ao lado dos pacotes, não no pacote da Forja.** O Node resolve os `import` a partir da pasta do arquivo que importa. Por isso a pasta que a Forja entrega é copiada para a instalação, e por isso o marcador confere o conteúdo dela.
+- **O JavaScript não tem como dizer onde roda.** A configuração conhece os nomes globais do Node, do navegador, do Jest e do Vitest, e lê um `.js` como módulo ou CommonJS conforme o `type` do `package.json`. Um nome que nada define continua sendo achado (`no-undef`), conferido com a ferramenta.
+- **Os modelos de projeto novo não mudaram.** Projeto criado pela Forja em Java ou em TypeScript continua sem declarar ferramenta, e agora tem os dois gates pelos da Forja.
+- **A primeira tentativa de baixar pelo instalador falhou** com `CERTIFICATE_VERIFY_FAILED` no endereço para onde o GitHub redireciona; a segunda, um minuto depois, passou. Não investiguei.
+
+### Verificação
+
+- `ruff check .`, `ruff format --check src tests scripts/mutate.py` e `mypy` strict: limpos, 660 arquivos.
+- `pytest -m "not slow" -n 8`, Windows, em `479fd4f`: 10201 aprovados, 41 pulados, 257 s.
+- **Suíte completa com `slow`, na ponta (`479fd4f`), `-n 8`, com o JDK 21 em `JAVA_HOME` e as quatro ferramentas no `PATH`: 10542 aprovados, 52 pulados, nenhuma falha, 33 min 10 s.**
+- Com a ferramenta de verdade, um comando de cada vez: Java 12 aprovados (Maven e Gradle); TypeScript e JavaScript 20 aprovados e 1 pulado (o de `no-undef`, que não vale para TypeScript); o reparo de ponta a ponta, com formato e lint bloqueantes, 4 em Maven, 4 em Gradle e 10 em TypeScript e JavaScript; a fachada do agente, 6 em Java e 6 em TypeScript.
+- As quatro entradas do manifesto foram instaladas pelo instalador da Forja nesta máquina (`%LOCALAPPDATA%\forja\tools`): URL, tamanho, checksum e caminho do executável conferidos, e o `npm ci` de verdade rodou para o Prettier e para o ESLint.
+- Mutação em `479fd4f`, pelo `scripts/mutate.py`: `languages/typescript/own.py` (5 mutantes) sem sobrevivente; `languages/java/own.py` (12) com um, criar a pasta das listas pela segunda vez (`exist_ok`), porque nenhum teste planejava duas listas na mesma pasta. Um teste novo o mata (`4543d93`), e o script rodou de novo sobre o arquivo: saída 0.
+- Não rodou: a mutação dos outros arquivos de `src` tocados; Linux e macOS; execução com agente real; `forja instalar` e `forja doctor` pelo executável (só as funções deles, pelos testes).
+
+### Orçamento
+
+Declarado antes de começar: 5 h, um processo pesado de cada vez, cerca de 1,5 M tokens. Gasto: cerca de 2 h 30 min, da leitura do diário ao commit desta entrada, com um processo pesado de cada vez (a suíte completa e as duas rodadas de mutação em sequência). Não tenho a medida dos tokens.
+
+Fim de sessão: um daemon do Gradle, deixado pelos testes da suíte completa, foi encerrado com `gradle --stop`; não ficou processo de `java`, `gradle`, `node` nem `python`. Os downloads de prova saíram da pasta temporária da sessão.
+
+### Pontos para o dono
+
+1. **O primeiro commit `style:` reescreve o projeto inteiro** em Java sem Spotless e em TypeScript ou JavaScript sem Prettier, e aplica as correções automáticas das regras recomendadas do ESLint (provada a de `no-extra-boolean-cast`; não levantei quais outras regras do conjunto reescrevem código). É a regra que já vale em Python. Se o dono quiser outra coisa para projeto que nunca escolheu formatador, é decisão dele.
+2. **As regras padrão são escolha minha:** `quickstart.xml` no PMD; `recommended` do `@eslint/js` e do `typescript-eslint` no ESLint, com os globais de Node, navegador, Jest e Vitest; o estilo padrão do `google-java-format` e do Prettier.
+3. **A falta da ferramenta da Forja deixa o gate inconclusivo,** e com a política padrão a tarefa para, como em Go sem o `golangci-lint`. A execução oferece a instalação antes de começar. Vale agora para o formato também.
+4. **O instalador ganhou o tipo `npm`,** que precisa do `npm` e de acesso ao registro. É menos frouxo que o caso do `pip` (item 2 da avaliação): aqui cada dependência tem checksum.
+5. **`prettier` e `eslint` globais não contam.** Só os que a Forja instala, porque o da Forja precisa das regras ao lado.
+6. **O PMD pesa 134 MB** no download e 142 MB instalado. A licença dele é BSD de quatro cláusulas mais Apache 2.0; está no manifesto como `BSD-4-Clause AND Apache-2.0`.
+7. **O ADR 0037 lista as ferramentas que a Forja instala** e não cita estas quatro nem o tipo `npm`. Não escrevi ADR.
+8. **A fachada do agente diz "não se aplica"** quando falta a ferramenta da Forja, e o gate diz inconclusivo. É o que já acontecia em Go sem o `golangci-lint`.
+
+### Para retomar
+
+- **Estado:** branch `correcoes-p0`, árvore limpa, nada enviado a remoto nesta sessão. Nada roda em segundo plano.
+- **Seguinte na fila:** instalar dependência nova só existe para PyPI (`checks/dependency_install.py`). Depois, `red_green` só reconhece o erro do próprio teste em Python.
+- **Modo automático:** esta tarefa está fechada, e a sessão pode voltar a ele. O classificador recusou, nesta sessão, executar um binário recém-baixado. A tarefa seguinte mexe com gerenciadores de pacotes (npm, Go, Maven, NuGet), que baixam e rodam código: se a prova com a ferramenta de verdade for recusada de novo, o caminho é o mesmo, modo manual só para aquela parte.
+- **As quatro ferramentas estão instaladas** em `%LOCALAPPDATA%\forja\tools`. Os testes `slow` que as usam são pulados sem elas no `PATH`. Para rodá-los, pôr na frente do `PATH`, só no comando: `tools\google-java-format\2.0.0`, `tools\pmd\7.29.0\pmd-bin-7.29.0\bin`, `tools\prettier\3.10.1\node_modules\prettier\bin` e `tools\eslint\10.15.0\node_modules\eslint\bin`. O JDK 21 em `JAVA_HOME` continua valendo para Java.
+- **Mudar a versão de uma ferramenta npm** é mudar o `package.json` em `src/forja/toolchain/npm/<nome>`, refazer as travas (`npm install --package-lock-only --ignore-scripts`) e pôr no manifesto o tamanho e o `dist.integrity` do pacote, em hexadecimal. `test_install_npm.py` acusa travas e manifesto que não combinam.
+- **Texto com muitas aspas ou barra invertida vai por arquivo,** não por script embutido no shell: um heredoc com testes dentro falhou nesta sessão antes de gravar qualquer coisa.
+
+### Pendências abertas
+
+Esta é a lista única, vinda da entrada anterior. Cada item está como a entrada de origem o escreveu; só o que esta sessão tocou foi conferido de novo.
+
+**Fila do suporte por linguagem** (da entrada de 15/11 sobre o suporte por linguagem; o agente rodar testes e lint em todas as linguagens, o JavaScript sem `tsconfig.json` e o formato e o lint em Java e em TypeScript sem ferramenta declarada estão feitos)
+
+1. Instalar dependência nova só existe para PyPI.
+2. `red_green` só reconhece o erro do próprio teste em Python.
 
 **Decidido pelo dono em 14/11, a fazer, com mudança em `src`**
 
@@ -1357,7 +1445,7 @@ Esta lista substitui a corrente "as demais pendências da entrada anterior conti
 - Item 6, resto: lista de permissão de opções por subcomando na fachada de git e `protocol.ext.allow=never`.
 - Item 2, resto: o `pip` ainda resolve as dependências do wheel do Semgrep sem `--require-hashes`; pede um arquivo de travas com hashes por plataforma, gerado com rede.
 - Item 34: rodar a própria Forja sobre as 21 funções com CCN acima de 15 (`prepare`, CCN 48, primeiro), o que entrega também o E2E com agente real. A versão fica `0.0.0` até essa primeira execução com agente real.
-- Item 30 (CI): adiado. Até haver GitHub, a suíte completa com `slow` na ponta fecha cada leva; a última rodada inteira registrada é a de `c4ff3ab`, em 14/11.
+- Item 30 (CI): adiado. Até haver GitHub, a suíte completa com `slow` na ponta fecha cada leva; a última rodada inteira registrada é a de `479fd4f`, em 16/11.
 
 **Pontos para o dono**
 
@@ -1368,6 +1456,7 @@ Esta lista substitui a corrente "as demais pendências da entrada anterior conti
 - A regra do executor de testes: projeto de JavaScript com outro executor (mocha, `node:test`) continua recusado.
 - `forja criar` não tem modelo de JavaScript.
 - A pergunta dos pilares de teste contra o gate de mutação: hoje o gate cobra toda linha tocada, seja qual for a complexidade ciclomática. Comparar com o que o `unclebob/mutator` faz, lendo a implementação dele, e decidir junto com o dono. Nada muda até essa análise.
+- Os oito pontos da entrada de 16/11 sobre o formato e o lint em Java e em TypeScript e JavaScript: o primeiro commit `style:` reescreve o projeto inteiro, as regras padrão de cada linter, a falta da ferramenta como inconclusivo, o tipo `npm` do instalador, o `prettier` e o `eslint` globais que não contam, o tamanho do PMD, o ADR 0037 e a fachada.
 
 **Mutações e verificações que não rodaram**
 
@@ -1377,6 +1466,8 @@ Esta lista substitui a corrente "as demais pendências da entrada anterior conti
 - Mutação do JavaScript sem `tsconfig.json`: `languages/typescript/adapter.py` e `parsers.py`, `cli/detect.py` e `cli/prepare.py`.
 - Mutação do que o pull request 1 mudou em `src`.
 - Mutações antigas, da lista de 14/11: os `parsers.py` de C# e Java, `cli/session.py`, `cli/detect.py`, `testing/workspace.py`, `testing/repo.py`, e `languages/java/adapter.py` depois de `17d06c6`. `core/adapters/common.py` e `checks/mutation.py`, da mesma lista, rodaram sem sobrevivente na fase 1 da leva de desempenho.
+- Mutação do formato e do lint próprios (entrada de 16/11): `languages/java/adapter.py` e `parsers.py`, `languages/typescript/adapter.py`, `checks/layout.py`, `toolchain/install.py` e `manifest.py`, `cli/doctor.py`, `cli/install.py` e `cli/session.py`. Os dois `own.py` rodaram.
+- Os motivos de 10 dos 52 testes pulados na suíte completa de `479fd4f` (41 são da suíte rápida e 1 é o de `no-undef` em TypeScript).
 - Os testes de C# com os testes por linha, numa máquina com o `dotnet-coverage`.
 - O efeito do defeito do Gradle (o projeto recebia uma instância do adaptador que não tinha visto o manifesto) nos gates de uma execução real, e um teste do pipeline que registre os adaptadores com fábrica, como a sessão faz.
 
@@ -1387,6 +1478,7 @@ Esta lista substitui a corrente "as demais pendências da entrada anterior conti
 - Com `line_tests` ligado, o relator do Jest para os testes da linha pede o pacote `typescript`, e num projeto de JavaScript nada é escolhido.
 - Achados da revisão dos adaptadores na fase 4, que só valem com `line_tests` ligado: em Maven e Gradle de vários módulos a pasta dos dados por teste é relativa ao módulo, e pode ficar lixo fora da raiz; no Jest, `--setupFilesAfterEnv` pela linha de comando substitui o do projeto na execução dos testes por linha, e o relator dela quebra sem `tsconfig.json` (nos dois casos nada é escolhido); a configuração da Forja para o Vitest só carrega `vitest.config.*`; em C#, id com `\\` não casa no filtro, e o índice dos snapshots não foi provado com mais de um projeto de teste; a pasta raiz do cache do lançador de Java só é restringida quando é criada.
 - O `doctor` não lista o `dotnet-coverage`.
+- Limites do formato e do lint próprios (entrada de 16/11): um PMD 6 no `PATH` é tomado pelo da Forja e o lint fica inconclusivo; o `google-java-format` não formata o projeto inteiro quando a lista de arquivos não cabe na linha de comando e algum caminho tem espaço; o `tool_info` de Java ainda diz `spotless` e `checkstyle, pmd, spotbugs` para o projeto que não os declara.
 - O gate de escopo não procura teste pulado em TypeScript (`it.skip`), Java (`@Disabled`), C# (`Skip =`) e Python (`pytest.mark.skip`).
 - A Forja não passa nos próprios testes em Python 3.13: o teste de painéis (`tests/ui/test_panels_exact.py`).
 - Item 40, resto: `ruff format --check .` acusa `scripts/capturas/terminal.py` e um bloco de código de `docs/guia/documentacao-gerada.md`; na fase 2 da leva de desempenho, acusava dois arquivos em `scripts/capturas`.
@@ -1398,6 +1490,7 @@ Esta lista substitui a corrente "as demais pendências da entrada anterior conti
 - `tests/mutation/test_mutate_script.py::test_each_line_gets_the_test_files_that_ran_it` falha no Linux desde `8b61fbe`: compara um caminho com barra invertida com um caminho com barra. Não é da leva de desempenho e não foi corrigido.
 - Na fase 4, o WSL tinha Python 3.10 e a Forja não importava lá; só o driver de Go rodou. A suíte inteira nunca rodou no Linux.
 - macOS nunca foi provado: não há máquina.
+- O `google-java-format`, o PMD, o Prettier e o ESLint da Forja não rodaram no Linux. O executável de Linux do `google-java-format` foi baixado e o hash conferido; não foi executado. O manifesto não tem artefato para macOS, como as outras ferramentas.
 
 **Pull request 1**
 
