@@ -1,5 +1,5 @@
-"""The mutants of a project that runs Jest: the command the adapter plans for StrykerJS, what it
-tells it through the environment, and where the StrykerJS the Forja installed is found."""
+"""The mutants of a project that runs Vitest or Jest: the command the adapter plans for StrykerJS,
+what it tells it through the environment, and where the StrykerJS the Forja installed is found."""
 
 import json
 import os
@@ -40,28 +40,56 @@ def plan_of(root: Path, adapter: TypeScriptAdapter = WITH_STRYKER, **options: ob
     return adapter.plan(Operation.MUTATION, OperationRequest(root=root, **options))  # type: ignore[arg-type]
 
 
-def test_stryker_runs_the_mutants_of_a_project_of_jest_and_of_no_other(tmp_path: Path) -> None:
-    jest = make_project(tmp_path / "j", jest="30")
-    vitest = make_project(tmp_path / "v", vitest="5")
-    both = make_project(tmp_path / "b", vitest="5", jest="30")  # the tests run with Vitest
-    neither = make_project(tmp_path / "n")
+@pytest.fixture
+def projects(tmp_path: Path) -> dict[str, Path]:
+    return {
+        "jest": make_project(tmp_path / "j", jest="30"),
+        "vitest": make_project(tmp_path / "v", vitest="5"),
+        "both": make_project(tmp_path / "b", vitest="5", jest="30"),
+        "neither": make_project(tmp_path / "n"),
+    }
 
-    assert WITH_STRYKER.mutation_tool(jest) == "stryker-js"
+
+def test_stryker_runs_the_mutants_of_a_project_with_a_test_runner(
+    projects: dict[str, Path],
+) -> None:
+    tools = {name: WITH_STRYKER.mutation_tool(root) for name, root in projects.items()}
+
+    assert tools == {
+        "jest": "stryker-js",
+        "vitest": "stryker-js",
+        "both": "stryker-js",
+        "neither": None,
+    }
     # the tool is the one of the project, installed or not: nothing else runs those mutants
-    assert ADAPTER.mutation_tool(jest) == "stryker-js"
-    assert [WITH_STRYKER.mutation_tool(root) for root in (vitest, both, neither)] == [None] * 3
+    assert ADAPTER.mutation_tool(projects["jest"]) == "stryker-js"
+    assert ADAPTER.mutation_tool(projects["vitest"]) == "stryker-js"
 
 
+def test_stryker_is_told_the_runner_that_runs_the_tests_of_the_project(
+    projects: dict[str, Path],
+) -> None:
+    said = {}
+    for name in ("jest", "vitest", "both"):
+        plan = plan_of(projects[name])
+        assert isinstance(plan, CommandPlan)
+        said[name] = plan.env_set["FORJA_MUTATION_RUNNER"]
+
+    # with both, the tests run with Vitest
+    assert said == {"jest": "jest", "vitest": "vitest", "both": "vitest"}
+
+
+@pytest.mark.parametrize("runner", ["jest", "vitest"])
 def test_the_command_names_the_configuration_of_the_forja_and_says_the_lines(
-    jest: Path, tmp_path: Path
+    projects: dict[str, Path], tmp_path: Path, runner: str
 ) -> None:
     scratch = tmp_path / "scratch"
 
-    plan = plan_of(jest, lines=LINES, scratch=scratch, workers=3)
+    plan = plan_of(projects[runner], lines=LINES, scratch=scratch, workers=3)
 
     assert isinstance(plan, CommandPlan)
     assert plan.argv == ("n", STRYKER, "run", STRYKER_CONFIG)
-    assert plan.cwd == jest
+    assert plan.cwd == projects[runner]
     assert json.loads(plan.env_set["FORJA_MUTATE"]) == [
         "src/calc.ts:5-7",
         "src/calc.ts:10-10",
@@ -78,19 +106,20 @@ def test_what_is_not_asked_for_is_not_said(jest: Path) -> None:
 
     assert isinstance(plan, CommandPlan)
     said = {name for name in plan.env_set if name.startswith("FORJA_")}
-    assert said == {"FORJA_MUTATION_REPORT"}
+    assert said == {"FORJA_MUTATION_RUNNER", "FORJA_MUTATION_REPORT"}
 
 
-def test_without_stryker_the_mutants_cannot_be_run(jest: Path) -> None:
-    assert plan_of(jest, ADAPTER, lines=LINES) == NotSupported(
+@pytest.mark.parametrize("runner", ["jest", "vitest"])
+def test_without_stryker_the_mutants_cannot_be_run(projects: dict[str, Path], runner: str) -> None:
+    assert plan_of(projects[runner], ADAPTER, lines=LINES) == NotSupported(
         "mutation", "StrykerJS is not installed (forja instalar)"
     )
 
 
-def test_a_project_of_vitest_has_no_tool_for_its_mutants(tmp_path: Path) -> None:
-    vitest = make_project(tmp_path / "v", vitest="5")
-
-    assert plan_of(vitest, lines=LINES) == NotSupported(
+def test_a_project_with_no_test_runner_has_no_tool_for_its_mutants(
+    projects: dict[str, Path],
+) -> None:
+    assert plan_of(projects["neither"], lines=LINES) == NotSupported(
         "mutation", "no tool runs the mutants of this project"
     )
 
@@ -138,20 +167,18 @@ def test_the_tool_of_the_mutants_is_named_with_its_version_probe() -> None:
     assert isinstance(ADAPTER.tool_info(Operation.MUTATION), NotSupported)
 
 
+@pytest.mark.parametrize("runner", ["jest", "vitest"])
 def test_the_adapter_with_stryker_keeps_every_promise_of_the_interface(
-    jest: Path, tmp_path: Path
+    projects: dict[str, Path], tmp_path: Path, runner: str
 ) -> None:
     problems = language_problems(
-        WITH_STRYKER, jest, tmp_path / "scratch", test_id="src/calc.test.ts > calc > adds"
+        WITH_STRYKER,
+        projects[runner],
+        tmp_path / "scratch",
+        test_id="src/calc.test.ts > calc > adds",
     )
 
-    # a project of Jest has no filter by test and no tests of each line: only Vitest has them,
-    # and the adapter declares them for the projects that run it
-    assert problems == [
-        "declares test_lines but test_lines cannot be planned",
-        "declares test_filter_by_test but the filtered plan is NotSupported(what='test', "
-        "reason='filtering the tests is offered with vitest only')",
-    ]
+    assert problems == []
 
 
 def test_a_project_below_the_root_gets_its_lines_by_its_own_paths(tmp_path: Path) -> None:

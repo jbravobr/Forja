@@ -12,6 +12,7 @@ import pytest
 from forja.core.adapters import (
     CommandPlan,
     FileClass,
+    LanguageCapability,
     NotSupported,
     Operation,
     OperationRequest,
@@ -270,12 +271,37 @@ def test_vitest_wins_when_a_project_depends_on_both(tmp_path: Path) -> None:
     assert "node_modules/vitest/vitest.mjs" in argv(Operation.TEST, both)
 
 
-def test_no_filter_of_the_tests_by_file_or_for_coverage_is_offered(project: Path) -> None:
-    for operation in (Operation.TEST, Operation.COVERAGE):
-        assert isinstance(plan(operation, project, test_files=("src/a.test.ts",)), NotSupported)
-    assert isinstance(
-        plan(Operation.COVERAGE, project, tests=("src/a.test.ts > adds",)), NotSupported
-    )
+def test_no_filter_of_the_tests_is_offered_with_either_runner(
+    project: Path, jest_project: Path
+) -> None:
+    """Only an engine that ran the mutants asked for the tests of a line, and StrykerJS runs the
+    mutants of both runners."""
+    for root in (project, jest_project):
+        for operation in (Operation.TEST, Operation.COVERAGE):
+            assert isinstance(plan(operation, root, test_files=("src/a.test.ts",)), NotSupported)
+            assert plan(operation, root, tests=("src/a.test.ts > adds",), rerun=True) == (
+                NotSupported(operation.value, "filtering the tests is not offered")
+            )
+        assert isinstance(plan(Operation.TEST_LINES, root), NotSupported)
+    assert isinstance(ADAPTER.report(Operation.TEST_LINES), NotSupported)
+    assert ADAPTER.capabilities == {
+        LanguageCapability.COVERAGE,
+        LanguageCapability.STRUCTURAL_METERS,
+    }
+
+
+def test_the_tests_stop_at_the_first_failure_only_when_rerun(
+    project: Path, jest_project: Path
+) -> None:
+    vitest = ("n", "node_modules/vitest/vitest.mjs", "run", "--reporter=tap-flat")
+    jest = ("n", "node_modules/jest/bin/jest.js", f"--reporters={JEST_REPORTER}")
+
+    assert argv(Operation.TEST, project, rerun=True) == (*vitest, "--bail=1")
+    assert argv(Operation.TEST, jest_project, rerun=True) == (*jest, "--bail")
+    assert argv(Operation.TEST, project) == vitest
+    # the coverage is measured on every test, whoever asks for it
+    assert "--bail=1" not in argv(Operation.COVERAGE, project, rerun=True)
+    assert "--bail" not in argv(Operation.COVERAGE, jest_project, rerun=True)
 
 
 def test_node_may_read_its_own_settings_from_the_environment(project: Path) -> None:

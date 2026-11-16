@@ -5,7 +5,6 @@ Needs Node and npm, and the network once (the packages of the project and the on
 the tests are skipped without them.
 """
 
-import asyncio
 import json
 import shutil
 import subprocess
@@ -15,10 +14,8 @@ import pytest
 
 from forja.core.gates.models import Approved, FindingKind, GateResult, Rejected
 from forja.languages.typescript import TypeScriptAdapter
-from forja.toolchain.install import InstallError, install_tool
-from forja.toolchain.load import load_manifest
 from tests.core.idempotency.conftest import Repo
-from tests.languages.typescript.test_mutation import NPM, judge_files, link
+from tests.languages.typescript.test_mutation import NPM, judge_files, link, listing
 
 pytestmark = [
     pytest.mark.slow,
@@ -74,29 +71,6 @@ def jest_packages(tmp_path_factory: pytest.TempPathFactory) -> Path:
     if done.returncode != 0:
         pytest.skip(f"the packages could not be installed: {done.stderr[-300:]}")
     return root / "node_modules"
-
-
-@pytest.fixture(scope="session")
-def stryker(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """The StrykerJS of the manifest, installed as ``forja instalar`` installs it."""
-    root = tmp_path_factory.mktemp("tools")
-    try:
-        assert NPM is not None
-        done = asyncio.run(install_tool(load_manifest(), "stryker-js", root, npm=(NPM,)))
-    except InstallError as error:
-        pytest.skip(f"StrykerJS could not be installed: {error}")
-    return str(done.executable)
-
-
-def listing(root: Path) -> list[str]:
-    """What is in the project, but the history, the packages and the directory the coverage run
-    of the gate leaves there, as it did before any tool ran the mutants."""
-    left_out = {".git", "node_modules", ".forja-coverage"}
-    return sorted(
-        path.relative_to(root).as_posix()
-        for path in root.rglob("*")
-        if not left_out & set(path.relative_to(root).parts)
-    )
 
 
 def judge(

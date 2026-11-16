@@ -108,7 +108,7 @@ Por linguagem, só quando ela é detectada no repositório:
 | --- | --- |
 | Python | `mypy` (pacote Python em ambiente virtual próprio) |
 | Go | `go`, `golangci-lint` |
-| JavaScript e TypeScript | `node`; `stryker-js` (o StrykerJS com o executor de Jest, que faz o teste de mutação dos projetos com Jest); `prettier` e `eslint`, o formato e o lint do projeto que não depende deles. Os três são pacotes do npm, cada um numa pasta própria |
+| JavaScript e TypeScript | `node`; `stryker-js` (o StrykerJS com os executores de Vitest e de Jest, que faz o teste de mutação); `prettier` e `eslint`, o formato e o lint do projeto que não depende deles. Os três são pacotes do npm, cada um numa pasta própria |
 | C# | `dotnet-sdk` (o SDK do .NET) e `dotnet-coverage` (cobertura por teste, que a mutação usa para escolher os testes de cada linha) |
 | Java | `jdk` (Temurin), `maven` se o repositório usa Maven, `gradle` se usa Gradle, `google-java-format` (executável único) e `pmd`, o formato e o lint do projeto que não declara os seus |
 

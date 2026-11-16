@@ -29,7 +29,7 @@ from forja.languages.java import JavaAdapter
 from forja.languages.java.adapter import JAVA_ENVIRONMENT
 from forja.languages.java.own import find_google_java_format, find_pmd
 from forja.languages.typescript import TypeScriptAdapter
-from forja.languages.typescript.adapter import NODE_ENVIRONMENT
+from forja.languages.typescript.adapter import NODE_ENVIRONMENT, find_stryker
 from forja.languages.typescript.own import find_eslint, find_prettier
 from forja.orchestrator.config import ExecutorRef, FixRequest, Objective
 from forja.orchestrator.measurer import PipelineMeasurer
@@ -245,9 +245,12 @@ TYPESCRIPT = Project(
     fix={"calc.ts": TS_CALC.replace("a - b", "a + b")},
     scope=("calc.ts",),
     env=frozenset(NODE_ENVIRONMENT | {"TEMP", "TMP", "USERPROFILE", "SYSTEMROOT", "PATHEXT"}),
-    # the project depends on no formatter and on no linter: the Forja's own measure it
-    adapter=lambda root: TypeScriptAdapter(prettier=find_prettier(), eslint=find_eslint()),
-    needs=(find_prettier, find_eslint),
+    # the project depends on no formatter and on no linter: the Forja's own measure it, and its
+    # StrykerJS runs the mutants
+    adapter=lambda root: TypeScriptAdapter(
+        stryker=find_stryker(), prettier=find_prettier(), eslint=find_eslint()
+    ),
+    needs=(find_stryker, find_prettier, find_eslint),
 )
 JS_CALC = "export function add(a, b) {\n  return a - b;\n}\n"
 # No ``tsconfig.json`` and no compiler: the same adapter, and the tests are what loads the code.

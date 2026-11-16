@@ -24,7 +24,6 @@ from tests.languages.typescript.test_mutation import NPM, judge_files, link
 
 packages = mutation.packages  # the packages installed once for the run
 jest_packages = jest.jest_packages
-stryker = jest.stryker  # the StrykerJS of the manifest, installed once for the run
 
 pytestmark = [
     pytest.mark.slow,
@@ -113,12 +112,10 @@ def project(runner: Runner, installed: Path, tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def adapter(runner: Runner, request: pytest.FixtureRequest) -> TypeScriptAdapter:
+def adapter(stryker: str) -> TypeScriptAdapter:
     """The adapter as the run makes it: with the StrykerJS the Forja installed, which runs the
-    mutants of the project of Jest. The engine of the Forja still runs the ones of Vitest."""
-    if runner is JEST:
-        return TypeScriptAdapter(stryker=request.getfixturevalue("stryker"))
-    return TypeScriptAdapter()
+    mutants with either runner."""
+    return TypeScriptAdapter(stryker=stryker)
 
 
 def judge(
@@ -153,11 +150,8 @@ def test_a_javascript_test_that_checks_nothing_is_rejected(
     result = judge(repo, tmp_path, runner, installed, adapter, ONLY_CALLS)
 
     assert isinstance(result, Rejected)
-    assert any(f.target == "calc.js:6" for f in result.findings)
-    if runner is JEST:  # by the method: the mutant that lives, and no score
-        assert {f.kind for f in result.findings} == {FindingKind.LIVE_MUTANT}
-    else:
-        assert result.findings[0].measured == 0.0
+    # by the method: the mutant that lives, and no score
+    assert [(f.target, f.kind) for f in result.findings] == [("calc.js:6", FindingKind.LIVE_MUTANT)]
 
 
 def built(root: Path, log: Path) -> list[tuple[str, str]]:

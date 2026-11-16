@@ -348,15 +348,15 @@ executable_path = "gradle-9.8.2/bin/gradle"
 [[tools]]
 name = "stryker-js"
 executable = "stryker-js"
-purpose = "Teste de mutação de repositórios JavaScript e TypeScript (StrykerJS, com o executor de Jest)."
+purpose = "Teste de mutação de repositórios JavaScript e TypeScript (StrykerJS, com os executores de Vitest e de Jest)."
 license = "Apache-2.0"
 version = "10.1.1"
 needed_by = ["javascript", "typescript"]
 
 # One tree of packages for every platform, run by `node`. The artifact is the package of the tool
-# itself. The packages it depends on, and the runner of Jest, are the ones the lock file
-# `npm/stryker-js/package-lock.json` names, each with its checksum: `npm ci` installs those and no
-# other, and no script of any of them runs. The executable has a name of its own so that a
+# itself. The packages it depends on, and the runners of Vitest and of Jest, are the ones the lock
+# file `npm/stryker-js/package-lock.json` names, each with its checksum: `npm ci` installs those and
+# no other, and no script of any of them runs. The executable has a name of its own so that a
 # StrykerJS the user installed, of another version, is never taken for this one.
 [tools.artifacts.windows-x64]
 url = "https://registry.npmjs.org/@stryker-mutator/core/-/core-10.1.1.tgz"
