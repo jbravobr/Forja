@@ -112,7 +112,7 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 - Mutação dos arquivos de `src` da fase 4 da leva de desempenho.
 - Mutação da chave `line_tests`: `checks/mutation.py`, `checks/specs.py` e `core/policy/config.py`.
 - Mutação da fachada do agente: `cli/facade.py`, `cli/main.py` e `core/adapters/registry.py`.
-- Mutação do JavaScript sem `tsconfig.json`: `languages/typescript/adapter.py` e `parsers.py`, `cli/detect.py` e `cli/prepare.py`.
+- Mutação do JavaScript sem `tsconfig.json`: `languages/typescript/parsers.py`, `cli/detect.py` e `cli/prepare.py`. `languages/typescript/adapter.py` rodou inteiro nas tarefas 3 e 4 da fila da mutação.
 - Mutação do que o pull request 1 mudou em `src`.
 - Mutações antigas, da lista de 14/11: os `parsers.py` de C# e Java, `cli/session.py`, `cli/detect.py`, `testing/workspace.py`, `testing/repo.py`, e `languages/java/adapter.py` depois de `17d06c6`. `core/adapters/common.py` e `checks/mutation.py`, da mesma lista, rodaram sem sobrevivente na fase 1 da leva de desempenho.
 - Mutação do formato e do lint próprios (entrada de 16/11): `languages/java/adapter.py` e `parsers.py`, `checks/layout.py`, `cli/doctor.py`, `cli/install.py` e `cli/session.py`. Os dois `own.py`, `toolchain/install.py` e `languages/typescript/adapter.py` rodaram.
@@ -123,7 +123,7 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 
 - O veredito instável do código antigo no Gradle: na medição da fase 4, o mutante de `Calc.java:59` sobreviveu numa rodada e contou como morto na outra. A causa não foi investigada.
 - `thresholds.javascript` é aceito, mas os gates que medem pelo adaptador leem `typescript`; num projeto de JavaScript o limite vale em `thresholds.typescript`.
-- Achados da revisão dos adaptadores na fase 4, que só valem com `line_tests` ligado: em Maven e Gradle de vários módulos a pasta dos dados por teste é relativa ao módulo, e pode ficar lixo fora da raiz; a configuração da Forja para o Vitest só carrega `vitest.config.*`; em C#, id com `\\` não casa no filtro, e o índice dos snapshots não foi provado com mais de um projeto de teste; a pasta raiz do cache do lançador de Java só é restringida quando é criada.
+- Achados da revisão dos adaptadores na fase 4, que só valem com `line_tests` ligado: em Maven e Gradle de vários módulos a pasta dos dados por teste é relativa ao módulo, e pode ficar lixo fora da raiz; em C#, id com `\\` não casa no filtro, e o índice dos snapshots não foi provado com mais de um projeto de teste; a pasta raiz do cache do lançador de Java só é restringida quando é criada.
 - O `doctor` não lista o `dotnet-coverage`.
 - Limites do formato e do lint próprios (entrada de 16/11): um PMD 6 no `PATH` é tomado pelo da Forja e o lint fica inconclusivo; o `google-java-format` não formata o projeto inteiro quando a lista de arquivos não cabe na linha de comando e algum caminho tem espaço; o `tool_info` de Java ainda diz `spotless` e `checkstyle, pmd, spotbugs` para o projeto que não os declara.
 - O gate de escopo não procura teste pulado em TypeScript (`it.skip`), Java (`@Disabled`), C# (`Skip =`) e Python (`pytest.mark.skip`).
@@ -182,7 +182,7 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 - `dotnet-coverage`: o GitHub dá o repositório que o pacote indica (`microsoft/codecoverage`) como MIT, e por isso ele entrou. O pacote NuGet traz um `License.txt` próprio (Microsoft Software License Terms) e pede aceite de licença.
 - Na fachada do agente, o caminho dado restringe os testes só em Python. Os outros adaptadores recusam filtro por arquivo, e a fachada roda o projeto inteiro.
 - A regra do projeto só de JavaScript não é igual à do TypeScript: com `tsconfig.json` o projeto é achado mesmo sem executor de testes, e então a base é recusada.
-- Não rodou: o lint com o ESLint, o Checkstyle, o PMD e o SpotBugs que o projeto declara, pela fachada do agente (o PMD e o ESLint da Forja rodaram por ela em 16/11, e os dois e o Prettier rodaram num projeto de JavaScript); a escolha dos testes da linha (`line_tests`) em JavaScript com Vitest (com Jest ela deixou de existir na tarefa 3 da fila da mutação).
+- Não rodou: o lint com o ESLint, o Checkstyle, o PMD e o SpotBugs que o projeto declara, pela fachada do agente (o PMD e o ESLint da Forja rodaram por ela em 16/11, e os dois e o Prettier rodaram num projeto de JavaScript). A escolha dos testes da linha (`line_tests`) deixou de existir em JavaScript e TypeScript nas tarefas 3 e 4 da fila da mutação.
 
 ## 16/11/2026 — a mutação muda de referência: o método do Google e a ferramenta de cada linguagem
 
@@ -294,7 +294,7 @@ Com isso, mais duas decisões:
 | 8 | **Python: cosmic-ray.** O paralelismo e o limite de tempo são da Forja: uma sessão por cópia. | o mesmo |
 | 9 | **Fecho:** sai do motor tudo o que não é de Go, conferido no código; a suíte completa com `slow`; a mutação da própria Forja (`scripts/mutate.py`) passa ao cosmic-ray e ao método. | a leva pronta |
 
-**Andamento da fila em 16/11/2026:** tarefas 1 e 2 fechadas, com entrada abaixo. Tarefa 3 escrita e verificada, em `bc76b50`: a entrada dela diz o que foi medido. A medição da tarefa 3 mostrou perda no projeto pequeno, e **o dono aceitou a perda em 16/11/2026: a fila segue, e a tarefa 4 é a próxima.** Tarefas 4 a 9 não começadas.
+**Andamento da fila em 16/11/2026:** tarefas 1 e 2 fechadas, com entrada abaixo. Tarefa 3 escrita e verificada, em `bc76b50`; o dono aceitou a perda dela no projeto pequeno. Tarefa 4 escrita e verificada, em `1115a43`: a entrada dela diz o que foi medido. A medição da tarefa 4 mostrou perda no projeto pequeno e ganho no gerado, como a da tarefa 3, e **o dono aceitou a perda em 16/11/2026: a fila segue, e a tarefa 5 é a próxima.** Tarefas 5 a 9 não começadas.
 
 A ordem: a tarefa 1 põe o método e o contrato no núcleo e os prova com Go. Depois vêm as ferramentas, da pilha mais cara para a mais barata pelas medições que há (Jest 356 s, Gradle 101 a 126 s, C# 36 s, Python 9,5 s no projeto gerado da fase 4), com as duas pilhas da mesma ferramenta em seguida.
 
@@ -611,12 +611,88 @@ No worktree, com o merge resolvido e antes do commit dele, um comando de cada ve
 - Mutação da própria Forja, `scripts/mutate.py --max-workers 4`: `toolchain/install.py` (62 mutantes, 18 já mortos antes), `languages/typescript/adapter.py` (48), `languages/java/own.py` (12) e `languages/typescript/own.py` (5). Todos mortos. A cobertura por teste levou 428 s. Continuam os 2 sítios de `toolchain/install.py` em linha que nenhum teste roda nesta máquina (entrada da tarefa 3).
 - Não rodou: a mutação dos outros arquivos de `src` do item (estão em "Pendências abertas"); Linux e macOS; execução com agente real; `forja instalar` e `forja doctor` pelo executável.
 
+## 16/11/2026 — tarefa 4 da fila da mutação: JavaScript e TypeScript com Vitest pelo StrykerJS
+
+Sessão nova, no worktree `.claude/worktrees/mutacao-nova-abordagem`, a partir de `d0fc0cb`. Commit `1115a43`, na branch `mutacao-nova-abordagem`, só na máquina, feito quando o dono pediu. Só projeto de JavaScript ou TypeScript com Vitest mudou de comportamento. O contrato não mudou.
+
+O que mudou está no commit e no guia: `docs/guia/gates/mutacao.md`, seção "JavaScript e TypeScript: o StrykerJS", e `docs/guia/instalacao.md`. Esta entrada guarda o que eles não dizem.
+
+### Ponto para o dono, antes da tarefa 5
+
+A medição mostrou **perda no projeto pequeno de Vitest** (8,0 s contra 3,1 s) e **ganho no projeto gerado** (8,8 s contra 41 s). É o desenho da tarefa 3, com perda maior no pequeno. O plano diz que medição com perda para a fila e volta ao dono, e a decisão de 16/11 sobre a tarefa 3 manteve a regra para as tarefas seguintes. A fila parou aqui até a decisão.
+
+**Decisão do dono, em 16/11/2026: aceitar a perda.** A tarefa 5 (Java com Gradle, PIT) pode começar. A regra do plano não mudou: a medição de cada tarefa seguinte que mostrar perda para a fila e volta ao dono.
+
+A perda é o custo fixo de partida do StrykerJS, e não achei configuração que o baixe (medições abaixo).
+
+### Decisões tomadas dentro da tarefa, para o dono vetar
+
+1. **Um Vitest é instalado ao lado do StrykerJS.** O executor de Vitest dele importa `vitest/node` na carga, antes de procurar o Vitest do projeto, e sem um ao lado não carrega. O npm o traz sozinho, como dependência de par: Vitest 5.1.0, com Vite 8.3.8 e Rolldown 1.2.19. A instalação do `stryker-js` passou de 54 MB para 95 MB, e de 2 para 3 pacotes declarados (197 instalados no Windows).
+2. **O Vitest que roda os testes é o do projeto.** É o que o código do executor faz (`vitest-wrapper`: procura a partir da pasta em que roda). Li no código; não provei com um projeto de Vitest mais antigo que o da Forja.
+3. **Só o executor do projeto é carregado** (`plugins` na configuração da Forja). Por padrão o StrykerJS carrega todo plugin ao lado dele, e o de Vitest carregaria o Vitest num projeto de Jest. Vale para o Jest também.
+4. **`vitest.related` desligado,** pelo motivo do `enableFindRelatedTests` do Jest na tarefa 3: a escolha por importação perde o teste que chega ao código por outro caminho, e a cobertura por teste já diz que testes rodar.
+5. **Com Vitest e Jest no mesmo projeto, o StrykerJS roda com o Vitest,** que é quem roda os testes ali.
+6. **O `pool` do Vitest fica o padrão do executor do StrykerJS (`threads`),** qualquer que seja o do projeto. Não mexi: é a ferramenta como ela é. Está no guia como particularidade.
+7. **O filtro por teste e os testes de cada linha saíram do adaptador de TypeScript,** com `vitest_forja.config.mjs`, `vitest_linhas.mjs` e `vitest_setup.mjs`. Só o motor os pedia, e o motor não roda mais mutante de JavaScript nem de TypeScript. A chave `line_tests` não tem mais efeito nessas linguagens.
+8. **As regras de TypeScript do motor (`mutation/sites.py`) ficam até a tarefa 9.** Ainda dizem que linha tem ponto de mutação, para a regra da linha sem teste.
+9. **O teste que guarda as travas do npm passou a aceitar pacote com script de instalação quando ele é de um sistema em que a Forja não instala nada.** O único caso é o `fsevents`, opcional do Vite, só de macOS; o npm não o instala no Windows nem no Linux. Para os dois sistemas do manifesto a regra é a de antes: nenhum pacote com script.
+10. **O projeto de TypeScript de `tests/checks/test_real_languages.py` recebe o StrykerJS da Forja,** como a sessão faz. Sem ele a mutação daquele pipeline ficaria inconclusiva.
+
+### O que a ferramenta mostrou, rodando
+
+- **Roda no Windows, de fora do projeto,** com as mesmas faixas `arquivo:primeira-última` e o mesmo relatório do Jest. O leitor do relatório e as regras de nó árido da tarefa 3 serviram sem mudança.
+- **Deixou um `stryker-setup-1.js` na pasta em que roda,** nas provas com dois executores. Na Forja essa pasta é a cópia.
+- **Quando nenhum teste executa nenhum mutante, o relatório diz `Survived`, com todos os testes rodados, e não `NoCoverage`.** Na Forja o caso não chega lá: a linha sem teste reprova antes.
+- **O custo fixo:** no projeto pequeno, o StrykerJS sozinho levou 2,7 s com um executor e 2,9 s com dois ou com quatro, duas rodadas cada. Carregar todos os plugins ou só o de Vitest deu o mesmo tempo (2,7 s). `stryker --version` leva 0,7 s, e importar `vitest/node`, 0,2 s.
+
+### Medições
+
+`MutationCheck.evaluate` em segundos, duas rodadas, uma execução de cada vez, máquina parada, com o ProBalance do Process Lasso desligado. "Antes" é `d0fc0cb`, numa árvore à parte, e "antes" e "depois" são da mesma sessão. Medidor: `%LOCALAPPDATA%\forja-fase4\typescript\tarefa4\medir.py`, o da tarefa 3 com o Vitest.
+
+| Projeto | Antes | Depois | Veredito |
+| --- | --- | --- | --- |
+| Pequeno (um caso aprovado, um rejeitado) | 3,17 / 3,03 | 8,24 / 7,82 | igual: aprovado, e rejeitado em `calc.ts:6` |
+| Gerado (12 funções novas, 300 testes em 30 arquivos) | 39,94 / 42,10 | 9,00 / 8,50 | rejeitado nos dois; antes 13 sobreviventes e a nota, depois 7 achados |
+
+- No gerado, os 7 achados de depois são as linhas 2, 3 e 5 de `src/calc.ts` (a função `f0`, em que somar ou subtrair zero dá o mesmo: mutantes equivalentes), 52 e 54 (`f7`) e 79 e 80 (`f11`). Antes, os 13 sobreviventes estavam nessas linhas e em mais cinco: 23, 24 e 26 (`f3`), 51 e 82; a linha 2 tinha dois. `f3`, `f7` e `f11` são as funções que os testes só chamam.
+- O "antes" da fase 4 da leva de desempenho, de 15/11, era 3,4 / 3,3 no pequeno e 35,9 / 40,7 no gerado.
+
+### Conclusões
+
+- **Ganho de 4,7 vezes no projeto gerado** (41 s para 8,8 s).
+- **Perda de 4,9 s no projeto pequeno,** 2,4 s por julgamento. O julgamento passou de 1,5 s para 3,9 s, e o StrykerJS sozinho leva 2,7 s dele. O número de executores não muda esse tempo.
+- **A perda é maior que a do Jest** (1,5 s por julgamento) porque o "antes" do Vitest era mais rápido: era a pilha em que o motor da Forja custava menos.
+- **Sete por arquivo esconde linha fraca, como em Go.** No gerado, das 9 linhas das três funções só chamadas aparecem 4, e `f3` não aparece. Três dos sete achados são mutantes equivalentes de `f0`, que o autor de testes pode responder como "não útil".
+- **JavaScript e TypeScript estão inteiros no método,** com os dois executores de teste. Do motor só restam para elas as regras que dizem onde há ponto de mutação.
+
+### Achados fora da tarefa, não tratados
+
+- **A instalação antiga do `stryker-js` não serve a projeto com Vitest.** `forja instalar` a refaz sozinho, porque o marcador leva o checksum das travas. Quem não rodar `forja instalar` depois de atualizar a Forja fica com o gate inconclusivo (`stryker-js ended with <código>`). Não conferi a mensagem nesse caso.
+- **O checkout `correcoes-p0` e esta branch dividem `%LOCALAPPDATA%\forja\tools`.** A instalação do `stryker-js` lá é agora a desta branch; um `forja instalar` rodado de `correcoes-p0` a troca de volta.
+
+### Verificação
+
+No worktree, um comando de cada vez.
+
+- `uv run ruff check .`, `ruff format --check src tests scripts/mutate.py` e `uv run mypy`: limpos, 674 arquivos.
+- Suíte rápida, `-n 8`: 10589 aprovados e 41 pulados, em 254 s.
+- Testes `slow` de `tests/languages/typescript`, `-n 4`, com o StrykerJS, o Prettier e o ESLint da Forja no `PATH`: 44 aprovados e 1 pulado, em 76 s. Neles o StrykerJS roda de verdade com Vitest e com Jest, em TypeScript e em JavaScript, e no projeto do modelo `calc-tool`.
+- `tests/checks/test_real_languages.py`, os casos de TypeScript e de JavaScript, `-n 4`: 10 aprovados, em 212 s.
+- O `stryker-js` foi instalado duas vezes pelo instalador desta branch, com o `npm ci` de verdade: na pasta da tarefa (7,3 s) e em `%LOCALAPPDATA%\forja\tools`, onde o marcador antigo fez a instalação ser refeita.
+- Mutação da própria Forja, `scripts/mutate.py --max-workers 4`: `languages/typescript/adapter.py`, o único arquivo Python de `src` que a tarefa mudou, 43 mutantes, todos mortos. A cobertura por teste levou 408 s, a cópia sem alteração 115 s e os mutantes 108 s.
+- Não rodou: a suíte completa com `slow`; os testes `slow` das outras linguagens; a mutação de `stryker_forja.config.mjs`, que o `scripts/mutate.py` não lê; `forja instalar` pelo executável; execução com agente real; Linux e macOS.
+
+### Material fora do repositório
+
+- Em `%LOCALAPPDATA%\forja-fase4\typescript\tarefa4`: `prova.py`, `medir.py`, `instalar.py`, `resultados.jsonl`, `mutate.log`, cinco relatórios do StrykerJS (`relatorio-*.json`), a árvore `antes` (o `src` e o `tests` de `d0fc0cb`) e as pastas `pacote` (o código do executor de Vitest), `stryker` e `tools`.
+- Em `%TEMP%`: as pastas `forja-fase4-vitest-*` e `forja-tarefa4-*` que as medições e as provas tenham deixado; não conferi.
+
 ### Para retomar
 
-- **Onde se trabalha:** no worktree `.claude/worktrees/mutacao-nova-abordagem`, branch `mutacao-nova-abordagem`. O checkout principal está em `correcoes-p0`, e o `DIARIO.md` de lá só aponta para este.
-- **A tarefa 4 da fila da mutação é a próxima:** o dono aceitou a perda no projeto pequeno (entrada da tarefa 3). Uma sessão nova serve, com aquela entrada, o plano e o guia. O contrato continua congelado.
+- **Onde se trabalha:** no worktree `.claude/worktrees/mutacao-nova-abordagem`, branch `mutacao-nova-abordagem`. O checkout principal está em `correcoes-p0`, e o `DIARIO.md` de lá só aponta para este. O shell volta sozinho para o checkout principal entre um comando e outro: todo comando começa com `cd` para o worktree.
+- **A tarefa 5 da fila da mutação é a próxima:** Java com Gradle, pelo PIT. O dono aceitou a perda da tarefa 4 no projeto pequeno. Uma sessão nova serve, com o plano, esta entrada e o guia. O contrato continua congelado.
 - **No `scripts/mutate.py`, usar `--max-workers 4`:** é a condição em que a memória foi medida. Com oito, o que a esgotou em 16/11 não foi achado.
 - **Seguinte na fila do suporte por linguagem:** instalar dependência nova só existe para PyPI (`checks/dependency_install.py`).
-- **Modo automático:** o classificador recusou, nesta sessão, executar um binário recém-baixado. Se a prova de uma ferramenta nova for recusada de novo, o caminho é o modo manual só para aquela parte.
+- **Modo automático:** o classificador recusou, na sessão do formato e do lint, executar um binário recém-baixado. Se a prova de uma ferramenta nova for recusada de novo, o caminho é o modo manual só para aquela parte. Nesta sessão nada foi recusado.
 - **As ferramentas da Forja estão instaladas** em `%LOCALAPPDATA%\forja\tools`. Os testes `slow` que as usam são pulados sem elas no `PATH`. Para rodá-los, pôr na frente do `PATH`, só no comando: `tools\google-java-format\2.0.0`, `tools\pmd\7.29.0\pmd-bin-7.29.0\bin`, `tools\prettier\3.10.1\node_modules\prettier\bin`, `tools\eslint\10.15.0\node_modules\eslint\bin` e `tools\stryker-js\10.1.1\node_modules\@stryker-mutator\core\bin`.
-- **Mudar a versão de uma ferramenta npm** é mudar o `package.json` em `src/forja/toolchain/npm/<nome>`, refazer as travas (`npm install --package-lock-only --ignore-scripts`) e pôr no manifesto o tamanho e o `dist.integrity` do pacote, em hexadecimal.
+- **Mudar a versão de uma ferramenta npm** é mudar o `package.json` em `src/forja/toolchain/npm/<nome>`, refazer as travas (`npm install --package-lock-only --ignore-scripts`) e pôr no manifesto o tamanho e o `dist.integrity` do pacote, em hexadecimal. Acrescentar um pacote ao `stryker-js` sem mudar a versão dele, como nesta tarefa, é só o `package.json` e as travas.
