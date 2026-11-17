@@ -14,11 +14,11 @@ from forja.core.adapters import CommandPlan, Operation, OperationRequest, Parsed
 from forja.languages.java import JavaAdapter
 from forja.languages.java.own import find_google_java_format, find_pmd
 from tests.cli.test_facade import run_facade
-from tests.languages.java import test_probe_runs as probe
-from tests.languages.java.test_probe_runs import PRODUCTION
+from tests.languages.java import projects
+from tests.languages.java.projects import PRODUCTION
 
-tool = probe.either_tool  # Maven, then Gradle
-project = probe.project
+tool = projects.tool  # Maven, then Gradle
+project = projects.project
 
 pytestmark = [
     pytest.mark.slow,
@@ -52,7 +52,7 @@ def measured(
     """The operation run as the adapter plans it and read as the adapter reads it."""
     plan = java.plan(operation, OperationRequest(root=root, **request))  # type: ignore[arg-type]
     assert isinstance(plan, CommandPlan), plan
-    done = probe.run(plan)
+    done = projects.run(plan)
     log.write_text(done.stdout, encoding="utf-8")
     parsed = java.parse(operation, ToolOutput(done.returncode, log, root))
     assert isinstance(parsed, Parsed), (parsed, done.stdout)
@@ -71,7 +71,7 @@ def test_a_file_out_of_the_format_is_named_and_the_formatter_puts_it_right(
 
     plan = java.plan(Operation.FORMAT, OperationRequest(root=project))  # the whole project
     assert isinstance(plan, CommandPlan)
-    assert probe.run(plan).returncode == 0
+    assert projects.run(plan).returncode == 0
 
     assert measured(java, Operation.FORMAT, project, log, files=files, check_only=True) == []
     text = (project / SUM_TEST).read_text(encoding="utf-8")

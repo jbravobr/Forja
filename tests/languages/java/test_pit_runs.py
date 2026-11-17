@@ -1,8 +1,9 @@
-"""Mutation of a Java project Gradle builds, for real: PIT makes and runs the mutants, started
-from the build, and the gate judges the ones of the lines of the attempt by the method.
+"""Mutation of a Java project, for real, as Gradle and as Maven build it: PIT makes and runs the
+mutants, started from the build, and the gate judges the ones of the lines of the attempt by the
+method.
 
-Needs a JDK, Gradle and the PIT the Forja installs on the PATH (and, the first time, the network
-for what the build resolves); the tests are skipped without them.
+Needs a JDK, the build tool and the PIT the Forja installs on the PATH (and, the first time, the
+network for what the build resolves); the tests are skipped without them.
 """
 
 import asyncio
@@ -30,10 +31,36 @@ PIT = find_pit()
 pytestmark = [
     pytest.mark.slow,
     pytest.mark.skipif(
-        shutil.which("gradle") is None or shutil.which("java") is None or PIT is None,
-        reason="a JDK, Gradle and the PIT of the Forja are not installed",
+        shutil.which("java") is None or PIT is None,
+        reason="a JDK and the PIT of the Forja are not installed",
     ),
 ]
+
+POM = """<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.acme</groupId>
+  <artifactId>calc</artifactId>
+  <version>1.0</version>
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>GROUP</groupId>
+      <artifactId>ARTIFACT</artifactId>
+      <version>VERSION</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>
+"""
+
+
+def pom(group: str, artifact: str, version: str) -> str:
+    return POM.replace("GROUP", group).replace("ARTIFACT", artifact).replace("VERSION", version)
+
 
 JUNIT5 = """plugins { id 'java' }
 java { sourceCompatibility = JavaVersion.VERSION_17 }
@@ -86,21 +113,32 @@ def write(root: Path, name: str, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+# The files that make the project one of each build tool, with JUnit 5 and with JUnit 4. Maven
+# leaves the launcher of the JUnit Platform to Surefire; the Gradle build declares it.
+BUILDS = {
+    ("gradle", 5): {"build.gradle": JUNIT5, "settings.gradle": "rootProject.name = 'calc'\n"},
+    ("gradle", 4): {"build.gradle": JUNIT4, "settings.gradle": "rootProject.name = 'calc'\n"},
+    ("maven", 5): {"pom.xml": pom("org.junit.jupiter", "junit-jupiter", "5.10.2")},
+    ("maven", 4): {"pom.xml": pom("junit", "junit", "4.13.2")},
+}
+
+
+@pytest.fixture(params=["gradle", "maven"])
+def tool(request: pytest.FixtureRequest) -> str:
+    if shutil.which("mvn" if request.param == "maven" else "gradle") is None:
+        pytest.skip(f"{request.param} is not installed")
+    return str(request.param)
+
+
 def judge(
-    repo: Repo,
-    tmp_path: Path,
-    change: dict[str, str],
-    *,
-    build: str = JUNIT5,
-    tests: str = JUPITER,
+    repo: Repo, tmp_path: Path, change: dict[str, str], tool: str, *, junit: int = 5
 ) -> GateResult:
     """Commit the project, then write ``change`` over it and judge the files it has."""
     base = {
-        "build.gradle": build,
-        "settings.gradle": "rootProject.name = 'calc'\n",
-        ".gitignore": "build/\n.gradle/\n",
+        **BUILDS[tool, junit],
+        ".gitignore": "build/\n.gradle/\ntarget/\n",
         PRODUCTION: CALC,
-        TESTS: tests + "}\n",
+        TESTS: (JUPITER if junit == 5 else VINTAGE) + "}\n",
     }
     for name, text in base.items():
         write(repo.path, name, text)
@@ -139,13 +177,13 @@ def findings(result: GateResult) -> list[tuple[str, str]]:
 
 
 def test_a_new_method_the_tests_check_is_approved_and_the_project_is_left_as_it_was(
-    repo: Repo, tmp_path: Path
+    repo: Repo, tmp_path: Path, tool: str
 ) -> None:
     checks = (
         JUPITER + "\n  @Test\n  void subtracts() {\n    assertEquals(2, Calc.sub(3, 1));\n  }\n}\n"
     )
 
-    result = judge(repo, tmp_path, {PRODUCTION: WITH_SUB, TESTS: checks})
+    result = judge(repo, tmp_path, {PRODUCTION: WITH_SUB, TESTS: checks}, tool)
 
     assert isinstance(result, Approved)
     # PIT ran in a copy: neither its report nor anything else of it is in the worktree
@@ -155,11 +193,11 @@ def test_a_new_method_the_tests_check_is_approved_and_the_project_is_left_as_it_
 
 
 def test_a_test_that_only_calls_is_rejected_with_the_change_no_test_noticed(
-    repo: Repo, tmp_path: Path
+    repo: Repo, tmp_path: Path, tool: str
 ) -> None:
     calls = JUPITER + "\n  @Test\n  void subtracts() {\n    Calc.sub(3, 1);\n  }\n}\n"
 
-    result = judge(repo, tmp_path, {PRODUCTION: WITH_SUB, TESTS: calls})
+    result = judge(repo, tmp_path, {PRODUCTION: WITH_SUB, TESTS: calls}, tool)
 
     only_on_the_subtraction(result)
 
@@ -176,11 +214,11 @@ def only_on_the_subtraction(result: GateResult) -> None:
 
 
 def test_a_statement_taken_out_and_a_value_returned_are_found_and_a_line_of_log_is_not(
-    repo: Repo, tmp_path: Path
+    repo: Repo, tmp_path: Path, tool: str
 ) -> None:
     calls = JUPITER + "\n  @Test\n  void keeps() {\n    new Calc().keep(1, 2);\n  }\n}\n"
 
-    result = judge(repo, tmp_path, {PRODUCTION: WITH_KEEP, TESTS: calls})
+    result = judge(repo, tmp_path, {PRODUCTION: WITH_KEEP, TESTS: calls}, tool)
 
     assert findings(result) == [
         (f"{PRODUCTION}:{SUB_LINE + 1}", "change not noticed (survived): delete seen.add(a);"),
@@ -191,23 +229,21 @@ def test_a_statement_taken_out_and_a_value_returned_are_found_and_a_line_of_log_
     ]
 
 
-def test_a_class_pit_makes_no_mutant_of_is_approved(repo: Repo, tmp_path: Path) -> None:
+def test_a_class_pit_makes_no_mutant_of_is_approved(repo: Repo, tmp_path: Path, tool: str) -> None:
     names = "package com.acme;\n\npublic final class Names {\n  private String last;\n\n"
     names += "  public void keep(String name) {\n    this.last = name;\n  }\n}\n"
     uses = JUPITER + '\n  @Test\n  void names() {\n    new Names().keep("calc");\n  }\n}\n'
 
-    result = judge(repo, tmp_path, {"src/main/java/com/acme/Names.java": names, TESTS: uses})
+    result = judge(repo, tmp_path, {"src/main/java/com/acme/Names.java": names, TESTS: uses}, tool)
 
     assert isinstance(result, Approved)
 
 
 def test_a_project_of_junit_4_is_mutated_without_the_plugin_for_junit_5(
-    repo: Repo, tmp_path: Path
+    repo: Repo, tmp_path: Path, tool: str
 ) -> None:
     calls = VINTAGE + "\n  @Test\n  public void subtracts() {\n    Calc.sub(3, 1);\n  }\n}\n"
 
-    result = judge(
-        repo, tmp_path, {PRODUCTION: WITH_SUB, TESTS: calls}, build=JUNIT4, tests=VINTAGE
-    )
+    result = judge(repo, tmp_path, {PRODUCTION: WITH_SUB, TESTS: calls}, tool, junit=4)
 
     only_on_the_subtraction(result)

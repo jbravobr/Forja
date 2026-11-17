@@ -10,11 +10,11 @@ from pathlib import Path
 import pytest
 
 from tests.cli.test_facade import run_facade
-from tests.languages.java import test_probe_runs as probe
-from tests.languages.java.test_probe_runs import PRODUCTION
+from tests.languages.java import projects
+from tests.languages.java.projects import PRODUCTION
 
-tool = probe.either_tool  # Maven, then Gradle
-project = probe.project
+tool = projects.tool  # Maven, then Gradle
+project = projects.project
 
 pytestmark = pytest.mark.slow
 

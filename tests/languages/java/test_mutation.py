@@ -1,7 +1,9 @@
-"""Mutation of Java code, for real: ``mvn test`` runs on copies changed by the mutator's rules.
+"""Mutation of a Java project Maven builds, for real: PIT makes and runs the mutants, and the gate
+judges the ones of the lines of the attempt by the method.
 
-Needs a JDK and Maven (and, the first time, the network for their plugins); the tests are skipped
-without them.
+Needs a JDK, Maven and the PIT the Forja installs on the PATH (and, the first time, the network
+for the plugins of Maven); the tests are skipped without them. The cases that are PIT's own, with
+Maven and with Gradle, are in ``test_pit_runs``.
 """
 
 import asyncio
@@ -20,15 +22,17 @@ from forja.core.gates.models import Approved, GateResult, Rejected
 from forja.core.states import ExecutionState, Level
 from forja.languages.java import JavaAdapter
 from forja.languages.java.adapter import JAVA_ENVIRONMENT
+from forja.languages.java.pit import find_pit
 from tests.checks.support import RUN, sinks
 from tests.core.events.support import FakeClock
 from tests.core.idempotency.conftest import Repo
 
+PIT = find_pit()
 pytestmark = [
     pytest.mark.slow,
     pytest.mark.skipif(
-        shutil.which("mvn") is None or shutil.which("java") is None,
-        reason="a JDK and Maven are not installed",
+        shutil.which("mvn") is None or shutil.which("java") is None or PIT is None,
+        reason="a JDK, Maven and the PIT of the Forja are not installed",
     ),
 ]
 
@@ -116,7 +120,7 @@ def judge(repo: Repo, tmp_path: Path, test_text: str) -> GateResult:
     )
     changes = asyncio.run(read_changes(repo.git.at(repo.path)))
     check = MutationCheck(
-        tools, JavaAdapter(), repo.path, changes, (PRODUCTION,), host_env, language="java"
+        tools, JavaAdapter(pit=PIT), repo.path, changes, (PRODUCTION,), host_env, language="java"
     )
     data = GateInput(Path("."), "c" * 40, "t", "s", "a", values={})
     return asyncio.run(check.evaluate(data))
@@ -132,8 +136,8 @@ def test_a_test_that_checks_nothing_is_rejected(repo: Repo, tmp_path: Path, test
 
     assert isinstance(result, Rejected)
     if test_text is TEST_THAT_ONLY_CALLS:  # the line runs, and no change to it is noticed
-        assert result.findings[0].measured == 0.0
-        assert any(f.target == f"{PRODUCTION}:11" for f in result.findings)
+        assert [f.target for f in result.findings] == [f"{PRODUCTION}:11"]
+        assert result.findings[0].message.startswith("change not noticed (survived): ")
     else:  # no test runs the new line at all
         assert f"{PRODUCTION}:11" in {f.target for f in result.findings}
         assert "no test runs this new line" in result.findings[0].message

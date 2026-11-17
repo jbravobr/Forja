@@ -1,6 +1,7 @@
 // Injected from outside the project with -I, with -Dforja.pit=<the folder of PIT's jars>,
-// -Dforja.pit.classes=<the classes to mutate, by name, with commas between them> and
-// -Dforja.pit.threads=<how many test runs at once>.
+// -Dforja.pit.classes=<the classes to mutate, by name, with commas between them>,
+// -Dforja.pit.threads=<how many test runs at once>, -Dforja.pit.mutators=<the mutators that are
+// on> and -Dforja.pit.excluded=<the methods PIT is told to leave alone>.
 // PIT's command line runs as a task of every project that has the java plugin, which is what
 // knows the classes and the classpath of the tests. Nothing of the project changes: PIT is not a
 // dependency of it, and the report and the list of the classpath go to .forja-mutation, in the
@@ -8,23 +9,13 @@
 def jars = System.getProperty('forja.pit')
 def classes = System.getProperty('forja.pit.classes')
 def threads = System.getProperty('forja.pit.threads', '1')
-// The mutators of the operator families of the method (AOR, ROR, UOI, SBR) and, by decision of
-// the owner, every mutator PIT turns on by itself: the five that change what a method returns
-// are of no family of the method, and count with UOI. What stays off: the constants, the calls of
-// constructors, and the experimental ones.
-def mutators = [
-        'MATH',
-        'CONDITIONALS_BOUNDARY', 'NEGATE_CONDITIONALS', 'REMOVE_CONDITIONALS',
-        'INCREMENTS', 'INVERT_NEGS',
-        'TRUE_RETURNS', 'FALSE_RETURNS', 'PRIMITIVE_RETURNS', 'EMPTY_RETURNS', 'NULL_RETURNS',
-        'VOID_METHOD_CALLS', 'NON_VOID_METHOD_CALLS'
-]
-// arid code PIT can be told of, so that it does not spend time on it: the methods of
-// java.lang.Object that are usually generated. Its own list of log calls stays as it is.
-def excluded = ['equals', 'hashCode', 'clone', 'toString']
+// which mutators and which methods is said in one place, forja.languages.java.pit, for this
+// build tool and for Maven
+def mutators = System.getProperty('forja.pit.mutators')
+def excluded = System.getProperty('forja.pit.excluded')
 allprojects {
     plugins.withId('java') {
-        if (jars != null && classes != null) {
+        if (jars != null && classes != null && mutators != null && excluded != null) {
             tasks.register('forjaMutation', JavaExec) {
                 dependsOn 'testClasses'
                 mainClass = 'org.pitest.mutationtest.commandline.MutationCoverageReport'
@@ -77,8 +68,8 @@ allprojects {
                             '--outputFormats', 'XML',
                             '--timestampedReports=false',
                             '--failWhenNoMutations=false',
-                            '--mutators', mutators.join(','),
-                            '--excludedMethods', excluded.join(','),
+                            '--mutators', mutators,
+                            '--excludedMethods', excluded,
                             '--threads', threads
                     if (!tests.empty) {
                         args '--targetTests', tests.join(',')

@@ -177,8 +177,12 @@ JAVA = Project(
     fix={"src/main/java/com/acme/Calc.java": JAVA_CALC.replace("a - b", "a + b")},
     scope=("src/main/java/com/acme/Calc.java",),
     env=frozenset({n.upper() for n in JAVA_ENVIRONMENT} | {"TEMP", "TMP", "SYSTEMROOT", "PATHEXT"}),
-    # the project declares no formatter and no linter: the Forja's own measure it
-    adapter=lambda root: JavaAdapter(google_java_format=find_google_java_format(), pmd=find_pmd()),
+    # the project declares no formatter and no linter: the Forja's own measure it, and its PIT
+    # runs the mutants
+    adapter=lambda root: JavaAdapter(
+        google_java_format=find_google_java_format(), pmd=find_pmd(), pit=find_pit()
+    ),
+    needs=(find_pit,),
 )
 BUILD_GRADLE = """plugins {
     id 'java'
@@ -212,11 +216,6 @@ GRADLE = replace(
         "settings.gradle": "rootProject.name = 'calc'\n",
         ".gitignore": "build/\n.gradle/\n",
     },
-    # as the Maven project, and PIT runs the mutants
-    adapter=lambda root: JavaAdapter(
-        google_java_format=find_google_java_format(), pmd=find_pmd(), pit=find_pit()
-    ),
-    needs=(find_pit,),
 )
 TS_PACKAGES = {"vitest": "5.0.5", "@vitest/coverage-v8": "5.0.5", "typescript": "5.9.3"}
 TS_CALC = "export function add(a: number, b: number): number {\n  return a - b;\n}\n"

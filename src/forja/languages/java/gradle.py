@@ -94,7 +94,12 @@ def coverage_argv(gradle: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def mutation_argv(
-    gradle: tuple[str, ...], pit: Path, classes: tuple[str, ...], threads: int
+    gradle: tuple[str, ...],
+    pit: Path,
+    classes: tuple[str, ...],
+    threads: int,
+    mutators: tuple[str, ...],
+    excluded: tuple[str, ...],
 ) -> tuple[str, ...]:
     """PIT over ``classes``, as a task the init script adds to the build: the jars of ``pit`` are
     its own classpath, and the classpath of the tests is the one the build resolves."""
@@ -105,6 +110,8 @@ def mutation_argv(
         f"-Dforja.pit={pit}",
         f"-Dforja.pit.classes={','.join(classes)}",
         f"-Dforja.pit.threads={threads}",
+        f"-Dforja.pit.mutators={','.join(mutators)}",
+        f"-Dforja.pit.excluded={','.join(excluded)}",
         "forjaMutation",
     )
 

@@ -24,7 +24,7 @@ from forja.core.adapters import (
 )
 from forja.core.reports import ReportFormat, ReportSpec
 from forja.core.reports.readers import read_coverage
-from forja.languages.java import JavaAdapter, parsers, probe
+from forja.languages.java import JavaAdapter, parsers
 from forja.languages.java.adapter import COVERAGE_REPORT, JACOCO, SOURCE_ROOTS
 from forja.languages.java.parsers import MAX_LINE
 from tests.core.adapters.conformance import language_problems
@@ -163,14 +163,16 @@ def test_build_and_tests_start_from_a_clean_target(project: Path) -> None:
     assert argv(Operation.TEST, project) == ("m", "-B", "-ntp", "clean", "test")
 
 
-def test_tests_run_again_in_the_same_copy_do_not_start_over_and_nothing_else_changes(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(probe, "classpath", lambda repository: None)  # no probe: the plain run
-    assert argv(Operation.TEST, project, rerun=True) == ("m", "-B", "-ntp", "test")
-    assert argv(Operation.BUILD, project, rerun=True) == argv(Operation.BUILD, project)
-    assert argv(Operation.COVERAGE, project, rerun=True) == argv(Operation.COVERAGE, project)
-    assert isinstance(plan(Operation.TEST, project, rerun=True, tests=("a",)), NotSupported)
+def test_maven_is_asked_for_no_tests_by_id_no_stop_and_no_lines(project: Path) -> None:
+    """Only an engine that ran the mutants ever asked for them, and the mutants of Java are
+    PIT's, which chooses the tests of each mutant itself."""
+    for operation in (Operation.TEST, Operation.BUILD, Operation.COVERAGE):
+        assert argv(operation, project, rerun=True) == argv(operation, project)
+    chosen = plan(Operation.TEST, project, tests=("com.acme.CalcTest.soma",))
+    assert chosen == NotSupported("test", "filtering the tests is not offered")
+    assert isinstance(plan(Operation.TEST_LINES, project), NotSupported)
+    assert isinstance(ADAPTER.report(Operation.TEST_LINES), NotSupported)
+    assert not hasattr(ADAPTER, "selector")
 
 
 def test_coverage_names_the_jacoco_goals_in_full_so_the_pom_needs_nothing(project: Path) -> None:

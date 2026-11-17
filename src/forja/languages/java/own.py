@@ -18,11 +18,18 @@ from pathlib import Path
 
 from forja.core.adapters.common import fits_command_line
 from forja.core.adapters.executor import locate_in_path
+from forja.core.paths import forja_home
 
 FORMATTER = "google-java-format"
 LINTER = "pmd"
 RULES = "rulesets/java/quickstart.xml"
 _MAIN = "net.sourceforge.pmd.cli.PmdCli"
+
+
+def default_cache_dir() -> Path:
+    """Where the lists of files the two tools are handed are written: the Forja's home, which
+    belongs to this user (never the shared temporary directory)."""
+    return forja_home() / "java-probe"
 
 
 def find_google_java_format(environ: Mapping[str, str] | None = None) -> tuple[str, ...] | None:

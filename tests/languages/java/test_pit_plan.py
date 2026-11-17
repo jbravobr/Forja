@@ -52,22 +52,52 @@ def said(found: CommandPlan, name: str) -> str:
     return value
 
 
-def test_pit_is_the_tool_of_a_gradle_project_and_of_no_maven_one(
-    project: Path, tmp_path_factory: pytest.TempPathFactory
-) -> None:
-    maven = tmp_path_factory.mktemp("maven")
-    (maven / "pom.xml").write_text("<project/>", encoding="utf-8")
-    both = tmp_path_factory.mktemp("both")
-    (both / "pom.xml").write_text("<project/>", encoding="utf-8")
-    (both / "build.gradle").write_text("", encoding="utf-8")
+@pytest.fixture
+def maven_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("maven")
+    (root / "pom.xml").write_text("<project/>", encoding="utf-8")
+    write(root, CALC, "package com.acme;\n\npublic class Calc {}\n")
+    return root
 
+
+def test_pit_is_the_tool_of_every_java_project(
+    project: Path, maven_project: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
     assert ADAPTER.mutation_tool(project) == "pit"
+    assert ADAPTER.mutation_tool(maven_project) == "pit"
     # installed or not: without it nothing else runs the mutants of that project
     assert JavaAdapter(maven=("m",), gradle=GRADLE).mutation_tool(project) == "pit"
-    # a project Maven builds is still the engine's
-    assert ADAPTER.mutation_tool(maven) is None
-    assert ADAPTER.mutation_tool(both) is None
+    assert JavaAdapter(maven=("m",)).mutation_tool(maven_project) == "pit"
     assert ADAPTER.mutation_tool(tmp_path_factory.mktemp("empty")) is None
+
+
+def test_beside_maven_pit_is_started_by_a_launcher_that_runs_maven_first(
+    maven_project: Path,
+) -> None:
+    found = planned(maven_project, workers=2)
+
+    java, launcher, jars, classes, threads, mutators, excluded, *maven = found.argv
+    assert Path(java).name.removesuffix(".exe") == "java"
+    assert Path(launcher).name == "PitMaven.java"
+    assert Path(launcher).is_file()
+    assert (jars, classes, threads) == (str(JARS), "com.acme.Calc", "2")
+    assert mutators == ",".join(pit.MUTATORS)
+    assert excluded == "equals,hashCode,clone,toString"
+    # the Maven command the launcher adds its goals to
+    assert maven == ["m", "-B", "-ntp"]
+    assert found.cwd == maven_project
+    assert "pom.xml" in found.config_files
+
+
+def test_a_maven_project_without_pit_or_with_no_class_plans_no_mutation(
+    maven_project: Path,
+) -> None:
+    request = OperationRequest(root=maven_project, lines=((CALC, 3, 3),))
+
+    assert JavaAdapter(maven=("m",)).plan(Operation.MUTATION, request) == NotSupported(
+        "mutation", "PIT is not installed (forja instalar)"
+    )
+    assert isinstance(plan(maven_project, ("src/main/java/Gone.java", 1, 1)), NotSupported)
 
 
 def test_the_adapter_offers_mutation_only_with_pit() -> None:
@@ -88,6 +118,9 @@ def test_pit_runs_as_a_task_of_the_build_from_an_init_script(project: Path) -> N
     assert said(found, "forja.pit") == str(JARS)
     assert said(found, "forja.pit.classes") == "com.acme.Calc"
     assert said(found, "forja.pit.threads") == "3"
+    # which mutators and which methods is said in one place, for Gradle and for Maven
+    assert said(found, "forja.pit.mutators") == ",".join(pit.MUTATORS)
+    assert said(found, "forja.pit.excluded") == ",".join(pit.EXCLUDED_METHODS)
     assert found.cwd == project
 
 
@@ -158,20 +191,17 @@ def test_a_whole_rerun_of_the_tests_is_the_plain_test_command(project: Path) -> 
     assert again == ADAPTER.plan(Operation.TEST, OperationRequest(root=project))
 
 
-def test_a_maven_project_plans_no_mutation(tmp_path: Path) -> None:
-    (tmp_path / "pom.xml").write_text("<project/>", encoding="utf-8")
+def test_classes_that_do_not_fit_a_command_line_are_refused(
+    project: Path, maven_project: Path
+) -> None:
+    for root in (project, maven_project):
+        lines = []
+        for i in range(1500):
+            name = f"src/main/java/com/acme/pkg{i}/AClassWithALongName{i}.java"
+            write(root, name, f"package com.acme.pkg{i};\n")
+            lines.append((name, 1, 1))
 
-    assert isinstance(plan(tmp_path), NotSupported)
-
-
-def test_classes_that_do_not_fit_a_command_line_are_refused(project: Path) -> None:
-    lines = []
-    for i in range(1500):
-        name = f"src/main/java/com/acme/pkg{i}/AClassWithALongName{i}.java"
-        write(project, name, f"package com.acme.pkg{i};\n")
-        lines.append((name, 1, 1))
-
-    assert isinstance(plan(project, *lines), NotSupported)
+        assert isinstance(plan(root, *lines), NotSupported)
 
 
 def test_the_report_is_pits_xml_in_the_folder_of_the_mutation() -> None:
@@ -181,16 +211,16 @@ def test_the_report_is_pits_xml_in_the_folder_of_the_mutation() -> None:
     assert isinstance(JavaAdapter(maven=("m",)).report(Operation.MUTATION), NotSupported)
 
 
-def test_the_init_script_names_the_mutators_of_the_method_and_no_other() -> None:
-    """What PIT has beyond the operator families of the method stays off, and the families are
-    the ones ``forja.mutation.tool`` reads a mutant of."""
+def test_the_mutators_that_are_on_are_the_ones_a_mutant_is_read_of() -> None:
+    """Every mutator PIT turns on by itself, the negation of conditions and the removal of
+    non-void calls, and no other: what ``forja.mutation.tool`` reads a mutant of."""
     from forja.mutation.tool import PIT  # noqa: PLC0415
 
     script = Path(pit.__file__).with_name("init_scripts") / "mutation.init.gradle"
     text = script.read_text(encoding="utf-8")
-    listed = text.split("def mutators = [")[1].split("]")[0]
-    names = {name.strip(" '\n") for name in listed.split(",")}
+    names = set(pit.MUTATORS)
 
+    assert len(names) == len(pit.MUTATORS)
     assert names == {
         "MATH",
         "CONDITIONALS_BOUNDARY",
@@ -207,7 +237,9 @@ def test_the_init_script_names_the_mutators_of_the_method_and_no_other() -> None
         "NON_VOID_METHOD_CALLS",
     }
     assert len(PIT) == len(names)
+    # a report with no mutant is not an error, with either build tool
     assert "--failWhenNoMutations=false" in text
+    assert "--failWhenNoMutations=false" in pit.MAVEN_LAUNCHER.read_text(encoding="utf-8")
 
 
 def test_pit_is_found_by_the_jar_of_its_command_line_on_the_path(tmp_path: Path) -> None:
