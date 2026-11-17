@@ -1,7 +1,8 @@
 """The mutants a tool of the language made and ran by itself, judged by the method.
 
-Where a tool runs the mutants (StrykerJS), it is told the lines of the attempt and runs every
-mutant it can make that lies whole inside them. What is the Forja's is the same in every language,
+Where a tool runs the mutants (StrykerJS, PIT), it is told the lines of the attempt and runs every
+mutant it can make that lies whole inside them, or, where it cannot be told lines (PIT), every
+mutant of the classes they are in. What is the Forja's is the same in every language,
 and is applied here to what the tool reports: a mutant of no operator family of the method is not
 looked at, a mutant in an arid node is no finding (``forja.mutation.arid``), and of the mutants
 that live one is shown for a line and seven for a file (``forja.mutation.choice``), drawn as they
@@ -152,6 +153,200 @@ def _site(
     )
 
 
+# -- PIT -----------------------------------------------------------------------------------------
+#
+# PIT changes the compiled class and says the line of each mutant, never the column. What it
+# changed is looked for in the source: the nodes of the line that the mutator works on. One such
+# node, and the change is written as the code would read; more than one, and the statement of the
+# line is shown with the sentence PIT describes the change with, because nothing says which of
+# them it was. A mutant is in arid code when every node it may be in is.
+
+# The mutators of PIT, by the category of ``forja.mutation.model.FAMILIES`` each one belongs to.
+# The four that take a condition out are named by what they start with. PIT has none for a
+# logical connector: in the compiled class ``&&`` and ``||`` are jumps, one for each condition.
+PIT = {
+    "MathMutator": "arithmetic",
+    "ConditionalsBoundaryMutator": "comparison",
+    "NegateConditionalsMutator": "comparison",
+    "RemoveConditionalMutator": "comparison",
+    "IncrementsMutator": "unary",
+    "InvertNegsMutator": "unary",
+    "BooleanTrueReturnValsMutator": "boolean",
+    "BooleanFalseReturnValsMutator": "boolean",
+    # what a method returns made zero, empty or null: of no family of the method, and on by
+    # decision of the owner, as every mutator PIT turns on by itself. They count with the family
+    # of the booleans a method returns
+    "PrimitiveReturnsMutator": "constant",
+    "EmptyObjectReturnValsMutator": "constant",
+    "NullReturnValsMutator": "constant",
+    "VoidMethodCallMutator": "statement",
+    "NonVoidMethodCallMutator": "statement",
+}
+_PIT_MATH = {
+    "+": "-",
+    "-": "+",
+    "*": "/",
+    "/": "*",
+    "%": "*",
+    "&": "|",
+    "|": "&",
+    "^": "&",
+    "<<": ">>",
+    ">>": "<<",
+    ">>>": "<<",
+}
+_PIT_BOUNDARY = {"<": "<=", "<=": "<", ">": ">=", ">=": ">"}
+_PIT_NEGATED = {"==": "!=", "!=": "==", "<=": ">", ">=": "<", "<": ">=", ">": "<="}
+_PIT_CALL = "removed call to "
+_JAVA_STATEMENTS = ("_statement", "_declaration")
+
+
+def _pit_name(operator: str) -> str:
+    """The mutator without what tells its variants apart (``RemoveConditionalMutator_ORDER_IF``)."""
+    return operator.partition("_")[0]
+
+
+def _sign(node: Node) -> str:
+    """The operator of a binary expression or of an assignment; empty for any other node."""
+    operator = node.child_by_field_name("operator")
+    text = None if operator is None else operator.text
+    return "" if text is None else text.decode("utf-8")
+
+
+def _pit_called(description: str) -> str:
+    """The name of the method a mutant took the call of out (``java/util/List::add``)."""
+    return description.removeprefix(_PIT_CALL).rpartition("::")[2]
+
+
+def _math_place(node: Node, _description: str) -> bool:
+    """A sum, a product, a shift, a bitwise operation; the same with an assignment (``a += b``);
+    and ``x++`` on a field, which the compiler writes as a sum."""
+    if node.type == "update_expression":
+        return True
+    signs = _PIT_MATH if node.type == "binary_expression" else {f"{s}=" for s in _PIT_MATH}
+    return _sign(node) in signs
+
+
+def _negation_place(node: Node, _description: str) -> bool:
+    text = node.text or b""
+    return node.type == "unary_expression" and text.startswith(b"-")
+
+
+def _call_place(node: Node, description: str) -> bool:
+    """Only the call that is a statement of its own is a statement taken out. The call inside an
+    expression is a value put in its place, which is of no family of the method."""
+    call = node.named_children[0] if node.type == "expression_statement" else None
+    called = None if call is None else call.child_by_field_name("name")
+    return called is not None and called.text == _pit_called(description).encode("utf-8")
+
+
+# What says whether a node is code a mutator works on, by the mutator. Only a comparison has one
+# of the signs of the two tables of comparisons. The mutators that change what a method returns
+# are not here: what they change has no node of its own, and the statement of the line stands
+# for it.
+_PIT_PLACES: dict[str, Callable[[Node, str], bool]] = {
+    "MathMutator": _math_place,
+    "ConditionalsBoundaryMutator": lambda node, _: _sign(node) in _PIT_BOUNDARY,
+    "NegateConditionalsMutator": lambda node, _: _sign(node) in _PIT_NEGATED,
+    "RemoveConditionalMutator": lambda node, _: _sign(node) in _PIT_NEGATED,
+    "IncrementsMutator": lambda node, _: (
+        node.type == "update_expression" or _sign(node) in {"+=", "-="}
+    ),
+    "InvertNegsMutator": _negation_place,
+    "VoidMethodCallMutator": _call_place,
+    "NonVoidMethodCallMutator": _call_place,
+}
+
+
+def _on_line(root: Node, line: int) -> list[Node]:
+    """Every named node that has a part on ``line`` (from one), the ones outside first."""
+    found: list[Node] = []
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if node.start_point[0] + 1 > line or node.end_point[0] + 1 < line:
+            continue
+        if node.is_named:
+            found.append(node)
+        pending.extend(reversed(node.children))
+    return found
+
+
+def _pit_change(name: str, node: Node, description: str) -> tuple[str, str]:
+    """What the mutant made of ``node``, as ``(original, mutant)``: the code as it would read,
+    for the changes that have one way to be read, and the sentence of PIT for the others."""
+    original = _one_line((node.text or b"").decode("utf-8"))
+    sign = _sign(node)
+    table = {
+        "MathMutator": _PIT_MATH,
+        "ConditionalsBoundaryMutator": _PIT_BOUNDARY,
+        "NegateConditionalsMutator": _PIT_NEGATED,
+    }.get(name)
+    if table is not None and node.type == "binary_expression" and sign in table:
+        return original, f"{_side(node, 'left')} {table[sign]} {_side(node, 'right')}"
+    if name == "RemoveConditionalMutator":
+        return original, description.rpartition(" ")[2]  # ``... with true`` or ``... with false``
+    return original, description.partition(" for ")[0]
+
+
+def _pit_site(mutant: ToolMutant, root: Node, arid: Arid | None) -> Site | None:
+    """The mutant of PIT as a site of the method, or ``None`` when it is none: of a mutator of no
+    family, in no code the mutator works on, or in arid code."""
+    name = _pit_name(mutant.operator)
+    category = PIT.get(name)
+    if category is None:
+        return None
+    description = mutant.replacement
+    fits = _PIT_PLACES.get(name)
+    on_line = _on_line(root, mutant.line)
+    nodes = [] if fits is None else [node for node in on_line if fits(node, description)]
+    statement = _pit_statement(on_line, mutant.line)
+    if not nodes and category != "statement" and statement is not None:
+        # a condition with no comparison in it (``if (ready)``), what a method returns: the
+        # statement of the line stands for it
+        nodes = [statement]
+    if arid is not None:
+        nodes = [node for node in nodes if not _pit_spared(name, node, arid)]
+    if not nodes:
+        return None
+    if len(nodes) > 1 and statement is not None:  # nothing says which of them it was
+        node = statement
+        original = _one_line((node.text or b"").decode("utf-8"))
+        changed = description
+    else:
+        node = nodes[0]
+        original, changed = _pit_change(name, node, description)
+    removes = category == "statement"
+    return Site(
+        line=mutant.line,
+        start=node.start_byte,
+        end=node.end_byte,
+        original=(node.text or b"").decode("utf-8") if removes else original,
+        mutant="" if removes else changed,
+        category=category,
+        function="",
+    )
+
+
+def _pit_spared(name: str, node: Node, arid: Arid) -> bool:
+    """Whether the change the mutator ``name`` makes to ``node`` is left out."""
+    if arid.spares(node):
+        return True
+    operator = node.child_by_field_name("operator")
+    if name != "ConditionalsBoundaryMutator" or operator is None:
+        return False
+    changed = _PIT_BOUNDARY.get(_sign(node))
+    return changed is not None and arid.suppresses(operator, changed)
+
+
+def _pit_statement(on_line: list[Node], line: int) -> Node | None:
+    """The statement or declaration of ``line``, of the nodes that have a part on it (the ones
+    outside first): the outermost that starts on it or, when none does, the innermost."""
+    found = [node for node in on_line if node.type.endswith(_JAVA_STATEMENTS)]
+    starting = [node for node in found if node.start_point.row + 1 == line]
+    return next(iter(starting or reversed(found)), None)
+
+
 def _place(mutant: ToolMutant) -> tuple[int, int, int, int, str, str]:
     return (
         mutant.line,
@@ -180,7 +375,7 @@ def shown(
     rules = RULES.get(dialect.language)
     arid = Arid(rules) if rules is not None else None
     lines, starts = source.split("\n"), _offsets(source)
-    category_of = CATEGORIES[report_format]
+    category_of = CATEGORIES.get(report_format)
     status: dict[Site, MutantStatus] = {}
     # in an order of their own, whatever order the tool reported them in: two mutants of the same
     # piece of code are told apart by what each one makes of it, so the same line always shows
@@ -188,7 +383,10 @@ def shown(
     for mutant in sorted(mutants, key=_place):
         if mutant.file != path or mutant.status not in ALIVE:
             continue
-        site = _site(mutant, root, source, lines, starts, arid, category_of)
+        if category_of is None:  # PIT: a line and no column
+            site = _pit_site(mutant, root, arid)
+        else:
+            site = _site(mutant, root, source, lines, starts, arid, category_of)
         if site is not None:
             status.setdefault(site, mutant.status)
     return [(site, status[site]) for site in choose(list(status), source, path, seed)]

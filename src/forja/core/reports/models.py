@@ -127,7 +127,11 @@ class ToolMutant:
     """One mutant a mutation tool made and ran by itself, as its report gives it: the code from
     ``line`` and ``column`` to ``end_line`` and ``end_column`` (from one, the end exclusive, the
     columns in characters) became ``replacement``. ``operator`` is the tool's own name for what
-    made the change."""
+    made the change.
+
+    A tool that changes the compiled code (PIT) knows the line and no column: its mutant starts
+    and ends in the same place, the column is only its order among the mutants of the line, and
+    ``replacement`` is the sentence the tool describes the change with."""
 
     file: str
     line: int

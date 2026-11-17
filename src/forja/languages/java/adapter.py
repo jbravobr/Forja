@@ -39,7 +39,7 @@ from forja.core.adapters.common import fits_command_line
 from forja.core.adapters.executor import locate_in_path
 from forja.core.adapters.ownership import dotted_names, says
 from forja.core.reports import ReportFormat, ReportSpec
-from forja.languages.java import gradle, own, parsers, probe, selection
+from forja.languages.java import gradle, own, parsers, pit, probe, selection
 from forja.languages.java.manifest import declared_dependencies
 from forja.languages.java.template import template
 
@@ -141,13 +141,27 @@ class JavaAdapter:
         cache_dir: Path | None = None,
         google_java_format: tuple[str, ...] | None = None,
         pmd: Path | None = None,
+        pit: Path | None = None,
     ) -> None:
         self._maven = maven or find_maven()
         self._gradle = gradle
         self._cache = cache_dir or probe.default_cache_dir()
         self._formatter = google_java_format  # the Forja's own, for a project that declares none
         self._pmd = pmd  # the folder of the Forja's own PMD
+        self._pit = pit  # the folder of the jars of the Forja's own PIT
         self._uses_gradle = False  # what ``detect`` last found: ``tool_info`` has no root
+        # the mutants of a Gradle project need PIT: without it the adapter does not offer them
+        if pit is not None:
+            self.capabilities = type(self).capabilities | {LanguageCapability.MUTATION}
+
+    def mutation_tool(self, root: Path) -> str | None:
+        """The tool that makes and runs the mutants of the project at ``root``, by the name the
+        manifest of tools gives it: PIT for a project Gradle builds, whether it is installed or
+        not, since without it nothing else runs those mutants. ``None`` for a project Maven
+        builds, whose mutants the engine of the Forja still makes."""
+        if (root / MANIFEST).is_file() or gradle.manifest(root) is None:
+            return None
+        return pit.TOOL
 
     # -- finding and classifying ---------------------------------------------------------------
 
@@ -310,9 +324,6 @@ class JavaAdapter:
             return NotSupported(operation.value, "the root has no pom.xml or build.gradle")
         tool = self._gradle_for(request.root)
         tasks = gradle.linter_tasks(build)
-        # the probe is JUnit 5's: in a build that does not run the JUnit Platform it would not
-        # compile, and the tests of a project that passed until now would stop passing
-        platform = gradle.runs_junit_platform(build)
         match operation:
             case Operation.FORMAT if gradle.declares_spotless(build):
                 argv = gradle.format_argv(tool, request.root, request.files, request.check_only)
@@ -322,28 +333,27 @@ class JavaAdapter:
                 argv = gradle.build_argv(tool)
             case Operation.TEST if request.test_files:
                 return NotSupported(operation.value, "filtering the tests by file is not offered")
-            case Operation.TEST | Operation.TEST_LINES if not platform and (
-                request.tests or operation is Operation.TEST_LINES
-            ):
-                return NotSupported(operation.value, "the build does not run the JUnit Platform")
             case Operation.TEST if request.tests:
-                if not selection.all_methods(request.tests):
-                    return NotSupported(operation.value, "the test ids are not methods")
-                argv = gradle.selected_argv(tool, request.tests, stop=request.rerun)
+                # only an engine that ran the mutants ever asked for the tests of a line, and the
+                # mutants of a project Gradle builds are run by PIT, which chooses the tests itself
+                return NotSupported(operation.value, "filtering the tests is not offered")
             case Operation.TEST:
-                argv = gradle.test_argv(tool, stop=request.rerun and platform)
-            case Operation.TEST_LINES:
-                argv = gradle.lines_argv(tool)
+                argv = gradle.test_argv(tool)
             case Operation.COVERAGE if request.tests or request.test_files:
                 return NotSupported(operation.value, "filtering the tests is not offered")
             case Operation.COVERAGE:
                 argv = gradle.coverage_argv(tool)
+            case Operation.MUTATION:
+                planned = self._mutation(request, tool)
+                if isinstance(planned, NotSupported):
+                    return planned
+                argv = planned
             case Operation.FORMAT | Operation.LINT:
                 return self._own(operation, request, gradle.CONFIG_FILES)
             case _:
                 return NotSupported(operation.value, "the Java adapter does not offer it")
         if not fits_command_line(argv):
-            return NotSupported(operation.value, "the command line would not take these tests")
+            return NotSupported(operation.value, "the command line would not take these names")
         env = JAVA_ENVIRONMENT | gradle.ENVIRONMENT
         return CommandPlan(
             argv,
@@ -352,6 +362,24 @@ class JavaAdapter:
             env_set={"NO_COLOR": "1"},
             config_files=gradle.CONFIG_FILES,
         )
+
+    def _mutation(
+        self, request: OperationRequest, tool: tuple[str, ...]
+    ) -> tuple[str, ...] | NotSupported:
+        """PIT through the build of the project, in the directory whoever runs it has made a
+        copy for. It is told the classes of the files of ``lines``: it has no way to be told
+        lines, and runs every mutant of those classes."""
+        if request.incremental:
+            return NotSupported("mutation", "no incremental mutation")
+        if self._pit is None:
+            return NotSupported("mutation", "PIT is not installed (forja instalar)")
+        if not request.lines:
+            return NotSupported("mutation", "no lines to mutate")
+        classes = pit.classes(request.root, (file for file, _, _ in request.lines))
+        if classes is None:
+            return NotSupported("mutation", "a file that cannot be read as the file of a class")
+        threads = request.workers or os.cpu_count() or 1
+        return gradle.mutation_argv(tool, self._pit, classes, threads)
 
     def _maven_tests(
         self,
@@ -453,6 +481,8 @@ class JavaAdapter:
             return ReportSpec(ReportFormat.JACOCO_XML, path, SOURCE_ROOTS)
         if operation is Operation.TEST_LINES:
             return ReportSpec(ReportFormat.TEST_LINES_JSON, probe.LINES_JSON, SOURCE_ROOTS)
+        if operation is Operation.MUTATION and self._pit is not None:
+            return ReportSpec(ReportFormat.PIT_XML, pit.REPORT, SOURCE_ROOTS)
         return NotSupported(operation.value, "the Java adapter writes no such report")
 
     @staticmethod

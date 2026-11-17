@@ -28,6 +28,7 @@ from forja.languages.go.adapter import GO_ENVIRONMENT, find_golangci_lint
 from forja.languages.java import JavaAdapter
 from forja.languages.java.adapter import JAVA_ENVIRONMENT
 from forja.languages.java.own import find_google_java_format, find_pmd
+from forja.languages.java.pit import find_pit
 from forja.languages.typescript import TypeScriptAdapter
 from forja.languages.typescript.adapter import NODE_ENVIRONMENT, find_stryker
 from forja.languages.typescript.own import find_eslint, find_prettier
@@ -211,6 +212,11 @@ GRADLE = replace(
         "settings.gradle": "rootProject.name = 'calc'\n",
         ".gitignore": "build/\n.gradle/\n",
     },
+    # as the Maven project, and PIT runs the mutants
+    adapter=lambda root: JavaAdapter(
+        google_java_format=find_google_java_format(), pmd=find_pmd(), pit=find_pit()
+    ),
+    needs=(find_pit,),
 )
 TS_PACKAGES = {"vitest": "5.0.5", "@vitest/coverage-v8": "5.0.5", "typescript": "5.9.3"}
 TS_CALC = "export function add(a: number, b: number): number {\n  return a - b;\n}\n"

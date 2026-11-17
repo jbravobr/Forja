@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from forja.toolchain.install import _locked
+from forja.toolchain.install import _companions, _locked
 from forja.toolchain.load import ManifestError, load_manifest, parse_manifest
 
 SHA256 = "ab" * 32
@@ -279,11 +279,11 @@ LANGUAGE_TOOLS = {
     "javascript": {"node", "stryker-js", "prettier", "eslint"},
     "typescript": {"node", "stryker-js", "prettier", "eslint"},
     "csharp": {"dotnet-sdk", "dotnet-coverage"},
-    "java": {"jdk", "maven", "gradle", "google-java-format", "pmd"},
+    "java": {"jdk", "maven", "gradle", "google-java-format", "pmd", "pit"},
 }
 
 
-def test_the_shipped_manifest_lists_the_eighteen_tools() -> None:
+def test_the_shipped_manifest_lists_the_nineteen_tools() -> None:
     assert sorted(tool.name for tool in load_manifest().tools) == sorted(
         [
             "gitleaks",
@@ -302,6 +302,7 @@ def test_the_shipped_manifest_lists_the_eighteen_tools() -> None:
             "stryker-js",
             "google-java-format",
             "pmd",
+            "pit",
             "prettier",
             "eslint",
         ]
@@ -336,6 +337,37 @@ def test_the_lock_file_of_every_npm_tool_names_the_artifact_of_the_manifest() ->
                 # it out everywhere else
                 if "hasInstallScript" in entry:
                     assert not set(entry["os"]) & _SYSTEMS_OF_NPM, name
+
+
+def test_the_list_of_jars_of_every_jar_tool_names_exact_files_of_maven_central() -> None:
+    """The list says which jars go beside the jar of the tool, each with its checksum: every one
+    is one exact file of the repository the tool itself comes from, under its own name."""
+    manifest = load_manifest()
+    jar_tools = [
+        (tool, artifact)
+        for tool in manifest.tools
+        for artifact in tool.artifacts.values()
+        if artifact.kind == "jar"
+    ]
+    assert {tool.name for tool, _ in jar_tools} == {"pit"}
+    for tool, artifact in jar_tools:
+        beside = _companions(tool, artifact)
+        names = [jar.executable_path for jar in beside]
+        assert len(set(names)) == len(names)
+        assert artifact.executable_path not in names
+        assert artifact.executable_path == artifact.url.rpartition("/")[2]
+        for jar in (artifact, *beside):
+            assert jar.url.startswith("https://repo1.maven.org/maven2/"), jar.url
+            assert jar.checksum_source.startswith(jar.url + ".sha"), jar.url
+    # PIT: itself, what starts it, its plugin for JUnit 5 and the two libraries of its XML report
+    tool, pit = jar_tools[0]
+    assert sorted(jar.executable_path.rsplit("-", 1)[0] for jar in _companions(tool, pit)) == [
+        "commons-lang3",
+        "commons-text",
+        "pitest",
+        "pitest-entry",
+        "pitest-junit5-plugin",
+    ]
 
 
 def test_git_is_not_installed_by_the_forja() -> None:

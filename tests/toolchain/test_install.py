@@ -74,6 +74,7 @@ def manifest_for(
         "wheel": ".whl",
         "nupkg": ".nupkg",
         "npm": ".tgz",
+        "jar": ".jar",
     }
     suffix = suffixes.get(kind, "")
     name = "toolpkg-1.0-py3-none-any" if kind == "wheel" else "tool"
@@ -733,3 +734,142 @@ def test_the_npm_of_the_node_the_forja_installed_comes_before_the_one_on_the_pat
     assert install_module._npm(manifest, tmp_path, HERE) == (str(done.directory / "node" / beside),)
     # a manifest with no Node at all goes by the PATH
     assert install_module._npm(manifest_for(content), tmp_path, HERE) == ("/usr/bin/npm",)
+
+
+# --- a tool that is a jar, with the jars it needs beside it ----------------------------------
+
+MAIN_JAR = "tool-1.2.3.jar"
+BESIDE = {
+    "https://example.org/libs/first-1.0.jar": b"the first",
+    "https://example.org/second.jar": b"2",
+}
+
+
+class Shelf:
+    """A fake origin that serves each file by its address, and counts the downloads."""
+
+    def __init__(self, files: dict[str, bytes]) -> None:
+        self.files = files
+        self.calls: list[str] = []
+
+    def __call__(self, url: str, destination: Path, limit: int) -> None:
+        self.calls.append(url)
+        if url not in self.files:
+            raise OSError("404")
+        destination.write_bytes(self.files[url])
+
+
+def jar_list(files: dict[str, bytes], **changes: Any) -> str:
+    """The list of the jars beside the tool's own; ``changes`` go into the first of them."""
+    jars = [
+        {
+            "url": url,
+            "size": len(data),
+            "algorithm": "sha256",
+            "checksum": hashlib.sha256(data).hexdigest(),
+            "checksum_source": url + ".sha256",
+        }
+        for url, data in files.items()
+    ]
+    jars[0].update(changes)
+    return json.dumps({"jars": jars})
+
+
+@pytest.fixture
+def listed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The file the list of jars of the tool is read from."""
+    path = tmp_path / "jars.json"
+    path.write_text(jar_list(BESIDE), encoding="utf-8")
+    monkeypatch.setattr(install_module, "_jar_list", lambda _tool: path)
+    return path
+
+
+def shelf(content: bytes) -> Shelf:
+    return Shelf({URL + ".jar": content, **BESIDE})
+
+
+def test_a_jar_tool_gets_its_jar_and_the_jars_of_its_list_beside_it(
+    tmp_path: Path, listed: Path
+) -> None:
+    content, root = b"the jar of the tool", tmp_path / "tools"
+    origin = shelf(content)
+
+    done = run(manifest_for(content, "jar", MAIN_JAR), "tool", root, target=HERE, fetch=origin)
+
+    assert done.executable == root / "tool" / "1.2.3" / MAIN_JAR
+    assert done.executable.read_bytes() == content
+    assert (done.directory / "first-1.0.jar").read_bytes() == b"the first"
+    assert (done.directory / "second.jar").read_bytes() == b"2"
+    assert listing(done.directory) == sorted([MARKER, MAIN_JAR, "first-1.0.jar", "second.jar"])
+    assert origin.calls == [URL + ".jar", *BESIDE]
+    # installed whole: nothing is downloaded again
+    assert run(
+        manifest_for(content, "jar", MAIN_JAR), "tool", root, target=HERE, fetch=origin
+    ).already
+    assert len(origin.calls) == 3
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"checksum": "0" * 64}, {"size": 3}, {"url": "https://example.org/libs/gone-1.0.jar"}],
+)
+def test_a_jar_of_the_list_that_is_not_the_one_it_names_installs_nothing(
+    tmp_path: Path, listed: Path, changes: dict[str, Any]
+) -> None:
+    content, root = b"the jar of the tool", tmp_path / "tools"
+    listed.write_text(jar_list(BESIDE, **changes), encoding="utf-8")
+
+    with pytest.raises(InstallError) as failure:
+        run(manifest_for(content, "jar", MAIN_JAR), "tool", root, target=HERE, fetch=shelf(content))
+
+    # the error names the jar that failed, not the one of the tool
+    assert failure.value.url == changes.get("url", "https://example.org/libs/first-1.0.jar")
+    assert listing(root) == ["tool"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "not json",
+        "{}",
+        '{"jars": [3]}',
+        '{"jars": [{"url": "https://example.org/a.jar"}]}',
+        jar_list(BESIDE, url="http://example.org/libs/first-1.0.jar"),
+        jar_list(BESIDE, url="https://example.org/libs/first-1.0.zip"),
+        jar_list(BESIDE, checksum="short"),
+    ],
+)
+def test_a_list_of_jars_that_cannot_be_read_installs_nothing(
+    tmp_path: Path, listed: Path, text: str
+) -> None:
+    content, root = b"the jar of the tool", tmp_path / "tools"
+    listed.write_text(text, encoding="utf-8")
+    origin = shelf(content)
+
+    with pytest.raises(InstallError, match="list of jars"):
+        run(manifest_for(content, "jar", MAIN_JAR), "tool", root, target=HERE, fetch=origin)
+
+    assert listing(root) == ["tool"]
+    assert origin.calls == [URL + ".jar"]  # no jar of a list that does not hold is asked for
+
+
+def test_a_jar_tool_without_its_list_installs_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content, root = b"the jar of the tool", tmp_path / "tools"
+    monkeypatch.setattr(install_module, "_jar_list", lambda _tool: tmp_path / "missing.json")
+
+    with pytest.raises(InstallError, match="list of jars"):
+        run(manifest_for(content, "jar", MAIN_JAR), "tool", root, target=HERE, fetch=shelf(content))
+
+
+def test_a_list_of_jars_that_changed_installs_the_tool_again(tmp_path: Path, listed: Path) -> None:
+    content, root = b"the jar of the tool", tmp_path / "tools"
+    manifest, origin = manifest_for(content, "jar", MAIN_JAR), shelf(content)
+    run(manifest, "tool", root, target=HERE, fetch=origin)
+    listed.write_text(jar_list({"https://example.org/second.jar": b"2"}), encoding="utf-8")
+
+    done = run(manifest, "tool", root, target=HERE, fetch=origin)
+
+    assert not done.already
+    assert listing(done.directory) == sorted([MARKER, MAIN_JAR, "second.jar"])

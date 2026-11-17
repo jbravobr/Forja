@@ -23,6 +23,7 @@ class ReportFormat(StrEnum):
     TEST_LINES_JSON = "test_lines_json"
     # JavaScript and TypeScript: StrykerJS (the mutation-testing-report-schema)
     MUTATION_ELEMENTS_JSON = "mutation_elements_json"
+    PIT_XML = "pit_xml"  # Java: PIT (``mutations.xml``)
 
 
 COVERAGE_FORMATS = frozenset(
@@ -44,7 +45,7 @@ TEST_LINES_FORMATS = COVERAGE_FORMATS | {ReportFormat.TEST_LINES_JSON}
 # Where a mutation tool leaves its report and whatever else it writes, in the directory of the
 # project. The tool runs in a copy of the worktree, which is thrown away with all of it.
 MUTATION_DIRECTORY = ".forja-mutation"
-MUTATION_FORMATS = frozenset({ReportFormat.MUTATION_ELEMENTS_JSON})
+MUTATION_FORMATS = frozenset({ReportFormat.MUTATION_ELEMENTS_JSON, ReportFormat.PIT_XML})
 
 
 def formats_of(operation: Operation) -> frozenset[ReportFormat]:

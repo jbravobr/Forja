@@ -39,11 +39,6 @@ def maven_filter(test_ids: Sequence[str]) -> str:
     return ",".join(f"{klass}#{method}" for klass, method in map(_method, test_ids))
 
 
-def gradle_filter(test_ids: Sequence[str]) -> tuple[str, ...]:
-    """Gradle's ``--tests``, one for each id: ``class.method``, the nested class with its ``$``."""
-    return tuple(map(_checked, test_ids))
-
-
 def order_arguments(test_ids: Sequence[str]) -> tuple[str, ...]:
     """The ``-D`` properties that make the probe's orderers run the classes and the methods in the
     order of ``test_ids`` (first appearance); a class or a method not named runs after them."""

@@ -17,7 +17,7 @@ from tests.cli.test_facade import run_facade
 from tests.languages.java import test_probe_runs as probe
 from tests.languages.java.test_probe_runs import PRODUCTION
 
-tool = probe.tool  # Maven, then Gradle
+tool = probe.either_tool  # Maven, then Gradle
 project = probe.project
 
 pytestmark = [

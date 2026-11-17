@@ -259,16 +259,62 @@ def _shipped(tool: Tool) -> dict[str, bytes]:
         return {}
 
 
+def _jar_list(tool: Tool) -> Traversable:
+    """The list of the jars that go beside the jar of a tool, inside the package."""
+    return resources.files("forja.toolchain").joinpath("jars", tool.name, "jars.json")
+
+
+def _companions(tool: Tool, artifact: Artifact) -> tuple[Artifact, ...]:
+    """The jars a tool needs beside its own, as the list shipped with the Forja names them: each
+    one the exact file of a Maven repository, with its size and its checksum."""
+    try:
+        entries = json.loads(_jar_list(tool).read_bytes())["jars"]
+        return tuple(
+            Artifact(
+                kind="jar",
+                executable_path=PurePosixPath(urlsplit(entry["url"]).path).name,
+                **entry,
+            )
+            for entry in entries
+        )
+    except (OSError, ValueError, KeyError, TypeError) as error:  # a list that does not hold too
+        reason = f"its list of jars cannot be read: {error}"
+        raise InstallError(tool.name, artifact.url, reason) from error
+
+
+def _install_jars(
+    tool: Tool, artifact: Artifact, download: Path, destination: Path, fetch: Fetch
+) -> None:
+    """The jar of the tool and, beside it, the jars its list names. Each one is downloaded apart
+    from the folder of the tool and compared with the list before it goes in."""
+    companions = _companions(tool, artifact)
+    destination.mkdir()
+    shutil.copyfile(download, destination / artifact.executable_path)
+    for jar in companions:
+        staged = download.parent / jar.executable_path
+        try:
+            fetch(jar.url, staged, jar.size)
+        except OSError as error:
+            raise InstallError(tool.name, jar.url, f"the download failed: {error}") from error
+        if (reason := _verify(staged, jar)) is not None:
+            raise InstallError(tool.name, jar.url, reason)
+        shutil.copyfile(staged, destination / jar.executable_path)
+
+
 def _mark(tool: Tool, artifact: Artifact) -> dict[str, str]:
     """What the marker of a complete install says. An npm tool is also what the Forja ships for
     it: when a new version of the Forja changes the lock or the settings and keeps the version of
-    the tool, what is installed is no longer the tool, and it is installed again."""
+    the tool, what is installed is no longer the tool, and it is installed again. The same goes
+    for a tool of jars and the list of the jars beside it."""
     mark = {"version": tool.version, "checksum": artifact.checksum}
     if artifact.kind == "npm":
         hasher = hashlib.sha256()
         for name, data in _shipped(tool).items():
             hasher.update(name.encode("utf-8") + b"\0" + data + b"\0")
         mark["shipped"] = hasher.hexdigest()
+    elif artifact.kind == "jar":
+        with suppress(OSError):
+            mark["shipped"] = hashlib.sha256(_jar_list(tool).read_bytes()).hexdigest()
     return mark
 
 
@@ -344,6 +390,8 @@ async def install_tool(
             await _install_wheel(tool, artifact.url, download, directory, python)
         elif artifact.kind == "npm":
             await _install_npm(tool, artifact, directory, npm or _npm(manifest, root, target))
+        elif artifact.kind == "jar":
+            await asyncio.to_thread(_install_jars, tool, artifact, download, directory, fetch)
         else:
             directory.mkdir()
             try:

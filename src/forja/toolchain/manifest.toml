@@ -428,6 +428,38 @@ checksum = "d27177c185b837fa57f097e482d1253468aa035379c5eb2671fa0a279109b179"
 checksum_source = "https://api.github.com/repos/pmd/pmd/releases/tags/pmd_releases/7.29.0"
 executable_path = "pmd-bin-7.29.0/bin/pmd"
 
+[[tools]]
+name = "pit"
+executable = "pit"
+purpose = "Teste de mutação de repositórios Java construídos pelo Gradle (PIT, com o plugin do JUnit 5)."
+license = "Apache-2.0"
+version = "1.30.2"
+needed_by = ["java"]
+
+# Jars, the same for every platform, run by `java`. The artifact is the jar of PIT's command line.
+# The jars it needs beside it (PIT itself, its plugin for JUnit 5 and the two Apache Commons
+# libraries its XML report uses) are the ones the list `jars/pit/jars.json` names, each with its
+# size and its checksum. Maven Central publishes the SHA-256 of the jars of PIT; of the two Apache
+# Commons jars it publishes the SHA-1 only, and their SHA-256 was taken from the files whose SHA-1
+# matched it.
+[tools.artifacts.windows-x64]
+url = "https://repo1.maven.org/maven2/org/pitest/pitest-command-line/1.30.2/pitest-command-line-1.30.2.jar"
+kind = "jar"
+size = 744106
+algorithm = "sha256"
+checksum = "e2bbe643656f87893c1568809f1cb343a3816bfe3c367bd83bc181de9532ccbc"
+checksum_source = "https://repo1.maven.org/maven2/org/pitest/pitest-command-line/1.30.2/pitest-command-line-1.30.2.jar.sha256"
+executable_path = "pitest-command-line-1.30.2.jar"
+
+[tools.artifacts.linux-x64]
+url = "https://repo1.maven.org/maven2/org/pitest/pitest-command-line/1.30.2/pitest-command-line-1.30.2.jar"
+kind = "jar"
+size = 744106
+algorithm = "sha256"
+checksum = "e2bbe643656f87893c1568809f1cb343a3816bfe3c367bd83bc181de9532ccbc"
+checksum_source = "https://repo1.maven.org/maven2/org/pitest/pitest-command-line/1.30.2/pitest-command-line-1.30.2.jar.sha256"
+executable_path = "pitest-command-line-1.30.2.jar"
+
 # The two below are npm packages, as `stryker-js` is: the artifact is the package's own tarball,
 # and the checksum is
 # the registry's `dist.integrity` (sha512) written in hexadecimal. The packages each one needs

@@ -1,8 +1,9 @@
-"""The probe in real runs: Maven and Gradle, with the JDK, the tools and the network they need.
+"""The probe in real runs of Maven, with the JDK, the tools and the network they need.
 
-For each tool: the tests of each line from the listener's data, the round trip of those ids into
-a filtered run, the stop at the first failing test with its id read back, and the verdicts of the
-mutation check with and without the tests of each line.
+The tests of each line from the listener's data, the round trip of those ids into a filtered run,
+the stop at the first failing test with its id read back, and the verdicts of the mutation check
+with and without the tests of each line. A project Gradle builds has none of this: its mutants
+are PIT's (``test_pit_runs``).
 """
 
 import asyncio
@@ -126,6 +127,8 @@ SUBTRACTS = "com.acme.CalcTest$Subtracao.subtracts"
 
 
 def write_project(root: Path, tool: str) -> None:
+    """The project as Maven or as Gradle builds it: the tests of the other files of this folder
+    that run both build tools write theirs with it."""
     files = {
         "pom.xml": MAVEN_POM,
         "build.gradle": GRADLE_BUILD,
@@ -134,29 +137,13 @@ def write_project(root: Path, tool: str) -> None:
         "src/test/java/com/acme/CalcTest.java": CALC_TEST,
         "src/test/java/com/acme/SumTest.java": SUM_TEST,
     }
+    of_the_other = ("build.gradle", "settings.gradle") if tool == "maven" else ("pom.xml",)
     for name, text in files.items():
-        if _is_other_tool(name, tool):
+        if name in of_the_other:
             continue
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
-
-
-def _is_other_tool(name: str, tool: str) -> bool:
-    maven_file = name == "pom.xml"
-    gradle_file = name.endswith(".gradle")
-    return (maven_file and tool != "maven") or (gradle_file and tool != "gradle")
-
-
-def adapter_for(tool: str, root: Path, cache: Path) -> JavaAdapter:
-    adapter = (
-        JavaAdapter(cache_dir=cache)
-        if tool == "maven"
-        else JavaAdapter(maven=("m",), gradle=("gradle",), cache_dir=cache)
-    )
-    if tool == "gradle":
-        adapter.detect(root)
-    return adapter
 
 
 def run(plan: CommandPlan) -> subprocess.CompletedProcess[str]:
@@ -179,16 +166,23 @@ def run(plan: CommandPlan) -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(done.args, done.returncode, text, "")
 
 
-def tool_available(tool: str) -> bool:
+def _available(tool: str) -> str:
     name = "mvn" if tool == "maven" else "gradle"
-    return shutil.which(name) is not None and shutil.which("java") is not None
+    if shutil.which(name) is None or shutil.which("java") is None:
+        pytest.skip(f"{tool} and a JDK are not installed")
+    return tool
 
 
 @pytest.fixture(params=["maven", "gradle"])
-def tool(request: pytest.FixtureRequest) -> str:
-    if not tool_available(request.param):
-        pytest.skip(f"{request.param} and a JDK are not installed")
-    return str(request.param)
+def either_tool(request: pytest.FixtureRequest) -> str:
+    """Each build tool in turn, for the tests of the other files that run both."""
+    return _available(str(request.param))
+
+
+@pytest.fixture
+def tool() -> str:
+    """The probe is Maven's alone."""
+    return _available("maven")
 
 
 @pytest.fixture
@@ -199,8 +193,8 @@ def project(tmp_path: Path, tool: str) -> Path:
 
 
 @pytest.fixture
-def adapter(project: Path, tool: str, tmp_path: Path) -> JavaAdapter:
-    return adapter_for(tool, project, tmp_path / "cache")
+def adapter(tool: str, tmp_path: Path) -> JavaAdapter:
+    return JavaAdapter(cache_dir=tmp_path / "cache")
 
 
 def line_tests(adapter: JavaAdapter, root: Path) -> dict[str, dict[int, frozenset[str]]]:
@@ -259,9 +253,9 @@ def test_a_failing_filtered_run_stops_and_names_the_test_that_failed(
 @pytest.mark.parametrize("hide_lines", [False, True])
 @pytest.mark.parametrize("strong", [True, False])
 def test_the_mutation_check_judges_the_same_with_and_without_the_lines(
-    tool: str, tmp_path: Path, repo: Repo, strong: bool, hide_lines: bool
+    tmp_path: Path, repo: Repo, strong: bool, hide_lines: bool
 ) -> None:
-    verdict_type = verdict(tool, tmp_path, repo, strong=strong, hide_lines=hide_lines)
+    verdict_type = verdict(tmp_path, repo, strong=strong, hide_lines=hide_lines)
     assert verdict_type is (Approved if strong else Rejected)
 
 
@@ -279,20 +273,16 @@ TWICE_TEST = """
 """
 
 
-def verdict(tool: str, work: Path, repo: Repo, *, strong: bool, hide_lines: bool) -> type:
+def verdict(work: Path, repo: Repo, *, strong: bool, hide_lines: bool) -> type:
     """The verdict of the mutation check on a new method, checked by a test that compares its
     result (strong) or by one that only calls it (weak, the mutant survives)."""
     files = {
         "pom.xml": MAVEN_POM,
-        "build.gradle": GRADLE_BUILD,
-        "settings.gradle": "rootProject.name = 'calc'\n",
-        ".gitignore": "target/\nbuild/\n.gradle/\n.forja-test-lines/\n",
+        ".gitignore": "target/\n.forja-test-lines/\n",
         PRODUCTION: CALC,
         "src/test/java/com/acme/CalcTest.java": CALC_TEST,
     }
     for name, text in files.items():
-        if _is_other_tool(name, tool):
-            continue
         path = repo.path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
@@ -312,7 +302,7 @@ def verdict(tool: str, work: Path, repo: Repo, *, strong: bool, hide_lines: bool
         sinks=sinks, log=log, level=Level.ATTEMPT, target="a", logs=work / "logs", host_env=host_env
     )
     changes = asyncio.run(read_changes(repo.git.at(repo.path)))
-    adapter: JavaAdapter = adapter_for(tool, repo.path, work / "cache")
+    adapter = JavaAdapter(cache_dir=work / "cache")
     if hide_lines:
         adapter = _Hidden(adapter)
     check = MutationCheck(
@@ -378,6 +368,4 @@ def failed_names(root: Path) -> list[str]:
 
 
 def _reports(root: Path) -> list[Path]:
-    return list((root / "target" / "surefire-reports").glob("TEST-*.xml")) + list(
-        (root / "build" / "test-results" / "test").glob("TEST-*.xml")
-    )
+    return list((root / "target" / "surefire-reports").glob("TEST-*.xml"))

@@ -1,0 +1,101 @@
+// Injected from outside the project with -I, with -Dforja.pit=<the folder of PIT's jars>,
+// -Dforja.pit.classes=<the classes to mutate, by name, with commas between them> and
+// -Dforja.pit.threads=<how many test runs at once>.
+// PIT's command line runs as a task of every project that has the java plugin, which is what
+// knows the classes and the classpath of the tests. Nothing of the project changes: PIT is not a
+// dependency of it, and the report and the list of the classpath go to .forja-mutation, in the
+// directory of the project, which whoever runs this has made a copy of.
+def jars = System.getProperty('forja.pit')
+def classes = System.getProperty('forja.pit.classes')
+def threads = System.getProperty('forja.pit.threads', '1')
+// The mutators of the operator families of the method (AOR, ROR, UOI, SBR) and, by decision of
+// the owner, every mutator PIT turns on by itself: the five that change what a method returns
+// are of no family of the method, and count with UOI. What stays off: the constants, the calls of
+// constructors, and the experimental ones.
+def mutators = [
+        'MATH',
+        'CONDITIONALS_BOUNDARY', 'NEGATE_CONDITIONALS', 'REMOVE_CONDITIONALS',
+        'INCREMENTS', 'INVERT_NEGS',
+        'TRUE_RETURNS', 'FALSE_RETURNS', 'PRIMITIVE_RETURNS', 'EMPTY_RETURNS', 'NULL_RETURNS',
+        'VOID_METHOD_CALLS', 'NON_VOID_METHOD_CALLS'
+]
+// arid code PIT can be told of, so that it does not spend time on it: the methods of
+// java.lang.Object that are usually generated. Its own list of log calls stays as it is.
+def excluded = ['equals', 'hashCode', 'clone', 'toString']
+allprojects {
+    plugins.withId('java') {
+        if (jars != null && classes != null) {
+            tasks.register('forjaMutation', JavaExec) {
+                dependsOn 'testClasses'
+                mainClass = 'org.pitest.mutationtest.commandline.MutationCoverageReport'
+                workingDir = project.projectDir
+                def out = new File(project.projectDir, '.forja-mutation')
+                def tested = { sourceSets.test.runtimeClasspath.files }
+                def platform = { tested().any { it.name.startsWith('junit-platform-engine-') } }
+                // the plugin for JUnit 5 only beside the JUnit Platform: without it on the
+                // classpath of the tests the plugin does not load, and PIT runs JUnit 4 by itself
+                classpath = project.files({
+                    project.fileTree(dir: jars, include: '*.jar').matching {
+                        if (!platform()) {
+                            exclude 'pitest-junit5-plugin-*.jar'
+                        }
+                    }
+                })
+                // empty when the tests already have the launcher, else the launcher of the JUnit
+                // Platform the project resolves: the plugin for JUnit 5 starts the tests with it
+                def launcher = {
+                    def files = tested()
+                    if (!platform() || files.any { it.name.startsWith('junit-platform-launcher-') }) {
+                        return []
+                    }
+                    def engine = files.find { it.name.startsWith('junit-platform-engine-') }
+                    def version = (engine.name =~ /junit-platform-engine-(.+)\.jar/)[0][1]
+                    project.configurations.detachedConfiguration(project.dependencies.create(
+                            "org.junit.platform:junit-platform-launcher:${version}")).files
+                }
+                doFirst {
+                    out.mkdirs()
+                    // in a file, one in each line: a classpath does not fit a command line
+                    def list = new File(out, 'classpath.txt')
+                    list.setText((tested() + launcher()).join('\n'), 'UTF-8')
+                    // the tests, by what is at the top of the folders of the test classes. A
+                    // lone * would be turned by the java.exe of Windows into the files of the
+                    // directory it runs in
+                    def tests = sourceSets.test.output.classesDirs.files.collectMany { dir ->
+                        (dir.listFiles() ?: []).collect {
+                            it.directory ? "${it.name}.*" : it.name.replaceFirst(/\.class$/, '') + '*'
+                        }
+                    }.unique()
+                    // each class and the ones written inside it
+                    def targets = classes.split(',').collectMany { [it, it + '$*'] }
+                    args '--reportDir', out.path,
+                            '--targetClasses', targets.join(','),
+                            '--sourceDirs', sourceSets.main.java.srcDirs.join(','),
+                            '--classPathFile', list.path,
+                            '--includeLaunchClasspath=false',
+                            '--mutableCodePaths', sourceSets.main.output.classesDirs.files.join(','),
+                            '--outputFormats', 'XML',
+                            '--timestampedReports=false',
+                            '--failWhenNoMutations=false',
+                            '--mutators', mutators.join(','),
+                            '--excludedMethods', excluded.join(','),
+                            '--threads', threads
+                    if (!tests.empty) {
+                        args '--targetTests', tests.join(',')
+                    }
+                    // the report is the one of this run or none
+                    new File(out, 'mutations.xml').delete()
+                }
+                // When PIT finds no mutant to make it ends well and writes no report at all (it
+                // leaves before its listeners start). The task only gets here when PIT ended
+                // well, so a report that is missing is one with no mutant in it.
+                doLast {
+                    def report = new File(out, 'mutations.xml')
+                    if (!report.exists()) {
+                        report.setText('<?xml version="1.0" encoding="UTF-8"?>\n<mutations>\n</mutations>\n', 'UTF-8')
+                    }
+                }
+            }
+        }
+    }
+}

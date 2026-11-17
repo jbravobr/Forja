@@ -90,12 +90,6 @@ def test_maven_filters_by_class_and_method_with_the_nested_dollar() -> None:
     assert selection.maven_filter(ids) == "com.acme.CalcTest#soma,com.acme.CalcTest$Nested#subtrai"
 
 
-def test_gradle_takes_each_id_as_it_is() -> None:
-    assert selection.gradle_filter(("com.acme.CalcTest$Nested.soma",)) == (
-        "com.acme.CalcTest$Nested.soma",
-    )
-
-
 def test_the_order_is_the_order_of_the_ids_by_class_and_by_method() -> None:
     order = selection.order_arguments(
         ("com.acme.B.x", "com.acme.A.y", "com.acme.B.z", "com.acme.A.y")
@@ -212,67 +206,20 @@ def test_a_failed_filtered_case_is_read_as_its_method_id(tmp_path: Path) -> None
 # -- Gradle -------------------------------------------------------------------------------------
 
 
-def test_a_gradle_filter_gives_each_id_its_tests_flag_and_the_stop_and_the_probe(
-    tmp_path: Path,
-) -> None:
-    plan = gradle_plan(
-        gradle_project(tmp_path),
-        Operation.TEST,
-        tests=("com.acme.CalcTest.soma", "com.acme.CalcTest$Nested.subtrai"),
-        rerun=True,
-    )
-    assert isinstance(plan, CommandPlan)
-    argv = plan.argv
-    assert argv[argv.index("cleanTest") :] == (
-        "cleanTest",
-        "test",
-        "--tests",
-        "com.acme.CalcTest.soma",
-        "--tests",
-        "com.acme.CalcTest$Nested.subtrai",
-    )
-    assert f"-Dforja.probe={probe.SOURCES}" in argv
-    assert "-Dforja.ordem=com.acme.CalcTest,com.acme.CalcTest$Nested" in argv
+def test_a_gradle_build_is_asked_for_no_tests_by_id_no_stop_and_no_lines(tmp_path: Path) -> None:
+    """Only an engine that ran the mutants ever asked for them, and the mutants of a project
+    Gradle builds are PIT's, which chooses the tests of each mutant itself."""
+    project = gradle_project(tmp_path)
 
+    whole = gradle_plan(project, Operation.TEST, rerun=True)
+    chosen = gradle_plan(project, Operation.TEST, tests=("com.acme.CalcTest.soma",), rerun=True)
+    lines = gradle_plan(project, Operation.TEST_LINES)
 
-def test_a_whole_gradle_rerun_only_stops_at_the_first_failure(tmp_path: Path) -> None:
-    plan = gradle_plan(gradle_project(tmp_path), Operation.TEST, rerun=True)
-    assert isinstance(plan, CommandPlan)
-    assert plan.argv[-2:] == ("cleanTest", "test")
-    assert "-Dforja.parada=1" in plan.argv
-    assert any(part.startswith("-Dforja.probe=") for part in plan.argv)
-
-
-def test_a_gradle_build_that_does_not_run_the_junit_platform_gets_none_of_the_probe(
-    tmp_path: Path,
-) -> None:
-    (tmp_path / "build.gradle").write_text("plugins { id 'java' }\n", encoding="utf-8")
-
-    whole = gradle_plan(tmp_path, Operation.TEST, rerun=True)
-    chosen = gradle_plan(tmp_path, Operation.TEST, tests=("com.acme.CalcTest.soma",), rerun=True)
-    lines = gradle_plan(tmp_path, Operation.TEST_LINES)
-
-    # the tests run as they always did: the probe is JUnit 5's and would not compile there
     assert isinstance(whole, CommandPlan)
-    assert whole == gradle_plan(tmp_path, Operation.TEST)
-    assert not any("forja" in part for part in whole.argv)
-    refusal = "the build does not run the JUnit Platform"
-    assert chosen == NotSupported("test", refusal)
-    assert lines == NotSupported("test_lines", refusal)
-
-
-def test_the_gradle_test_lines_run_the_reader_task_after_the_tests(tmp_path: Path) -> None:
-    plan = gradle_plan(gradle_project(tmp_path), Operation.TEST_LINES)
-    assert isinstance(plan, CommandPlan)
-    assert plan.argv[-3:] == ("cleanTest", "test", "forjaTestLines")
-    assert "-Dforja.execdir=.forja-test-lines/exec" in plan.argv
-
-
-def test_gradle_ids_that_do_not_fit_one_command_line_are_not_offered(tmp_path: Path) -> None:
-    many = tuple(f"com.acme.Class{i}.method{'x' * 60}" for i in range(400))
-    assert isinstance(
-        gradle_plan(gradle_project(tmp_path), Operation.TEST, tests=many), NotSupported
-    )
+    assert whole == gradle_plan(project, Operation.TEST)
+    assert whole.argv == ("g", "--console", "plain", "cleanTest", "test")
+    assert chosen == NotSupported("test", "filtering the tests is not offered")
+    assert isinstance(lines, NotSupported)
 
 
 def test_the_probe_is_compiled_where_the_constructor_says_not_in_a_shared_directory(

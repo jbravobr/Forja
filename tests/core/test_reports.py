@@ -153,14 +153,15 @@ def test_a_mutant_needs_its_change_text_and_a_valid_place() -> None:
 
 
 def test_every_format_is_of_coverage_of_the_tests_of_each_line_or_of_mutation() -> None:
-    others = {ReportFormat.TEST_LINES_JSON, ReportFormat.MUTATION_ELEMENTS_JSON}
+    mutation = {ReportFormat.MUTATION_ELEMENTS_JSON, ReportFormat.PIT_XML}
+    others = {ReportFormat.TEST_LINES_JSON} | mutation
     assert set(ReportFormat) - others == COVERAGE_FORMATS
     assert formats_of(Operation.COVERAGE) == COVERAGE_FORMATS
     # the tests of each line: the file that says it, or a coverage report for each test
     assert formats_of(Operation.TEST_LINES) == COVERAGE_FORMATS | {ReportFormat.TEST_LINES_JSON}
     assert formats_of(Operation.TEST_LINES) == TEST_LINES_FORMATS
     # the mutants a tool of the language ran
-    assert formats_of(Operation.MUTATION) == {ReportFormat.MUTATION_ELEMENTS_JSON}
+    assert formats_of(Operation.MUTATION) == mutation
     assert formats_of(Operation.TEST) == frozenset()
 
 

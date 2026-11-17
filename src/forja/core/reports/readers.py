@@ -13,7 +13,7 @@ from forja.core.reports.coverage_readers import (
 )
 from forja.core.reports.formats import ReportFormat
 from forja.core.reports.models import CoverageReport, ToolMutant
-from forja.core.reports.mutation_readers import read_mutation_elements_json
+from forja.core.reports.mutation_readers import read_mutation_elements_json, read_pit_xml
 from forja.core.reports.reading import MAX_REPORT_CHARS, ReportError
 from forja.core.reports.test_lines import LineTests, read_index, read_test_lines_json, tests_by_line
 
@@ -57,6 +57,7 @@ def read_coverage(
 
 _MUTATION: dict[ReportFormat, Callable[[str, Path, Sequence[str]], tuple[ToolMutant, ...]]] = {
     ReportFormat.MUTATION_ELEMENTS_JSON: read_mutation_elements_json,
+    ReportFormat.PIT_XML: read_pit_xml,
 }
 
 

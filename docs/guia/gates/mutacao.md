@@ -43,7 +43,7 @@ nota = mortos / (mortos + sobreviventes)
 
 Um mutante que estoura o tempo conta como morto, desde que a máquina não seja a causa (veja "Quando roda"). Um mutante em linha que nenhum teste executa não roda e fica fora da nota; num comando que ocupa várias linhas, basta que o relatório de cobertura marque a linha do mutante ou a linha onde o comando começa. Se nenhum mutante rodou, não há nota e o gate passa. Uma nota abaixo de `min_score` reprova.
 
-Em Go não há nota. O gate segue o método que o Google descreve: um mutante por linha da mudança, nenhum em código árido, e cada mutante vivo é um achado (veja "Go: o método do Google"). Em JavaScript e TypeScript vale o mesmo método, e quem faz e roda os mutantes é o StrykerJS (veja "JavaScript e TypeScript: o StrykerJS"). As outras pilhas passam a esse método quando a mutação delas for feita pela ferramenta de cada uma; até lá valem a nota e as regras desta página.
+Em Go não há nota. O gate segue o método que o Google descreve: um mutante por linha da mudança, nenhum em código árido, e cada mutante vivo é um achado (veja "Go: o método do Google"). Em JavaScript e TypeScript vale o mesmo método, e quem faz e roda os mutantes é o StrykerJS (veja "JavaScript e TypeScript: o StrykerJS"). Num projeto Java que o Gradle constrói também, com o PIT (veja "Java com Gradle: o PIT"). As outras pilhas (Python, Java com Maven e C#) passam a esse método quando a mutação delas for feita pela ferramenta de cada uma; até lá valem a nota e as regras desta página.
 
 ### Que alterações a Forja faz
 
@@ -105,10 +105,10 @@ Como a Forja sabe os testes de cada linha, em cada pilha:
 | --- | --- | --- | --- | --- |
 | Python (pytest) | do próprio relatório de cobertura (coverage.py, um contexto por teste); sem execução a mais | o caso | a pedida | `-x` |
 | Go | de uma execução própria: um binário de teste por pacote e uma chamada por teste | a função de teste ou o subteste | os pacotes na ordem pedida; dentro do pacote, a ordem de declaração | `-failfast` |
-| Java (Maven e Gradle, JUnit 5) | de uma execução própria, com o JaCoCo e um ouvinte do JUnit que a Forja põe na execução | o método (um caso de teste parametrizado não é escolhível) | classes e métodos na ordem pedida | uma extensão do JUnit que a Forja põe na execução |
+| Java (Maven, JUnit 5) | de uma execução própria, com o JaCoCo e um ouvinte do JUnit que a Forja põe na execução | o método (um caso de teste parametrizado não é escolhível) | classes e métodos na ordem pedida | uma extensão do JUnit que a Forja põe na execução |
 | C# (xUnit) | de uma execução própria com o `dotnet-coverage`, um instantâneo por teste | o caso | a pedida dentro da classe | `stopOnFail` do xUnit |
 
-JavaScript e TypeScript não estão na tabela: os mutantes deles são do StrykerJS, que escolhe os testes de cada mutante sozinho, e a chave `line_tests` não muda nada ali.
+JavaScript e TypeScript não estão na tabela: os mutantes deles são do StrykerJS, que escolhe os testes de cada mutante sozinho, e a chave `line_tests` não muda nada ali. Num projeto Java que o Gradle constrói vale o mesmo, com o PIT: a linha de Java da tabela é a do projeto de Maven.
 
 Nada do projeto é alterado. O que a Forja acrescenta entra pela linha de comando, por variável de ambiente ou por arquivo dela, fora do projeto. O que a execução própria grava fica em `.forja-test-lines/`, na pasta do projeto, e é apagado depois de lido.
 
@@ -134,7 +134,7 @@ O comando de testes dos mutantes é o do adaptador da linguagem. Em projeto Mave
 
 ### Mutação incremental
 
-Esta seção vale para Python, Java e C#. Em Go, em JavaScript e em TypeScript só entram as linhas da mudança (veja "Go: o método do Google").
+Esta seção vale para Python, Java com Maven e C#. Em Go, em JavaScript, em TypeScript e em Java com Gradle só entram as linhas da mudança (veja "Go: o método do Google").
 
 A Forja não muta o projeto todo, só o que a tentativa tocou. Entram:
 
@@ -303,15 +303,89 @@ As regras são por nome, sem resolver tipos nem importações, como em Go. O Str
 
 **Sem o StrykerJS.** Se ele não está instalado, o gate fica inconclusivo: nada mais roda os mutantes de um projeto de JavaScript ou TypeScript. `forja instalar` o instala quando o repositório tem JavaScript ou TypeScript. Um `stryker` que você tenha instalado por conta própria não é usado: a Forja roda a versão do manifesto dela, que tem os executores de Vitest e de Jest ao lado.
 
+### Java com Gradle: o PIT
+
+Num projeto Java que o Gradle constrói (um `build.gradle` ou `build.gradle.kts`, sem `pom.xml`), quem faz e roda os mutantes é o PIT 1.30.2. A Forja o instala na pasta dela (`forja instalar`): seis arquivos `.jar`, com o plugin dele para o JUnit 5. O projeto não precisa declarar o PIT, e nada é gravado nele: nem plugin, nem dependência, nem relatório. O projeto de Maven continua com a nota e as regras do começo desta página.
+
+O método e o veredito são os de Go: só as linhas da tentativa, nenhum achado em código árido, um por linha e sete por arquivo, sem nota, achado cobrado uma vez por tarefa e a resposta "não é útil".
+
+**Como roda.**
+
+1. A Forja mede a cobertura e aplica a regra da linha sem teste, como nas outras linguagens.
+2. A Forja faz uma cópia da cópia de trabalho da tentativa numa pasta temporária e roda nela o Gradle do projeto, com um script de inicialização dela (`-I`). O script acrescenta ao build a tarefa `forjaMutation`, que compila o projeto e os testes e inicia o PIT com o classpath de testes que o próprio build resolve.
+3. O PIT roda os testes uma vez sem mutante, anotando que testes executam cada linha, e depois roda cada mutante só com os testes da linha dele. Ele altera a classe compilada, em memória, sem compilar de novo.
+4. A Forja lê o relatório do PIT (`mutations.xml`) e apaga a cópia.
+
+Com o JUnit 5 (a JUnit Platform no classpath dos testes), o PIT roda com o plugin dele para o JUnit 5. Com o JUnit 4, roda sozinho, sem o plugin.
+
+**Quais mutantes rodam e quais aparecem.** O PIT altera a classe compilada e não aceita uma lista de linhas: a Forja diz a ele as classes dos arquivos que a tentativa mexeu, e ele roda todos os mutantes dessas classes. Dos mutantes vivos, a Forja fica com os das linhas da tentativa, tira os de código árido e mostra um por linha e sete por arquivo, pelo mesmo sorteio de Go. Numa classe grande, mexer em poucas linhas custa os mutantes da classe inteira.
+
+Conta como vivo o mutante com que todos os testes passaram (`SURVIVED`) e o mutante que nenhum teste executa (`NO_COVERAGE`).
+
+| Família | Mutadores do PIT | Exemplos |
+| --- | --- | --- |
+| AOR | `MATH` | `a + b` por `a - b`, `a * b` por `a / b`, `a % b` por `a * b`, `a & b` por `a \| b` |
+| ROR | `CONDITIONALS_BOUNDARY`, `NEGATE_CONDITIONALS`, `REMOVE_CONDITIONALS` | `a < b` por `a <= b`; `a == b` por `a != b`, `a < b` por `a >= b`; a condição por `true` e por `false` |
+| LCR | nenhum | veja abaixo |
+| UOI | `INCREMENTS`, `INVERT_NEGS`, `TRUE_RETURNS`, `FALSE_RETURNS` | `i++` por `i--`, `-a` por `a`; o valor booleano que um método devolve, por `true` e por `false` |
+| SBR | `VOID_METHOD_CALLS`, `NON_VOID_METHOD_CALLS` | o comando que é só uma chamada, removido: `fila.guardar(item);`, `lista.add(item);` |
+| nenhuma das cinco | `PRIMITIVE_RETURNS`, `EMPTY_RETURNS`, `NULL_RETURNS` | o valor que um método devolve, por `0`, por vazio (`""`, lista vazia, `Optional.empty()`) e por `null` |
+
+Os três mutadores da última linha não são de nenhuma família do Google. Estão ligados porque são do conjunto que o próprio PIT liga por padrão, e todo mutador padrão do PIT roda. No sorteio de um por linha eles contam com UOI, ao lado de `TRUE_RETURNS` e `FALSE_RETURNS`.
+
+Desligados: `INLINE_CONSTS` (constantes), `CONSTRUCTOR_CALLS` e os experimentais. Nenhum deles é do padrão do PIT.
+
+**O texto do achado.** O PIT diz a linha de cada mutante e nunca a coluna. A Forja procura na linha o código em que o mutador age. Com um só lugar possível, o achado mostra a alteração como o código ficaria: `a - b -> a + b`, `a > b -> a >= b`, `a > b -> false`, `delete lista.add(item);`. Com dois lugares na mesma linha (duas comparações num `if`), nada diz em qual deles foi, e o achado mostra o comando da linha e a frase do PIT: `if (a > b && b >= 0) { ... -> changed conditional boundary`. O mesmo vale para a condição sem comparação (`if (pronto)`) e para o valor devolvido: `return a > 0; -> replaced boolean return with true`, `return a - b; -> replaced int return with 0`.
+
+**O que o PIT não faz, diante do método.**
+
+- Não aceita linhas: roda a classe inteira dos arquivos mexidos.
+- Não tem mutador de conector lógico. Na classe compilada, `&&` e `\|\|` são saltos, um para cada condição; o que há é negar ou remover cada condição, que entra em ROR.
+- Na remoção de comando, só tira chamada de método. Uma atribuição, um `x++` e um `if` inteiro não saem. A chamada que está dentro de uma expressão (`int n = lista.size() + 1`) tem o valor trocado por zero ou `null`, o que não é remoção de comando: esse mutante roda e não aparece.
+- Só a classe que tem o nome do arquivo, e as que estão escritas dentro dela, são mutadas. Uma segunda classe de primeiro nível no mesmo arquivo fica de fora.
+- O limite de tempo de cada mutante é do PIT: 1,25 vez o tempo que os testes dele levam sem mutante, mais 4 segundos. O mutante que estoura conta como morto. A conferência de máquina ocupada, que a Forja faz onde roda os mutantes, não existe aqui.
+- O PIT evita fazer mutante em inicializador estático: esse código roda uma vez só por processo, e o mutante não teria efeito.
+
+**Código árido.** As regras são as do artigo, na forma de Java. Um mutante vivo em código árido não vira achado.
+
+| Árido em Java | Exemplo |
+| --- | --- |
+| linha de log: chamada a uma variável ou campo de nome `log` ou `logger`, em qualquer caixa, quando o nome do que é chamado começa por `log`, `trace`, `debug`, `info`, `warn`, `error`, `fatal`, `fine`, `config` ou `severe` | `LOG.info("soma " + (a + b))`, `this.logger.debug(...)`, `log.warning(...)` |
+| saída padrão: qualquer chamada a `System.out` e a `System.err` | `System.out.println(a + b)` |
+| `assert` | `assert a > b;` |
+| tempo: `Thread.sleep` e o `sleep` de `TimeUnit` | `Thread.sleep(espera * 2)`, `TimeUnit.SECONDS.sleep(n)` |
+| reserva de memória: os argumentos de `new` de `ArrayList`, `ArrayDeque`, `HashMap`, `HashSet`, `LinkedHashMap`, `LinkedHashSet`, `PriorityQueue`, `StringBuilder`, `StringBuffer` e `Vector` | `new ArrayList<>(n + 1)` |
+| texto de erro: os argumentos de `new` de uma classe cujo nome termina em `Exception` ou `Error` | `throw new IllegalStateException("fora: " + (a - b))` |
+| métodos de `Object` que costumam ser gerados | o corpo de `equals`, `hashCode`, `toString` e `clone` |
+| módulo do Guice | o corpo de `configure` numa classe que estende `AbstractModule` ou `PrivateModule` |
+| consulta a cache | `if (cache.containsKey(k)) { return cache.get(k); }`, inteiro |
+| comando composto só com código árido | um `if`, laço, `switch`, `case`, `try`, `catch`, `finally` ou `synchronized` cujo corpo só tem código árido é árido inteiro, com a condição; vale para o corpo vazio. O `break` que fecha um `case` não conta |
+
+Uma alteração fica de fora mesmo em código que não é árido: comparar `size()`, `length()` ou `.length` com `0` nunca vira uma comparação sempre verdadeira ou nunca verdadeira (`xs.size() > 0` não vira `xs.size() >= 0`).
+
+O que não é árido:
+
+- outra chamada a algo de nome `log` (`log.append(...)`) e um método `log` de outra coisa (`razao.log(...)`);
+- `relogio.sleep(...)`: só o `sleep` de `Thread` e de `TimeUnit`;
+- a função escrita dentro de código árido: em `LOG.info(() -> "n " + (a + b))`, o `a + b` é código como outro qualquer;
+- a condição de um `if` cujo corpo faz alguma coisa além de registrar;
+- o `throw`: o texto do erro não muda, mas a condição que leva a ele continua mutada.
+
+As regras são por nome, sem resolver tipos nem importações, como em Go. O PIT também deixa de fazer mutante em linha que chama `java.util.logging`, Log4j, SLF4J ou Commons Logging, e a Forja pede a ele que pule `equals`, `hashCode`, `toString` e `clone`: isso só poupa tempo, porque o veredito sobre código árido é o das regras acima.
+
+**O veredito.** É o de Go, com os mesmos textos de achado. Para o mutante que nenhum teste executa, o texto é `change not noticed (uncovered): ...`. Não há nota, e `thresholds.java.min_score` não tem efeito num projeto de Gradle.
+
+**Sem o PIT.** Se ele não está instalado, o gate fica inconclusivo: nada mais roda os mutantes de um projeto Java de Gradle. `forja instalar` o instala quando o repositório tem Java. A Forja só usa o PIT que ela mesma instalou.
+
 ### Chaves
 
 | Chave | Tipo | Padrão | Efeito |
 | --- | --- | --- | --- |
 | `mode` | `blocking` ou `observation` | `observation` | `blocking` exige `promotion` |
 | `on_inconclusive` | `block` ou `premise` | `premise` | o que fazer quando a medição não pôde ser feita |
-| `thresholds.<linguagem>.min_score` | número maior que `0` e até `1` | `0.80`; `0.70` para `python` | nota mínima. Valor fora dessa faixa é ignorado e vale o padrão. Não vale para `go` nem para `typescript`, que não têm nota. |
-| `limits.workers` | inteiro maior que `0` | o número de processadores | quantos mutantes rodam em paralelo, no máximo. Cada trabalhador usa uma cópia do projeto, e nunca há mais trabalhadores que mutantes a rodar. Valor que não é inteiro positivo é ignorado. Com o StrykerJS, é o número de executores de teste dele; sem a chave, o StrykerJS decide (um a menos que o número de processadores, ou todos quando são até quatro). |
-| `limits.line_tests` | inteiro | `0` (desligado) | `1` ou mais liga "Os testes da linha primeiro". Não muda veredito, só o tempo. Sem efeito em JavaScript e TypeScript. |
+| `thresholds.<linguagem>.min_score` | número maior que `0` e até `1` | `0.80`; `0.70` para `python` | nota mínima. Valor fora dessa faixa é ignorado e vale o padrão. Não vale para `go`, para `typescript` nem para `java` num projeto de Gradle, que não têm nota. |
+| `limits.workers` | inteiro maior que `0` | o número de processadores | quantos mutantes rodam em paralelo, no máximo. Cada trabalhador usa uma cópia do projeto, e nunca há mais trabalhadores que mutantes a rodar. Valor que não é inteiro positivo é ignorado. Com o StrykerJS, é o número de executores de teste dele; sem a chave, o StrykerJS decide (um a menos que o número de processadores, ou todos quando são até quatro). Com o PIT, é o número de processos de teste dele (`--threads`), nunca mais que as linhas da tentativa. |
+| `limits.line_tests` | inteiro | `0` (desligado) | `1` ou mais liga "Os testes da linha primeiro". Não muda veredito, só o tempo. Sem efeito em JavaScript, em TypeScript e em Java com Gradle. |
 
 O padrão menor de Python existe porque a mutação nessa linguagem é mais lenta e mais frágil.
 
@@ -327,7 +401,7 @@ promotion = { date = 2030-01-31, reason = "a suíte do repositório já mata mai
 [checks.mutation.thresholds.python]
 min_score = 0.85
 
-# Nota mínima para Java, que não tem valor próprio por padrão (vale 0.80).
+# Nota mínima para Java num projeto de Maven, que não tem valor próprio por padrão (vale 0.80).
 [checks.mutation.thresholds.java]
 min_score = 0.75
 
@@ -346,11 +420,11 @@ Se a tentativa acrescenta uma linha com ponto de mutação que nenhum teste exec
 no test runs this new line; a test for it is needed before mutation
 ```
 
-Em observação, o achado só aparece no relatório. Em bloqueio, a tentativa volta ao agente com a lista de linhas. Em Go, em JavaScript e em TypeScript a regra é a mesma, e vale também para linha de código árido.
+Em observação, o achado só aparece no relatório. Em bloqueio, a tentativa volta ao agente com a lista de linhas. Em Go, em JavaScript, em TypeScript e em Java com Gradle a regra é a mesma, e vale também para linha de código árido.
 
 ### Quando a nota fica abaixo do limite
 
-Em Go, em JavaScript e em TypeScript não há nota; o que acontece com um mutante vivo está em "Go: o método do Google". Nas outras pilhas, o resultado é reprovado, com:
+Em Go, em JavaScript, em TypeScript e em Java com Gradle não há nota; o que acontece com um mutante vivo está em "Go: o método do Google". Nas outras pilhas, o resultado é reprovado, com:
 
 - um achado `the tests do not notice enough changes to the new code`, com a nota medida (duas casas) e o limite;
 - um achado por mutante sobrevivente, no formato `change not noticed (survived): <original> -> <mutante>`, com arquivo e linha.
@@ -371,6 +445,11 @@ A lista de sobreviventes diz ao agente que teste falta: cada linha é uma mudan�
 | o StrykerJS termina com erro (os testes falham sem mutante, por exemplo) | `mutation: stryker-js ended with <código>` |
 | o StrykerJS não termina em uma hora | `mutation: <programa> timed out`, com o `node` que o roda |
 | o relatório do StrykerJS não foi escrito ou não pôde ser lido | `mutation: the report of stryker-js cannot be read (<motivo>)` |
+| projeto Java de Gradle, e o PIT não está instalado | `mutation: pit cannot run (PIT is not installed (forja instalar))` |
+| projeto Java de Gradle, e um arquivo mexido não pôde ser lido ou tem um nome que não é o de uma classe | `mutation: pit cannot run (a file that cannot be read as the file of a class)` |
+| o Gradle ou o PIT termina com erro (o projeto não compila, os testes falham sem mutante) | `mutation: pit ended with <código>` |
+| o Gradle com o PIT não termina em uma hora | `mutation: <programa> timed out`, com o `gradle` que o roda |
+| o relatório do PIT não pôde ser lido | `mutation: the report of pit cannot be read (<motivo>)` |
 | a linguagem não tem cobertura disponível | não aplicável |
 
 Em `observation`, o inconclusivo só aparece no relatório. Em `blocking`, `on_inconclusive` decide entre bloquear a tarefa (`block`) e seguir declarando a lacuna (`premise`).
@@ -576,7 +655,7 @@ Detecta código duplicado novo nos arquivos de produção alterados. Chaves: `li
 | Quero | Configuração |
 | --- | --- |
 | mutação bloqueando | `[checks.mutation]` com `mode = "blocking"` e `promotion` |
-| nota de mutação diferente em uma linguagem (não em Go) | `[checks.mutation.thresholds.<linguagem>]` com `min_score` |
+| nota de mutação diferente em uma linguagem (Python, Java com Maven, C#) | `[checks.mutation.thresholds.<linguagem>]` com `min_score` |
 | menos processos de mutação em paralelo | `[checks.mutation.limits]` com `workers` |
 | limite de complexidade por linguagem | `[checks.complexity.thresholds.<linguagem>]` com `max_ccn` |
 | complexidade só reportando | `[checks.complexity]` com `mode = "observation"` |

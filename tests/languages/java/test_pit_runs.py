@@ -1,0 +1,213 @@
+"""Mutation of a Java project Gradle builds, for real: PIT makes and runs the mutants, started
+from the build, and the gate judges the ones of the lines of the attempt by the method.
+
+Needs a JDK, Gradle and the PIT the Forja installs on the PATH (and, the first time, the network
+for what the build resolves); the tests are skipped without them.
+"""
+
+import asyncio
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+from forja.checks.changes import read_changes
+from forja.checks.mutation import MutationCheck
+from forja.checks.tooling import Tools
+from forja.core.events import EventLog
+from forja.core.gates import GateInput
+from forja.core.gates.models import Approved, FindingKind, GateResult, Rejected
+from forja.core.states import ExecutionState, Level
+from forja.languages.java import JavaAdapter
+from forja.languages.java.adapter import JAVA_ENVIRONMENT
+from forja.languages.java.pit import find_pit
+from tests.checks.support import RUN, sinks
+from tests.core.events.support import FakeClock
+from tests.core.idempotency.conftest import Repo
+
+PIT = find_pit()
+pytestmark = [
+    pytest.mark.slow,
+    pytest.mark.skipif(
+        shutil.which("gradle") is None or shutil.which("java") is None or PIT is None,
+        reason="a JDK, Gradle and the PIT of the Forja are not installed",
+    ),
+]
+
+JUNIT5 = """plugins { id 'java' }
+java { sourceCompatibility = JavaVersion.VERSION_17 }
+repositories { mavenCentral() }
+dependencies {
+  testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+  testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+test { useJUnitPlatform() }
+"""
+JUNIT4 = """plugins { id 'java' }
+java { sourceCompatibility = JavaVersion.VERSION_17 }
+repositories { mavenCentral() }
+dependencies { testImplementation 'junit:junit:4.13.2' }
+"""
+PRODUCTION = "src/main/java/com/acme/Calc.java"
+TESTS = "src/test/java/com/acme/CalcTest.java"
+HEAD = (
+    "package com.acme;\n\nimport java.util.ArrayList;\nimport java.util.List;\n"
+    "import java.util.logging.Logger;\n\npublic final class Calc {\n"
+    '  private static final Logger LOG = Logger.getLogger("calc");\n'
+    "  private final List<Integer> seen = new ArrayList<>();\n\n"
+    "  public static int add(int a, int b) {\n    return a + b;\n  }\n"
+)
+CALC = HEAD + "}\n"
+SUB_LINE = 16
+WITH_SUB = HEAD + "\n  public static int sub(int a, int b) {\n    return a - b;\n  }\n}\n"
+# a line of log, a call that is a statement of its own, and a value the mutators leave alone
+WITH_KEEP = HEAD + (
+    "\n  public int keep(int a, int b) {\n"
+    '    LOG.info("keep " + (a + b));\n'
+    "    seen.add(a);\n"
+    "    return seen.size();\n  }\n}\n"
+)
+JUPITER = (
+    "package com.acme;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\n"
+    "import org.junit.jupiter.api.Test;\n\nclass CalcTest {\n"
+    "  @Test\n  void adds() {\n    assertEquals(5, Calc.add(2, 3));\n  }\n"
+)
+VINTAGE = (
+    "package com.acme;\n\nimport static org.junit.Assert.assertEquals;\n\n"
+    "import org.junit.Test;\n\npublic class CalcTest {\n"
+    "  @Test\n  public void adds() {\n    assertEquals(5, Calc.add(2, 3));\n  }\n"
+)
+
+
+def write(root: Path, name: str, text: str) -> None:
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def judge(
+    repo: Repo,
+    tmp_path: Path,
+    change: dict[str, str],
+    *,
+    build: str = JUNIT5,
+    tests: str = JUPITER,
+) -> GateResult:
+    """Commit the project, then write ``change`` over it and judge the files it has."""
+    base = {
+        "build.gradle": build,
+        "settings.gradle": "rootProject.name = 'calc'\n",
+        ".gitignore": "build/\n.gradle/\n",
+        PRODUCTION: CALC,
+        TESTS: tests + "}\n",
+    }
+    for name, text in base.items():
+        write(repo.path, name, text)
+    repo.sh("add", "-A")
+    repo.sh("commit", "-m", "project")
+    for name, text in change.items():
+        write(repo.path, name, text)
+
+    log = EventLog.open(tmp_path / "events.jsonl", RUN, clock=FakeClock())
+    log.append_transition(Level.EXECUTION, RUN, None, ExecutionState.PREPARING)
+    wanted = {name.upper() for name in JAVA_ENVIRONMENT} | {"TEMP", "TMP", "SYSTEMROOT", "PATHEXT"}
+    host_env = {**repo.env, **{k: v for k, v in os.environ.items() if k.upper() in wanted}}
+    tools = Tools(
+        sinks=sinks,
+        log=log,
+        level=Level.ATTEMPT,
+        target="a",
+        logs=tmp_path / "tool-logs",
+        host_env=host_env,
+    )
+    changes = asyncio.run(read_changes(repo.git.at(repo.path)))
+    adapter = JavaAdapter(pit=PIT)
+    adapter.detect(repo.path)
+    production = tuple(name for name in change if "/main/" in name)
+    check = MutationCheck(
+        tools, adapter, repo.path, changes, production, host_env, language="java", seed="run"
+    )
+    data = GateInput(Path("."), "c" * 40, "t", "s", "a", values={})
+    return asyncio.run(check.evaluate(data))
+
+
+def findings(result: GateResult) -> list[tuple[str, str]]:
+    assert isinstance(result, Rejected), result
+    assert {f.kind for f in result.findings} == {FindingKind.LIVE_MUTANT}
+    return sorted((f.target, f.message) for f in result.findings)
+
+
+def test_a_new_method_the_tests_check_is_approved_and_the_project_is_left_as_it_was(
+    repo: Repo, tmp_path: Path
+) -> None:
+    checks = (
+        JUPITER + "\n  @Test\n  void subtracts() {\n    assertEquals(2, Calc.sub(3, 1));\n  }\n}\n"
+    )
+
+    result = judge(repo, tmp_path, {PRODUCTION: WITH_SUB, TESTS: checks})
+
+    assert isinstance(result, Approved)
+    # PIT ran in a copy: neither its report nor anything else of it is in the worktree
+    assert not (repo.path / ".forja-mutation").exists()
+    changed = repo.sh("status", "--porcelain").split()
+    assert sorted(name for name in changed if "/" in name) == [PRODUCTION, TESTS]
+
+
+def test_a_test_that_only_calls_is_rejected_with_the_change_no_test_noticed(
+    repo: Repo, tmp_path: Path
+) -> None:
+    calls = JUPITER + "\n  @Test\n  void subtracts() {\n    Calc.sub(3, 1);\n  }\n}\n"
+
+    result = judge(repo, tmp_path, {PRODUCTION: WITH_SUB, TESTS: calls})
+
+    only_on_the_subtraction(result)
+
+
+def only_on_the_subtraction(result: GateResult) -> None:
+    """One finding, on the line of ``return a - b;``. Two mutants live there, the sign changed
+    and the value returned made zero, and the line shows one of them."""
+    ((target, message),) = findings(result)
+    assert target == f"{PRODUCTION}:{SUB_LINE}"
+    assert message in {
+        "change not noticed (survived): a - b -> a + b",
+        "change not noticed (survived): return a - b; -> replaced int return with 0",
+    }
+
+
+def test_a_statement_taken_out_and_a_value_returned_are_found_and_a_line_of_log_is_not(
+    repo: Repo, tmp_path: Path
+) -> None:
+    calls = JUPITER + "\n  @Test\n  void keeps() {\n    new Calc().keep(1, 2);\n  }\n}\n"
+
+    result = judge(repo, tmp_path, {PRODUCTION: WITH_KEEP, TESTS: calls})
+
+    assert findings(result) == [
+        (f"{PRODUCTION}:{SUB_LINE + 1}", "change not noticed (survived): delete seen.add(a);"),
+        (
+            f"{PRODUCTION}:{SUB_LINE + 2}",
+            "change not noticed (survived): return seen.size(); -> replaced int return with 0",
+        ),
+    ]
+
+
+def test_a_class_pit_makes_no_mutant_of_is_approved(repo: Repo, tmp_path: Path) -> None:
+    names = "package com.acme;\n\npublic final class Names {\n  private String last;\n\n"
+    names += "  public void keep(String name) {\n    this.last = name;\n  }\n}\n"
+    uses = JUPITER + '\n  @Test\n  void names() {\n    new Names().keep("calc");\n  }\n}\n'
+
+    result = judge(repo, tmp_path, {"src/main/java/com/acme/Names.java": names, TESTS: uses})
+
+    assert isinstance(result, Approved)
+
+
+def test_a_project_of_junit_4_is_mutated_without_the_plugin_for_junit_5(
+    repo: Repo, tmp_path: Path
+) -> None:
+    calls = VINTAGE + "\n  @Test\n  public void subtracts() {\n    Calc.sub(3, 1);\n  }\n}\n"
+
+    result = judge(
+        repo, tmp_path, {PRODUCTION: WITH_SUB, TESTS: calls}, build=JUNIT4, tests=VINTAGE
+    )
+
+    only_on_the_subtraction(result)

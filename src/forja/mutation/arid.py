@@ -526,5 +526,219 @@ class ScriptRules:
         return False
 
 
+# -- Java ----------------------------------------------------------------------------------------
+
+# what has a body, or more than one: an ``if``, a loop, a ``try``, a ``synchronized``
+JAVA_COMPOUNDS = frozenset(
+    {
+        "if_statement",
+        "for_statement",
+        "enhanced_for_statement",
+        "while_statement",
+        "do_statement",
+        "try_statement",
+        "try_with_resources_statement",
+        "synchronized_statement",
+    }
+)
+JAVA_COMMENTS = frozenset({"line_comment", "block_comment"})
+# a variable or a field named after the log it writes to (``log``, ``LOG``, ``this.logger``), and
+# what writes a line of it, by how its name starts: the levels of SLF4J and of Log4j (``warn``,
+# ``fatal``) and the ones of ``java.util.logging`` (``warning``, ``finest``, ``severe``). As in
+# Go, the name of the method alone says nothing: ``ledger.log(...)`` may be what the code is for
+JAVA_LOGGERS = frozenset({"log", "logger"})
+JAVA_LOG_LINES = (
+    "log",
+    "trace",
+    "debug",
+    "info",
+    "warn",
+    "error",
+    "fatal",
+    "fine",
+    "config",
+    "severe",
+)
+JAVA_OUTPUTS = frozenset({"System.out", "System.err"})  # what ``print`` is in Python
+# who makes an error out of a text, by how the name of its class ends
+JAVA_ERRORS = ("Exception", "Error")
+# what is made with room for so many: the number says how much memory, not what is done
+JAVA_SIZED = frozenset(
+    {
+        "ArrayList",
+        "ArrayDeque",
+        "HashMap",
+        "HashSet",
+        "LinkedHashMap",
+        "LinkedHashSet",
+        "PriorityQueue",
+        "StringBuilder",
+        "StringBuffer",
+        "Vector",
+    }
+)
+# the methods of ``java.lang.Object`` the appendix names, which are usually generated
+JAVA_OBJECT_METHODS = frozenset({"equals", "hashCode", "clone", "toString"})
+JAVA_GUICE_MODULES = frozenset({"AbstractModule", "PrivateModule"})
+JAVA_LENGTHS = frozenset({"size", "length"})  # never below zero, as ``len`` in Go
+JAVA_BOUNDARIES = frozenset({"lambda_expression", "class_body"})
+_JAVA_BODIES = ("consequence", "alternative", "body")
+
+
+def _java_callee(call: Node) -> tuple[str, str]:
+    """Who is called, as ``(owner, name)``: ``("LOG", "info")``, ``("this.logger", "debug")``,
+    ``("System.out", "println")``, ``("", "record")``. The owner is the whole text the method is
+    called on. Empty names for what is no call."""
+    if call.type != "method_invocation":
+        return "", ""
+    return _text(_child(call, "object")), _text(_child(call, "name"))
+
+
+def _java_arid_call(owner: str, name: str) -> bool:
+    """A call nothing a unit test looks at depends on: a line of a log, what is written to the
+    standard output, a sleep."""
+    last = owner.rpartition(".")[2]
+    if last.lower() in JAVA_LOGGERS:
+        return name.lower().startswith(JAVA_LOG_LINES)
+    if owner in JAVA_OUTPUTS:
+        return True
+    return name == "sleep" and (owner == "Thread" or "TimeUnit" in owner.split("."))
+
+
+def _java_type_name(node: Node | None) -> str:
+    """The name of the class an object is made of, without its package and its type arguments."""
+    return _text(node).partition("<")[0].rpartition(".")[2].strip()
+
+
+def _java_statements(node: Node | None) -> list[Node]:
+    """What a body holds: the statements of a block, comments left out, or the one statement of
+    a body with no braces; none for no body."""
+    if node is None:
+        return []
+    if node.type != "block":
+        return [node]
+    return [child for child in node.named_children if child.type not in JAVA_COMMENTS]
+
+
+def _java_cache_lookup(node: Node) -> bool:
+    """``if (cache.containsKey(key)) return cache.get(key);``: the lookup of a cache, in the form
+    Java gives the one the appendix shows for Go. Without it the program computes the value again
+    and answers the same."""
+    if _child(node, "alternative") is not None:
+        return False
+    body = _java_statements(_child(node, "consequence"))
+    if [statement.type for statement in body] != ["return_statement"]:
+        return False
+    returned = body[0].named_children
+    asked = _named(node, "condition")
+    if len(returned) != 1 or not asked:
+        return False
+    owner, name = _java_callee(asked[0])
+    same_key = _text(_child(asked[0], "arguments")) == _text(_child(returned[0], "arguments"))
+    return (
+        name == "containsKey"
+        and owner != ""
+        and _java_callee(returned[0]) == (owner, "get")
+        and same_key
+    )
+
+
+def _java_generated(node: Node) -> bool:
+    """A method of ``java.lang.Object`` that is usually generated, or the ``configure`` of a Guice
+    module: the appendix leaves both alone."""
+    name = _text(_child(node, "name"))
+    if name in JAVA_OBJECT_METHODS:
+        return True
+    # the class around the body the method is in; only a class has what it extends
+    extended = _java_type_name(_child(_parent(_parent(node)), "superclass"))
+    return name == "configure" and extended.removeprefix("extends").strip() in JAVA_GUICE_MODULES
+
+
+def _parent(node: Node | None) -> Node | None:
+    return None if node is None else node.parent
+
+
+def _java_length(node: Node | None) -> bool:
+    """``xs.size()``, ``text.length()`` and ``array.length``: only a call has a name, and only
+    the access to a field has a field."""
+    name, field = _text(_child(node, "name")), _text(_child(node, "field"))
+    return name in JAVA_LENGTHS or field == "length"
+
+
+class JavaRules:
+    """The rules of Java: the general ones of the appendix in the form the language gives them,
+    the ones the appendix has for Java, and the ones it has for another language where Java has
+    the same thing (the ``assert`` and the ``print`` of Python, the length against zero of Go).
+    The ones on what is never taken out for the compiler error it would leave (a declaration, a
+    ``throw``, a ``catch``) need no rule: the tool that makes the mutants of Java takes none of
+    them out. Nor does it change ``<`` into ``!=``."""
+
+    def statement(self, node: Node) -> bool:
+        kind = node.type
+        if kind == "assert_statement":
+            return True
+        if kind == "method_declaration":
+            return _java_generated(node)
+        if kind == "if_statement":
+            return _java_cache_lookup(node)
+        if kind != "expression_statement":
+            return False
+        return _java_arid_call(*_java_callee(node.named_children[0]))
+
+    def expression(self, node: Node) -> bool:
+        if node.type == "method_invocation":
+            return _java_arid_call(*_java_callee(node))
+        if node.type != "object_creation_expression":
+            return False
+        made = _java_type_name(_child(node, "type"))
+        return made.endswith(JAVA_ERRORS) or made in JAVA_SIZED
+
+    def bodies(self, node: Node) -> list[Node] | None:
+        kind = node.type
+        if kind in JAVA_COMPOUNDS:
+            parts = [_child(node, field) for field in _JAVA_BODIES]
+            clauses = [
+                c for c in node.named_children if c.type in {"catch_clause", "finally_clause"}
+            ]
+            return [part for part in parts if part is not None] + clauses
+        if kind == "switch_expression":
+            return list(_named(node, "body"))
+        if kind in {"switch_block_statement_group", "switch_rule"}:
+            # the ``break`` that ends a case does nothing of its own: Go needs none
+            return [
+                child
+                for child in node.named_children
+                if child.type not in JAVA_COMMENTS | {"switch_label", "break_statement"}
+            ]
+        if kind == "catch_clause":
+            return _java_statements(_child(node, "body"))
+        if kind == "finally_clause":
+            return [child for child in node.named_children if child.type not in JAVA_COMMENTS]
+        if kind == "block":
+            return _java_statements(node)
+        return None
+
+    def boundary(self, node: Node) -> bool:
+        return node.type in JAVA_BOUNDARIES
+
+    def removal(self, node: Node) -> bool:
+        return False
+
+    def change(self, leaf: Node, mutant: str) -> bool:
+        """The length of anything is never below zero: a comparison of ``size()`` or ``length``
+        with ``0`` is not changed into one that is always true or never true, on either side."""
+        left, right = _child(leaf.parent, "left"), _child(leaf.parent, "right")
+        if _java_length(left) and _text(right) == "0":
+            return mutant in {"<", ">="}
+        if _text(left) == "0" and _java_length(right):
+            return mutant in {">", "<="}
+        return False
+
+
 _SCRIPT = ScriptRules()
-RULES: dict[str, Rules] = {"go": GoRules(), "javascript": _SCRIPT, "typescript": _SCRIPT}
+RULES: dict[str, Rules] = {
+    "go": GoRules(),
+    "javascript": _SCRIPT,
+    "typescript": _SCRIPT,
+    "java": JavaRules(),
+}

@@ -10,7 +10,7 @@ from forja.toolchain.load import load_manifest
 
 ALWAYS = ["gitleaks", "osv-scanner", "jscpd", "semgrep"]
 # the formatter and the linter of a Java project that declares none, whatever builds it
-JAVA_OWN = ["google-java-format", "pmd"]
+JAVA_OWN = ["google-java-format", "pmd", "pit"]
 
 
 @pytest.fixture

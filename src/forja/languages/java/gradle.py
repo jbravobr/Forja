@@ -5,6 +5,11 @@ goals do). A linter or the formatter runs only when the build file declares its 
 scripts are data next to this module (``init_scripts``): they make the linters not fail the build
 and make SpotBugs and JaCoCo write XML. Tasks are matched by name there because the plugin classes
 do not resolve in an init script.
+
+The mutants are PIT's (``forja.languages.java.pit``), which another init script starts as a task
+of the build. PIT chooses the tests of each mutant itself, so a Gradle build is never asked for
+the tests of a line, for some tests by their ids or to stop at the first test that fails: those
+were only ever asked for by an engine that ran the mutants.
 """
 
 import re
@@ -12,7 +17,6 @@ import sys
 from pathlib import Path
 
 from forja.core.adapters.executor import locate_in_path
-from forja.languages.java import probe, selection
 
 MANIFESTS = ("build.gradle", "build.gradle.kts")
 CONFIG_FILES = (
@@ -64,13 +68,6 @@ def linter_tasks(build: str) -> tuple[str, ...]:
     return tuple(task for plugin, task in tasks if re.search(rf"\b{re.escape(plugin)}\b", build))
 
 
-def runs_junit_platform(build: str) -> bool:
-    """Whether the build file turns the JUnit Platform on (``useJUnitPlatform()``), which a
-    Gradle build needs to run JUnit 5. One that turns it on somewhere else (a convention plugin)
-    is taken as not doing it: the tests then run as they always did."""
-    return "useJUnitPlatform" in build
-
-
 def declares_spotless(build: str) -> bool:
     return "com.diffplug.spotless" in build
 
@@ -79,49 +76,8 @@ def build_argv(gradle: tuple[str, ...]) -> tuple[str, ...]:
     return (*gradle, *_BASE, "compileJava", "compileTestJava")
 
 
-def test_argv(gradle: tuple[str, ...], *, stop: bool = False) -> tuple[str, ...]:
-    """``stop``: the probe's condition, which disables every test that starts after a failure
-    (Gradle's own fail-fast stops by class, not by test)."""
-    if stop:
-        return (*gradle, *_BASE, *_probe(), "-Dforja.parada=1", "cleanTest", "test")
+def test_argv(gradle: tuple[str, ...]) -> tuple[str, ...]:
     return (*gradle, *_BASE, "cleanTest", "test")
-
-
-def selected_argv(
-    gradle: tuple[str, ...], tests: tuple[str, ...], *, stop: bool
-) -> tuple[str, ...]:
-    """The tests by id, one ``--tests`` each, in the order given (the probe's orderers, injected
-    with the probe's init script)."""
-    filters = [part for test in selection.gradle_filter(tests) for part in ("--tests", test)]
-    return (
-        *gradle,
-        *_BASE,
-        *_probe(),
-        *selection.order_arguments(tests),
-        *(("-Dforja.parada=1",) if stop else ()),
-        "cleanTest",
-        "test",
-        *filters,
-    )
-
-
-def lines_argv(gradle: tuple[str, ...]) -> tuple[str, ...]:
-    """The tests of each line: the listener writes what each test ran, then the reader (a task of
-    the probe's init script) writes the file the core reads. A failing test stops the build before
-    the reader runs, so the run is not read."""
-    return (
-        *gradle,
-        *_BASE,
-        *_probe(),
-        f"-Dforja.execdir={probe.EXECUTIONS}",
-        "cleanTest",
-        "test",
-        "forjaTestLines",
-    )
-
-
-def _probe() -> tuple[str, ...]:
-    return (*_script("probe"), f"-Dforja.probe={probe.SOURCES}")
 
 
 def coverage_argv(gradle: tuple[str, ...]) -> tuple[str, ...]:
@@ -134,6 +90,22 @@ def coverage_argv(gradle: tuple[str, ...]) -> tuple[str, ...]:
         "cleanTest",
         "test",
         "jacocoTestReport",
+    )
+
+
+def mutation_argv(
+    gradle: tuple[str, ...], pit: Path, classes: tuple[str, ...], threads: int
+) -> tuple[str, ...]:
+    """PIT over ``classes``, as a task the init script adds to the build: the jars of ``pit`` are
+    its own classpath, and the classpath of the tests is the one the build resolves."""
+    return (
+        *gradle,
+        *_BASE,
+        *_script("mutation"),
+        f"-Dforja.pit={pit}",
+        f"-Dforja.pit.classes={','.join(classes)}",
+        f"-Dforja.pit.threads={threads}",
+        "forjaMutation",
     )
 
 

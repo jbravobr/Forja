@@ -25,7 +25,11 @@ Language = Literal["python", "java", "go", "csharp", "javascript", "typescript"]
 # with the packages it depends on, which are the ones a lock file shipped with the Forja names
 # (``npm/<tool>/package-lock.json``), each with its checksum; ``executable_path`` is the script,
 # inside the folder npm fills.
-ArtifactKind = Literal["zip", "tar.gz", "tar.xz", "wheel", "binary", "nupkg", "npm"]
+# ``jar``: the jar of a tool that ``java`` runs, as a Maven repository serves it. It is installed
+# with the jars it needs beside it, which are the ones a list shipped with the Forja names
+# (``jars/<tool>/jars.json``), each with its size and its checksum; ``executable_path`` is the
+# name the jar is saved under.
+ArtifactKind = Literal["zip", "tar.gz", "tar.xz", "wheel", "binary", "nupkg", "npm", "jar"]
 Algorithm = Literal["sha256", "sha512"]
 
 DIGEST_LENGTH: dict[Algorithm, int] = {"sha256": 64, "sha512": 128}
@@ -36,6 +40,7 @@ _SUFFIX: dict[str, str] = {
     "wheel": ".whl",
     "nupkg": ".nupkg",
     "npm": ".tgz",
+    "jar": ".jar",
 }
 _NAME = re.compile(r"^[a-z][a-z0-9-]*$")
 _SPDX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+() -]*$")
