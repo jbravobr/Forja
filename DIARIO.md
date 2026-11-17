@@ -55,7 +55,7 @@ Texto das entradas de origem, com a data de cada uma.
 - **Java:** antes de rodar testes, definir `JAVA_HOME` como `C:\Program Files\Eclipse Adoptium\jdk-21.0.13.9-hotspot` e pôr o `bin` dele na frente do `PATH`, só no comando. Sem isso os testes de Java falham.
 - **Comandos de verificação:** `uv run ruff check .`, `uv run mypy`, `uv run pytest -q -m "not slow" -n auto -p no:cacheprovider`, a mesma linha sem `-m "not slow"` e `uv run python scripts/mutate.py <arquivos>`. As tarefas da fila da mutação rodaram a suíte rápida com `-n 8`.
 - **`--reuse-coverage` do `scripts/mutate.py`** só vale enquanto nem os testes nem as linhas do arquivo-fonte mudaram desde a cobertura: com cobertura velha, um mutante pode ser dado como "linha sem teste" e não rodar.
-- **Checkout de verificação:** `%LOCALAPPDATA%\forja-verif` é um worktree do git, destacado, com ambiente próprio em Python 3.12 (`uv sync --python 3.12`). Serve para rodar a mutação sem travar a árvore principal: `git -C <caminho> checkout --detach <commit>` e rodar lá. Para removê-lo: `git worktree remove`. Em 16/11 estava em `c180ea5`.
+- **Checkout de verificação:** `%LOCALAPPDATA%\forja-verif` é um worktree do git, destacado, com ambiente próprio em Python 3.12 (`uv sync --python 3.12`). Serve para rodar a mutação sem travar a árvore principal: `git -C <caminho> checkout --detach <commit>` e rodar lá. Para removê-lo: `git worktree remove`. Desde a tarefa 5 da fila da mutação está em `c8e25a7`.
 - **WSL:** só tinha Python. Go, JDK 21, Maven, Gradle, Node e .NET estão em `~/forja-fase3/tools` (1,7 GB, sem `sudo`) e entram no PATH com `. ~/forja-fase3/env.sh`.
 - **Cuidados que custaram tempo:** não editar `src` nem `tests` enquanto a suíte roda na mesma árvore; gravar pela ferramenta de escrita todo texto com barra invertida ou muitas aspas, não por script embutido no shell; cortar a saída dos comandos (`tail`, `grep`) antes de ler.
 
@@ -115,15 +115,16 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 - Mutação do JavaScript sem `tsconfig.json`: `languages/typescript/parsers.py`, `cli/detect.py` e `cli/prepare.py`. `languages/typescript/adapter.py` rodou inteiro nas tarefas 3 e 4 da fila da mutação.
 - Mutação do que o pull request 1 mudou em `src`.
 - Mutações antigas, da lista de 14/11: os `parsers.py` de C# e Java, `cli/session.py`, `cli/detect.py`, `testing/workspace.py`, `testing/repo.py`, e `languages/java/adapter.py` depois de `17d06c6`. `core/adapters/common.py` e `checks/mutation.py`, da mesma lista, rodaram sem sobrevivente na fase 1 da leva de desempenho.
-- Mutação do formato e do lint próprios (entrada de 16/11): `languages/java/adapter.py` e `parsers.py`, `checks/layout.py`, `cli/doctor.py`, `cli/install.py` e `cli/session.py`. Os dois `own.py`, `toolchain/install.py` e `languages/typescript/adapter.py` rodaram.
+- Mutação do que a tarefa 5 da fila da mutação mudou e não rodou: `cli/install.py`, `cli/session.py`, `core/reports/formats.py`, `core/reports/readers.py`, `core/reports/models.py`, `toolchain/manifest.py` e `languages/java/selection.py`.
+- Um mutante vivo em `languages/java/adapter.py:215` (`_left_to_the_forja`, `False -> True`), do formato e do lint próprios; o arquivo rodou inteiro na tarefa 5.
+- Mutação do formato e do lint próprios (entrada de 16/11): `languages/java/parsers.py`, `checks/layout.py`, `cli/doctor.py`, `cli/install.py` e `cli/session.py`. Os dois `own.py`, `toolchain/install.py` e `languages/typescript/adapter.py` rodaram.
 - Os testes de C# com os testes por linha, numa máquina com o `dotnet-coverage`.
 - O efeito do defeito do Gradle (o projeto recebia uma instância do adaptador que não tinha visto o manifesto) nos gates de uma execução real, e um teste do pipeline que registre os adaptadores com fábrica, como a sessão faz.
 
 **Defeitos e limites conhecidos, sem correção**
 
-- O veredito instável do código antigo no Gradle: na medição da fase 4, o mutante de `Calc.java:59` sobreviveu numa rodada e contou como morto na outra. A causa não foi investigada.
 - `thresholds.javascript` é aceito, mas os gates que medem pelo adaptador leem `typescript`; num projeto de JavaScript o limite vale em `thresholds.typescript`.
-- Achados da revisão dos adaptadores na fase 4, que só valem com `line_tests` ligado: em Maven e Gradle de vários módulos a pasta dos dados por teste é relativa ao módulo, e pode ficar lixo fora da raiz; em C#, id com `\\` não casa no filtro, e o índice dos snapshots não foi provado com mais de um projeto de teste; a pasta raiz do cache do lançador de Java só é restringida quando é criada.
+- Achados da revisão dos adaptadores na fase 4, que só valem com `line_tests` ligado: em Maven de vários módulos a pasta dos dados por teste é relativa ao módulo, e pode ficar lixo fora da raiz; em C#, id com `\\` não casa no filtro, e o índice dos snapshots não foi provado com mais de um projeto de teste; a pasta raiz do cache do lançador de Java só é restringida quando é criada.
 - O `doctor` não lista o `dotnet-coverage`.
 - Limites do formato e do lint próprios (entrada de 16/11): um PMD 6 no `PATH` é tomado pelo da Forja e o lint fica inconclusivo; o `google-java-format` não formata o projeto inteiro quando a lista de arquivos não cabe na linha de comando e algum caminho tem espaço; o `tool_info` de Java ainda diz `spotless` e `checkstyle, pmd, spotbugs` para o projeto que não os declara.
 - O gate de escopo não procura teste pulado em TypeScript (`it.skip`), Java (`@Disabled`), C# (`Skip =`) e Python (`pytest.mark.skip`).
@@ -143,13 +144,14 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
   - `new_dependency` fica inconclusivo em Go (o registro não dá idade nem uso) e não tem downloads em Maven.
   - Os descartáveis do gate de escopo são os de Python e `node_modules`; `target/`, `bin/` e `obj/` não estão na lista (`checks/scope.py:44-65`).
   - O guia diz que as regras de mutação de C# são as do mutator; o mutator não tem C# (`mutation/sites.py:8-9`).
-  - Não há modelo de projeto com Gradle, nem teste de mutação de verdade com Gradle. O gate `e2e` só tem teste com ferramenta de verdade em Python.
+  - Não há modelo de projeto com Gradle. O gate `e2e` só tem teste com ferramenta de verdade em Python.
 
 **Linux, WSL e macOS**
 
 - `tests/mutation/test_mutate_script.py::test_each_line_gets_the_test_files_that_ran_it` falha no Linux desde `8b61fbe`: compara um caminho com barra invertida com um caminho com barra. Não é da leva de desempenho e não foi corrigido.
 - Na fase 4, o WSL tinha Python 3.10 e a Forja não importava lá; só o driver de Go rodou. A suíte inteira nunca rodou no Linux.
 - macOS nunca foi provado: não há máquina.
+- O PIT e o StrykerJS da Forja não rodaram no Linux.
 - O `google-java-format`, o PMD, o Prettier e o ESLint da Forja não rodaram no Linux. O executável de Linux do `google-java-format` foi baixado e o hash conferido; não foi executado.
 
 **Pull request 1**
@@ -294,7 +296,7 @@ Com isso, mais duas decisões:
 | 8 | **Python: cosmic-ray.** O paralelismo e o limite de tempo são da Forja: uma sessão por cópia. | o mesmo |
 | 9 | **Fecho:** sai do motor tudo o que não é de Go, conferido no código; a suíte completa com `slow`; a mutação da própria Forja (`scripts/mutate.py`) passa ao cosmic-ray e ao método. | a leva pronta |
 
-**Andamento da fila em 16/11/2026:** tarefas 1 e 2 fechadas, com entrada abaixo. Tarefa 3 escrita e verificada, em `bc76b50`; o dono aceitou a perda dela no projeto pequeno. Tarefa 4 escrita e verificada, em `1115a43`: a entrada dela diz o que foi medido. A medição da tarefa 4 mostrou perda no projeto pequeno e ganho no gerado, como a da tarefa 3, e **o dono aceitou a perda em 16/11/2026: a fila segue, e a tarefa 5 é a próxima.** Tarefas 5 a 9 não começadas.
+**Andamento da fila em 16/11/2026:** tarefas 1 e 2 fechadas, com entrada abaixo. Tarefa 3 escrita e verificada, em `bc76b50`; o dono aceitou a perda dela no projeto pequeno. Tarefa 4 escrita e verificada, em `1115a43`: a entrada dela diz o que foi medido. A medição da tarefa 4 mostrou perda no projeto pequeno e ganho no gerado, como a da tarefa 3, e o dono aceitou a perda em 16/11/2026. Tarefa 5 escrita e verificada, em `4f1597f`: a medição dela mostrou ganho nos dois projetos, e **a tarefa 6 é a próxima.** Tarefas 6 a 9 não começadas.
 
 A ordem: a tarefa 1 põe o método e o contrato no núcleo e os prova com Go. Depois vêm as ferramentas, da pilha mais cara para a mais barata pelas medições que há (Jest 356 s, Gradle 101 a 126 s, C# 36 s, Python 9,5 s no projeto gerado da fase 4), com as duas pilhas da mesma ferramenta em seguida.
 
@@ -696,3 +698,142 @@ No worktree, um comando de cada vez.
 - **Modo automático:** o classificador recusou, na sessão do formato e do lint, executar um binário recém-baixado. Se a prova de uma ferramenta nova for recusada de novo, o caminho é o modo manual só para aquela parte. Nesta sessão nada foi recusado.
 - **As ferramentas da Forja estão instaladas** em `%LOCALAPPDATA%\forja\tools`. Os testes `slow` que as usam são pulados sem elas no `PATH`. Para rodá-los, pôr na frente do `PATH`, só no comando: `tools\google-java-format\2.0.0`, `tools\pmd\7.29.0\pmd-bin-7.29.0\bin`, `tools\prettier\3.10.1\node_modules\prettier\bin`, `tools\eslint\10.15.0\node_modules\eslint\bin` e `tools\stryker-js\10.1.1\node_modules\@stryker-mutator\core\bin`.
 - **Mudar a versão de uma ferramenta npm** é mudar o `package.json` em `src/forja/toolchain/npm/<nome>`, refazer as travas (`npm install --package-lock-only --ignore-scripts`) e pôr no manifesto o tamanho e o `dist.integrity` do pacote, em hexadecimal. Acrescentar um pacote ao `stryker-js` sem mudar a versão dele, como nesta tarefa, é só o `package.json` e as travas.
+
+## 16/11/2026 — tarefa 5 da fila da mutação: Java com Gradle pelo PIT
+
+Sessão nova, aberta no checkout principal e conduzida no worktree `.claude/worktrees/mutacao-nova-abordagem`, a partir de `c8e25a7`. Commit `4f1597f`, na branch `mutacao-nova-abordagem`, só na máquina, feito quando o dono pediu. Só projeto Java que o Gradle constrói mudou de comportamento. Java com Maven continua no motor da Forja, com a nota, até a tarefa 6. O contrato não mudou.
+
+O que mudou está no código e no guia: `docs/guia/gates/mutacao.md`, seção "Java com Gradle: o PIT", e `docs/guia/instalacao.md`. Esta entrada guarda o que eles não dizem.
+
+Orçamento declarado: 4 h, 8 núcleos na suíte rápida e 4 no `scripts/mutate.py`, cerca de 2 milhões de tokens. O tempo ficou dentro; os tokens não foram medidos.
+
+### A medição não mostrou perda
+
+Ganho nos dois projetos (tabela abaixo). Pela regra do plano a fila segue, e a tarefa 6 (Java com Maven, PIT) é a próxima.
+
+**Decisão do dono, em 16/11/2026: "O PIT é o melhor mutator para java existente, não vejo como ele poderia trazer menos qualidade. PIT inteiramente aceito."** Veio em resposta aos três pontos que levei: o PIT não tem mutador de conector lógico e só remove chamada de método; roda a classe inteira do arquivo mexido; e o SHA-256 dos dois jars da Apache Commons foi calculado aqui. Leitura minha: os três estão aceitos como limites do PIT, e nenhum deles volta a ser levado ao dono na tarefa 6. Perguntei se "inteiramente" incluía os três mutadores de retorno do padrão do PIT que eu tinha desligado.
+
+**Decisão do dono, em seguida: ligar.** `PRIMITIVE_RETURNS`, `EMPTY_RETURNS` e `NULL_RETURNS` estão ligados. Com isso todo mutador que o PIT liga por padrão roda. Eles não são de nenhuma das cinco famílias do Google, e o contrato dizia que o que a ferramenta tem a mais fica desligado: em Java o contrato cede à decisão do dono. No sorteio de um por linha contam com UOI. O resto da lista (decisões 6 a 8) continua para o dono vetar.
+
+### Decisões tomadas dentro da tarefa, para o dono vetar
+
+Como o PIT entra:
+
+1. **O PIT roda pela linha de comando dele, como uma tarefa que um script de inicialização da Forja acrescenta ao build** (`forjaMutation`, em `init_scripts/mutation.init.gradle`). Não usei o plugin de Gradle do PIT (`info.solidsoft.pitest`): ele é de terceiro e teria de ser baixado do portal de plugins a cada execução, sem checksum da Forja. O build só entra para compilar e para dizer o classpath dos testes.
+2. **O PIT que roda é só o que a Forja instala.** Um PIT do usuário não é procurado, como no StrykerJS.
+3. **Tipo novo no manifesto de ferramentas, `jar`,** para a ferramenta que são vários arquivos de um repositório Maven. O manifesto traz o `.jar` da linha de comando; os outros cinco estão numa lista que a Forja traz (`toolchain/jars/pit/jars.json`), cada um com tamanho e SHA-256. A Forja mesma baixa e confere cada um, sem Maven nem Gradle. A lista entra no marcador da instalação.
+4. **O SHA-256 dos dois jars da Apache Commons foi calculado aqui.** O Maven Central publica SHA-256 dos quatro jars do PIT, e conferi os quatro. Do `commons-text` e do `commons-lang3` publica só SHA-1: o SHA-256 da lista é o dos arquivos cujo SHA-1 conferiu com o de lá.
+5. **Licenças conferidas no GitHub,** como o dono pede para ferramenta nova: `hcoles/pitest`, `pitest/pitest-junit5-plugin`, `apache/commons-text` e `apache/commons-lang`, todas Apache-2.0.
+
+O que roda e o que conta:
+
+6. **Mutadores por família,** na tabela do guia. Ligados: `MATH`; `CONDITIONALS_BOUNDARY`, `NEGATE_CONDITIONALS` e `REMOVE_CONDITIONALS`; `INCREMENTS`, `INVERT_NEGS`, `TRUE_RETURNS` e `FALSE_RETURNS`; `VOID_METHOD_CALLS` e `NON_VOID_METHOD_CALLS`.
+7. **`NON_VOID_METHOD_CALLS` não é do grupo padrão do PIT, e entrou.** Sem ele uma linha como `lista.add(item);` não ganha mutante nenhum. Só conta quando a chamada é o comando inteiro; a chamada dentro de uma expressão roda e não aparece.
+8. **Os mutadores experimentais ficaram desligados.** Dois deles tirariam comando: `EXPERIMENTAL_MEMBER_VARIABLE` (a atribuição a um campo) e `REMOVE_INCREMENTS` (`i++`). Sem eles a remoção de comando em Java é só de chamada.
+9. **`TRUE_RETURNS` e `FALSE_RETURNS` contam como UOI** (o valor booleano trocado). `PRIMITIVE_RETURNS`, `EMPTY_RETURNS` e `NULL_RETURNS` eu tinha desligado, por não serem de nenhuma das cinco famílias; o dono mandou ligar (acima). `INLINE_CONSTS` continua desligado: não é do padrão do PIT.
+10. **Não há LCR em Java.** O PIT não tem mutador de conector lógico. Fica registrado como limite da linguagem.
+11. **O mutante que nenhum teste executa (`NO_COVERAGE`) conta como vivo,** como no StrykerJS. `NON_VIABLE`, `MEMORY_ERROR` e `RUN_ERROR` ficam fora: não são veredito dos testes.
+12. **O PIT recebe as classes dos arquivos mexidos, e não linhas.** A classe é a do nome do arquivo, com o pacote lido da declaração `package` do próprio arquivo, e as que estão escritas dentro dela. Uma segunda classe de primeiro nível no mesmo arquivo fica sem mutante.
+13. **Um arquivo cujo nome não é nome de classe deixa o gate inconclusivo.** O nome vai para uma linha de comando que passa pelo `gradle.bat`; só entra o que é identificador de Java.
+14. **Os testes são dados ao PIT pelo que há no topo das pastas de classes de teste** (`com.*`). Um `*` solto é trocado pelo `java.exe` do Windows pelos arquivos da pasta em que roda.
+15. **PIT que termina bem sem escrever relatório é "nenhum mutante".** O script escreve então um relatório vazio. Li no código do PIT: sem mutante ele sai antes de iniciar os ouvintes que escrevem o relatório.
+16. **O plugin do JUnit 5 só entra com a JUnit Platform no classpath dos testes.** Com JUnit 4 o PIT roda sozinho. Se o projeto não declara o `junit-platform-launcher`, o script o resolve na versão da plataforma do projeto; esse caminho não foi provado, porque o Gradle 9 já exige a declaração.
+17. **As threads do PIT são os `workers` da política,** nunca mais que as linhas da tentativa; sem a chave, uma por processador.
+18. **O PIT é a ferramenta de todo projeto de Gradle,** com JUnit 5 ou com JUnit 4.
+
+Como o achado é localizado, sem coluna:
+
+19. **O nó do mutante é procurado na linha, pelo que o mutador altera.** Com um lugar possível, o achado mostra a alteração como código (`a - b -> a + b`). Com mais de um, mostra o comando da linha e a frase do PIT: nada diz em qual deles foi, e o achado não adivinha. Sem nenhum lugar do tipo (a condição `if (pronto)`), vale o comando da linha.
+20. **Um mutante está em código árido quando todo lugar possível dele é árido.**
+
+A tabela de nó árido de Java (leituras das referências):
+
+21. **Log pelo nome,** como em Go e em JavaScript: variável ou campo `log` ou `logger`, em qualquer caixa, e o nome do método começando por um nível do SLF4J, do Log4j ou do `java.util.logging`. `fatal` entrou: em Java ele só registra, não encerra o programa.
+22. **`System.out` e `System.err` são o `print` de Python; o `assert` de Java é o `assert` de Python** (regra 7).
+23. **Tempo: só `Thread.sleep` e o `sleep` de `TimeUnit`.** `Duration.of...`, `wait(...)` e prazos de bibliotecas não entraram: não achei forma geral.
+24. **Reserva de memória: os argumentos de `new` de dez classes de coleção e de texto** (lista no guia). `ensureCapacity` não entrou: seria um método só pelo nome.
+25. **Exceção: o texto é árido, o `throw` não.** O apêndice diz que apagar `throw` e `catch` dá erro de compilação e que a mensagem quase nunca é conferida. O PIT não apaga nenhum dos dois; a condição que leva ao `throw` continua mutada.
+26. **Métodos de `Object` que costumam ser gerados:** qualquer método chamado `equals`, `hashCode`, `toString` ou `clone`, sem olhar os parâmetros.
+27. **Guice: o corpo de `configure` numa classe que estende `AbstractModule` ou `PrivateModule`.** O apêndice diz "nós relacionados ao Guice" sem dizer quais; anotações e provedores não entraram.
+28. **Consulta a cache: `if (m.containsKey(k)) { return m.get(k); }`.** A forma com `get` seguido de teste de `null` não entrou.
+29. **Declaração não é árida para os operadores,** como na decisão 1 da tarefa 1: `int n = a + b;` ganha mutante.
+
+O que saiu:
+
+30. **O Gradle deixou de ter filtro por teste, parada no primeiro teste que falha e testes de cada linha:** `init_scripts/probe.init.gradle`, `selected_argv`, `lines_argv`, `runs_junit_platform` e `gradle_filter`. Só o motor os pedia. A chave `line_tests` não tem mais efeito num projeto de Gradle. As fontes da sonda ficam: o Maven as usa.
+31. **As regras de Java do motor (`mutation/sites.py`) ficam até a tarefa 9,** como as de TypeScript: dizem que linha tem ponto de mutação, para a regra da linha sem teste.
+32. **O projeto de Gradle de `tests/checks/test_real_languages.py` recebe o PIT da Forja.**
+
+### O que a ferramenta mostrou, rodando
+
+- **Roda no Windows, de fora do projeto.** No projeto de prova nada apareceu na pasta além de `build` e `.gradle`. Na Forja nem isso: ele roda na cópia.
+- **O `mutations.xml` não tem coluna,** só linha, mutador e frase. Uma linha de log do `java.util.logging` não recebeu mutante nenhum (o filtro de log do PIT).
+- **A página de mutadores do site está atrás do código.** Lista AOR, ROR, UOI, ABS, AOD, CRCR e OBBN, que não estão no jar 1.30.2, e põe `NEGATE_CONDITIONALS` no grupo padrão, onde ele não está mais.
+- **O relatório XML precisa de `commons-text` e `commons-lang3`,** que nenhum jar do PIT traz. Com os seis jars rodou.
+- **`calls++` num campo** dá três mutantes: a conta (`MATH`), a constante e a atribuição. `INCREMENTS` só age em variável local.
+- **Um daemon do Gradle segura aberta a saída que herda.** A primeira prova ficou 13 minutos presa num `subprocess.run` com pipe, depois de o PIT ter terminado em 7 s; passou a gravar em arquivo.
+- **Ao fim de cada execução pela Forja não fica daemon do Gradle vivo** (contei: nenhum processo `java`). Cada chamada do Gradle paga a partida de um daemon, e o gate faz duas: a cobertura e o PIT.
+
+### Medições
+
+`MutationCheck.evaluate` em segundos, duas rodadas, uma execução de cada vez, máquina parada, com o ProBalance desligado e nenhum daemon do Gradle vivo no começo de cada uma. "Antes" é `c8e25a7`, numa árvore à parte; "antes" e "depois" são da mesma sessão. Medidor: `%LOCALAPPDATA%\forja-fase4\java\tarefa5\medir.py`, os projetos da fase 4 da leva de desempenho.
+
+| Projeto | Antes | Depois | Veredito |
+| --- | --- | --- | --- |
+| Pequeno (um caso aprovado, um rejeitado) | 44,04 / 41,34 | 30,40 / 29,80 | igual: aprovado, e rejeitado em `Calc.java:11` |
+| Gerado (12 funções novas, 300 testes em 30 arquivos) | 127,42 / 145,74 | 18,66 / 18,20 | rejeitado nos dois; antes 13 sobreviventes e a nota, depois 7 achados |
+
+- **O "depois" da tabela é o do código final, com os três mutadores de retorno ligados.** Antes de o dono mandar ligá-los a medição tinha dado 27,90 / 31,27 no pequeno e 18,36 / 19,20 no gerado: ligar não mudou o tempo. No pequeno o achado passou a ser `return a - b; -> replaced int return with 0`, na mesma linha; no gerado as sete linhas são as mesmas, e a 85 passou a mostrar o retorno.
+
+- No gerado, os 7 achados de depois são as linhas 8 e 10 de `Calc.java` (a função `f0`, em que somar ou subtrair zero dá o mesmo: mutantes equivalentes), 28 e 31 (`f3`), 56 (`f7`) e 85 e 87 (`f11`). Antes, os 13 sobreviventes estavam nessas linhas e em mais cinco: 7 (dois), 29, 57, 59 e 84.
+- O "antes" da fase 4, de 15/11, era 12,7 / 42,6 no pequeno e 125,9 / 101,2 no gerado. **O 12,7 e o 42,6 são o mesmo código com e sem um daemon do Gradle já vivo.** Num ensaio desta sessão, com um daemon que a prova tinha deixado vivo, o "depois" deu 12,4 s no pequeno e 8,0 s no gerado. Não é medição.
+- Quebrei uma vez a regra de um passo por comando: as duas rodadas do "depois" no gerado saíram de um comando só, uma depois da outra.
+
+### Conclusões
+
+- **Ganho de 7 vezes no projeto gerado** (136 s para 19 s) **e de 1,4 vez no pequeno** (43 s para 30 s). É a primeira ferramenta da fila sem perda no projeto pequeno: o "antes" de Gradle já pagava a partida do Gradle a cada mutante.
+- **No pequeno, o que sobra é quase todo partida do Gradle:** 14 a 16 s por julgamento, em duas chamadas. O PIT sozinho levou 1 s na prova.
+- **Sete por arquivo esconde linha fraca, como nas outras pilhas.** No gerado, das 9 linhas das três funções só chamadas aparecem 5.
+- **A remoção de comando em Java é a mais fraca das pilhas feitas:** só chamada de método.
+- **Não medi o custo de rodar a classe inteira.** Nos dois projetos a classe mexida é quase toda da tentativa. Numa classe grande com poucas linhas mexidas o PIT roda todos os mutantes dela.
+- **Java com Gradle está inteiro no método.** Do motor só restam para ele as regras que dizem onde há ponto de mutação.
+
+### Achados fora da tarefa, não tratados
+
+- **Esta sessão rodou como administrador, e por isso quatro testes `slow` de Maven falham nesta máquina:** os dois de `tests/languages/java/test_mutation.py` e os dois de Maven de `test_agent_facade.py`. A sonda de Java recusa o cache (`the probe's cache is not this user's`): a pasta `%LOCALAPPDATA%\forja\java-probe` foi criada por uma sessão comum e é de `jbrav`, e arquivo novo de sessão elevada nasce com dono `BUILTIN\Administrators`. Falham igual em `c8e25a7`. Os testes que dão à sonda uma pasta própria passam.
+- **Pelo mesmo motivo, o que esta sessão criou tem dono `BUILTIN\Administrators`:** os arquivos novos do worktree, `%LOCALAPPDATA%\forja\tools\pit` e a pasta `tarefa5`.
+- **A linha `class` de uma classe nova que nenhum teste instancia reprova como linha sem teste.** O JaCoCo põe ali o construtor implícito. Apareceu num teste meu com uma classe só de método estático.
+- **`forja doctor` não lista o `pit`,** como não lista o `stryker-js`.
+
+### Verificação
+
+No worktree, um comando de cada vez, com a exceção dita em "Medições".
+
+- `uv run ruff check .`, `ruff format --check src tests scripts/mutate.py` e `uv run mypy`: limpos, 679 arquivos no mypy.
+- Suíte rápida, `-n 8`: 10710 aprovados e 41 pulados, em 275 s, no código final.
+- Depois de ligar os três mutadores de retorno rodaram de novo o `ruff`, o `mypy`, a suíte rápida e os cinco casos de `test_pit_runs.py`. A mutação da própria Forja e os outros testes `slow` são de antes: a mudança foi de três linhas numa tabela, sem ponto de mutação.
+- Testes `slow` de `tests/languages/java`, `-n 4`, com o JDK 21 e o PIT, o `google-java-format` e o PMD da Forja no `PATH`: 29 aprovados e 4 reprovados, em 53 s. Os 4 são os de Maven do cache da sonda (achado acima). Entre os aprovados, o PIT roda de verdade pelo Gradle em cinco casos (`test_pit_runs.py`): aprovado com o projeto deixado como estava, rejeitado com `a - b -> a + b`, comando removido achado e linha de log não, classe sem nenhum mutante, e projeto de JUnit 4.
+- `tests/checks/test_real_languages.py`, os casos de Java com Maven e com Gradle, `-n 4`: 8 aprovados e 2 pulados, em 160 s. Rodou antes das simplificações que a mutação pediu em `mutation/tool.py` e `mutation/arid.py`; não repeti.
+- O `pit` foi instalado pelo instalador desta branch em `%LOCALAPPDATA%\forja\tools`, com o download de verdade: seis jars, 1,2 s.
+- Mutação da própria Forja, `scripts/mutate.py --max-workers 4`, em duas rodadas. A cobertura por teste levou 388 s e 363 s.
+  - Primeira, em `mutation/tool.py`, `mutation/arid.py`, `core/reports/mutation_readers.py`, `languages/java/pit.py`, `toolchain/install.py`, `languages/java/adapter.py` e `languages/java/gradle.py`: 28 vivos, 27 deles em código desta tarefa. Em cada um, ou a condição era redundante e saiu, ou faltava o teste e foi escrito. `pit.py` (4 mutantes), `install.py` (67) e `gradle.py` (8) não tiveram vivo.
+  - Segunda, nos quatro arquivos que mudaram depois: `tool.py` (85 mutantes), `arid.py` (184) e `mutation_readers.py` (23), todos mortos. `adapter.py` (67): 1 vivo, na linha 215 (`_left_to_the_forja`, `False -> True`), código do formato e do lint, anterior a esta tarefa.
+  - Sítios em linha que nenhum teste roda: 2 em `toolchain/install.py` (os de fora do Windows, já registrados), 2 em `languages/java/adapter.py` (código anterior) e 1 em `arid.py` (o `else` na consulta a cache; escrevi o teste depois da rodada e não a repeti).
+- Não rodou: a suíte completa com `slow`; os testes `slow` das outras linguagens; a mutação dos outros arquivos de `src` que a tarefa mudou (`cli/install.py`, `cli/session.py`, `core/reports/formats.py`, `core/reports/readers.py`, `core/reports/models.py`, `toolchain/manifest.py` e `languages/java/selection.py`); `forja instalar` pelo executável; execução com agente real; Linux e macOS.
+- Não provado com o PIT: projeto de Gradle de vários módulos, com `build.gradle.kts`, com o wrapper do repositório (`gradlew`) ou sem o lançador do JUnit declarado; uma classe grande com poucas linhas mexidas.
+
+### Material fora do repositório
+
+- Em `%LOCALAPPDATA%\forja-fase4\java\tarefa5`: `prova.py` e `pit.init.gradle` (a prova, antes do código), `medir.py`, `rodar.ps1`, `instalar.py`, `resultados.jsonl`, `erro.log`, `mutate.log`, a árvore `antes` (o `src` e o `tests` de `c8e25a7`) e as pastas `pit` (jars, POMs e jars de fontes baixados), `jars` (os seis que rodam) e `fontes` (as fontes do PIT extraídas).
+- Em `%TEMP%`: duas pastas `forja-tarefa5-*` da prova, `forja-t5-mvn` e as `forja-fase4-java-*` e `forja-mutants-*` que as medições e os testes tenham deixado; não conferi.
+- O checkout `%LOCALAPPDATA%\forja-verif` ficou em `c8e25a7`.
+
+### Para retomar
+
+- **Onde se trabalha:** no worktree `.claude/worktrees/mutacao-nova-abordagem`. O checkout principal está em `correcoes-p0`, e o `DIARIO.md` de lá só aponta para este.
+- **A tarefa 6 é a próxima:** Java com Maven, pelo PIT. O que já serve a ela: o `pit` instalado, o leitor do `mutations.xml`, a localização pela linha e a tabela de nó árido de Java. Falta como iniciar o PIT num projeto de Maven sem alterar o `pom.xml` (o classpath dos testes tem de vir do Maven) e tirar do motor o que só serve ao Maven, que é a sonda inteira.
+- **Abrir a sessão seguinte sem privilégio de administrador,** ou os testes `slow` de Maven falham pelo cache da sonda.
+- **O PIT da Forja está instalado** em `%LOCALAPPDATA%\forja\tools\pit\1.30.2`. Os testes `slow` que o usam (`tests/languages/java/test_pit_runs.py` e o caso de Gradle de `tests/checks/test_real_languages.py`) são pulados sem essa pasta no `PATH`.
+- **Para medir Gradle, conferir antes que não há daemon vivo** (`Get-Process java`): com um vivo o tempo cai para menos da metade.
+- **Prova de ferramenta nova pede o modo manual:** o classificador do modo automático recusou executar o PIT recém-baixado, e o dono liberou.
+- O resto de "Para retomar" da entrada da tarefa 4 continua valendo.
