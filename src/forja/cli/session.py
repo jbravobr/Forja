@@ -56,7 +56,7 @@ from forja.languages import (
     PythonAdapter,
     TypeScriptAdapter,
 )
-from forja.languages.csharp.adapter import find_dotnet_coverage
+from forja.languages.csharp.stryker import find_stryker as find_stryker_net
 from forja.languages.go.adapter import find_golangci_lint
 from forja.languages.java.own import find_google_java_format, find_pmd
 from forja.languages.java.pit import find_pit
@@ -160,12 +160,10 @@ def languages(
         TypeScriptAdapter(stryker=stryker, prettier=prettier, eslint=eslint),
         lambda: TypeScriptAdapter(stryker=stryker, prettier=prettier, eslint=eslint),
     )
-    # not a tool the Forja installs (its license is not a free one): the user's own, when there
-    # is one, lets the adapter find the tests of each line
-    snapshots = find_dotnet_coverage()
+    # the Stryker.NET the Forja installed runs the mutants of the C# projects
+    stryker_net = find_stryker_net()
     registry.register_language(
-        CSharpAdapter(dotnet_coverage=snapshots),
-        lambda: CSharpAdapter(dotnet_coverage=snapshots),
+        CSharpAdapter(stryker=stryker_net), lambda: CSharpAdapter(stryker=stryker_net)
     )
     # the formatter and the linter of a Java project that declares none, and the PIT that runs
     # the mutants of the projects Gradle builds

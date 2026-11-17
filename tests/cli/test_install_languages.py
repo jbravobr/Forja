@@ -71,11 +71,25 @@ def test_a_launcher_on_the_path_does_not_stand_for_a_tool_made_of_npm_packages(
     assert names(environ, found(tmp_path, typescript=True)) == wanted
 
 
-def test_csharp_wants_the_dotnet_sdk_and_dotnet_coverage(
+def test_csharp_wants_the_dotnet_sdk_and_stryker_net(
     tmp_path: Path, environ: dict[str, str]
 ) -> None:
-    wanted = [*ALWAYS, "dotnet-sdk", "dotnet-coverage"]
+    wanted = [*ALWAYS, "dotnet-sdk", "stryker-net"]
     assert names(environ, found(tmp_path, csharp=True)) == wanted
+
+
+def test_a_command_on_the_path_does_not_stand_for_the_package_of_a_dotnet_tool(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    commands = ("stryker-net", "dotnet")
+    for name in (f"{command}{suffix}" for command in commands for suffix in ("", ".exe")):
+        (folder / name).write_text("x", encoding="utf-8")
+        (folder / name).chmod(0o755)
+    environ = {"PATH": str(folder), "FORJA_HOME": str(tmp_path / "home")}
+
+    assert names(environ, found(tmp_path, csharp=True)) == [*ALWAYS, "stryker-net"]
 
 
 def test_java_with_maven_wants_the_jdk_and_maven_but_no_gradle(

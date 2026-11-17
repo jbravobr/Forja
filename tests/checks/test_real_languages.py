@@ -23,6 +23,7 @@ from forja.core.events import EventLog
 from forja.core.states import AttemptState, ExecutionState, Level, StageState, TaskState
 from forja.languages.csharp import CSharpAdapter
 from forja.languages.csharp.adapter import DOTNET_ENVIRONMENT
+from forja.languages.csharp.stryker import find_stryker as find_stryker_net
 from forja.languages.go import GoAdapter
 from forja.languages.go.adapter import GO_ENVIRONMENT, find_golangci_lint
 from forja.languages.java import JavaAdapter
@@ -144,7 +145,9 @@ CSHARP = Project(
     env=frozenset(
         {n.upper() for n in DOTNET_ENVIRONMENT} | {"TEMP", "TMP", "SYSTEMROOT", "PATHEXT"}
     ),
-    adapter=lambda root: CSharpAdapter(),
+    # the Stryker.NET of the Forja runs the mutants
+    adapter=lambda root: CSharpAdapter(stryker=find_stryker_net()),
+    needs=(find_stryker_net,),
 )
 JAVA_CALC = (
     "package com.acme;\n\npublic final class Calc {\n  private Calc() {}\n\n"

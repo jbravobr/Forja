@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from forja.languages.csharp.stryker import ASSEMBLY
 from forja.toolchain.install import _companions, _locked
 from forja.toolchain.load import ManifestError, load_manifest, parse_manifest
 
@@ -278,7 +279,7 @@ LANGUAGE_TOOLS = {
     "go": {"go", "golangci-lint"},
     "javascript": {"node", "stryker-js", "prettier", "eslint"},
     "typescript": {"node", "stryker-js", "prettier", "eslint"},
-    "csharp": {"dotnet-sdk", "dotnet-coverage"},
+    "csharp": {"dotnet-sdk", "stryker-net"},
     "java": {"jdk", "maven", "gradle", "google-java-format", "pmd", "pit"},
 }
 
@@ -295,7 +296,7 @@ def test_the_shipped_manifest_lists_the_nineteen_tools() -> None:
             "golangci-lint",
             "node",
             "dotnet-sdk",
-            "dotnet-coverage",
+            "stryker-net",
             "jdk",
             "maven",
             "gradle",
@@ -421,12 +422,15 @@ def test_the_manifest_cannot_be_changed_after_it_is_read() -> None:
             setattr(target, field, 2)
 
 
-def test_dotnet_coverage_is_one_package_for_both_platforms_run_by_dotnet() -> None:
-    (tool,) = [tool for tool in load_manifest().tools if tool.name == "dotnet-coverage"]
+def test_stryker_net_is_one_package_for_both_platforms_run_by_dotnet() -> None:
+    (tool,) = [tool for tool in load_manifest().tools if tool.name == "stryker-net"]
     windows, linux = tool.artifacts["windows-x64"], tool.artifacts["linux-x64"]
 
     assert windows == linux
     assert (windows.kind, windows.algorithm) == ("nupkg", "sha512")
-    assert windows.url.endswith(f"/dotnet-coverage.{tool.version}.nupkg")
-    assert windows.executable_path.endswith("/dotnet-coverage.dll")  # an assembly: dotnet runs it
-    assert tool.license == "MIT"  # what GitHub gives for the repository the package names
+    assert windows.url.endswith(f"/dotnet-stryker.{tool.version}.nupkg")
+    # an assembly ``dotnet`` runs, and the one the adapter looks for on the PATH
+    assert windows.executable_path.rpartition("/")[2] == ASSEMBLY
+    # not the name of the command a ``dotnet tool install`` of the user leaves on the PATH
+    assert tool.executable != "dotnet-stryker"
+    assert tool.license == "Apache-2.0"

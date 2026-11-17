@@ -735,10 +735,269 @@ class JavaRules:
         return False
 
 
+# -- C# ------------------------------------------------------------------------------------------
+
+# what has a body, or more than one: an ``if``, a loop, a ``try``, a ``using``, a ``lock``
+CSHARP_COMPOUNDS = frozenset(
+    {
+        "if_statement",
+        "for_statement",
+        "foreach_statement",
+        "while_statement",
+        "do_statement",
+        "try_statement",
+        "using_statement",
+        "lock_statement",
+    }
+)
+CSHARP_CLAUSES = frozenset({"catch_clause", "finally_clause"})
+# what holds code of its own: a function written inside an expression or inside another, and the
+# members of a class
+CSHARP_BOUNDARIES = frozenset(
+    {
+        "lambda_expression",
+        "anonymous_method_expression",
+        "local_function_statement",
+        "declaration_list",
+    }
+)
+# whose body is of the declaration, which the appendix leaves alone
+CSHARP_FUNCTIONS = frozenset(
+    {
+        "method_declaration",
+        "constructor_declaration",
+        "destructor_declaration",
+        "operator_declaration",
+        "conversion_operator_declaration",
+        "accessor_declaration",
+        "local_function_statement",
+        "lambda_expression",
+        "anonymous_method_expression",
+    }
+)
+# a variable or a field named after the log it writes to (``log``, ``_logger``, ``this.Logger``,
+# the ``Log`` of Serilog), and what writes a line of it, by how its name starts: ``LogWarning``
+# of ``ILogger``, the levels of Serilog (``Information``, ``Verbose``), of NLog and of log4net
+# (``Info``, ``Warn``, ``Fatal``). As in Go, the name of the method alone says nothing:
+# ``ledger.Log(...)`` may be what the code is for
+CSHARP_LOGGERS = frozenset({"log", "logger"})
+CSHARP_LOG_LINES = ("log", "trace", "debug", "info", "warn", "error", "fatal", "verbose")
+# what ``print`` is in Python: what is written to the console
+CSHARP_OUTPUTS = frozenset({"Console", "Console.Out", "Console.Error"})
+# of ``System.Diagnostics``: the lines of a trace, and ``Debug.Assert``, the ``assert`` of C#
+CSHARP_DIAGNOSTICS = frozenset({"Debug", "Trace"})
+CSHARP_WAITS = frozenset({("Thread", "Sleep"), ("Task", "Delay")})
+CSHARP_ERRORS = ("Exception",)  # how the name of the class of an error ends
+# what is made with room for so many: the number says how much memory, not what is done
+CSHARP_SIZED = frozenset(
+    {
+        "List",
+        "Dictionary",
+        "HashSet",
+        "Queue",
+        "Stack",
+        "SortedList",
+        "PriorityQueue",
+        "StringBuilder",
+    }
+)
+# the methods of ``System.Object`` that are usually generated, as the ones the appendix names
+# for Java
+CSHARP_OBJECT_METHODS = frozenset({"Equals", "GetHashCode", "ToString"})
+# what a Guice module is in C#: the module of Autofac and the one of Ninject, whose ``Load``
+# only says what is bound to what
+CSHARP_MODULES = frozenset({"Module", "NinjectModule"})
+CSHARP_LENGTHS = frozenset({"Count", "Length"})  # never below zero, as ``len`` in Go
+CSHARP_WRAPPERS = frozenset({"await_expression", "parenthesized_expression"})
+_CSHARP_BODIES = ("consequence", "alternative", "body")
+
+
+def _csharp_name(node: Node | None) -> str:
+    """A name without its type arguments and without what it is a member of."""
+    return _text(node).partition("<")[0].rpartition(".")[2].strip()
+
+
+def _csharp_callee(call: Node | None) -> tuple[str, str]:
+    """Who is called, as ``(owner, name)``: ``("_logger", "LogWarning")``, ``("this.log",
+    "Info")``, ``("Console", "WriteLine")``, ``("", "Record")``. The owner is the whole text the
+    method is called on, and the same when it is called only if there is one (``log?.Info()``).
+    Empty names for what is no call of a name."""
+    function = _child(call, "function")  # only a call has one
+    if function is None:
+        return "", ""
+    if function.type == "conditional_access_expression":
+        bound = [c for c in function.named_children if c.type == "member_binding_expression"]
+        called = _csharp_name(_child(bound[0], "name")) if bound else ""
+        return _text(_child(function, "condition")), called
+    if function.type != "member_access_expression":
+        return "", _csharp_name(function)
+    return _text(_child(function, "expression")), _csharp_name(_child(function, "name"))
+
+
+def _csharp_arid_call(owner: str, name: str) -> bool:
+    """A call nothing a unit test looks at depends on: a line of a log or of a trace, what is
+    written to the console, an assertion of ``Debug``, a wait."""
+    # ``_logger`` and ``logger!`` are the same logger: the mark of a field, and the promise that
+    # there is one
+    last = owner.rpartition(".")[2].strip("_!")
+    if last.lower() in CSHARP_LOGGERS:
+        return name.lower().startswith(CSHARP_LOG_LINES)
+    if owner in CSHARP_OUTPUTS:
+        return name.startswith("Write")
+    return owner in CSHARP_DIAGNOSTICS or (owner, name) in CSHARP_WAITS
+
+
+def _csharp_call_of(statement: Node) -> Node | None:
+    """The call a statement is, and nothing else (awaited or in parentheses, it is the same
+    call); else ``None``."""
+    if statement.type != "expression_statement":
+        return None
+    value = statement.named_children[0]
+    while value.type in CSHARP_WRAPPERS:
+        value = value.named_children[0]
+    return value if value.type == "invocation_expression" else None
+
+
+def _csharp_statements(node: Node | None) -> list[Node]:
+    """What a body holds: the statements of a block, comments left out, or the one statement of
+    a body with no braces; none for no body."""
+    if node is None:
+        return []
+    if node.type != "block":
+        return [node]
+    return [child for child in node.named_children if child.type != "comment"]
+
+
+def _csharp_returned(node: Node) -> Node | None:
+    """What an ``if`` with no ``else`` returns, when returning it is all its body does."""
+    if _child(node, "alternative") is not None:
+        return None
+    body = _csharp_statements(_child(node, "consequence"))
+    if [statement.type for statement in body] != ["return_statement"]:
+        return None
+    returned = body[0].named_children
+    return returned[0] if len(returned) == 1 else None
+
+
+def _csharp_cache_lookup(node: Node) -> bool:
+    """``if (cache.TryGetValue(key, out var v)) return v;`` and ``if (cache.ContainsKey(key))
+    return cache[key];``: the lookup of a cache, in the two forms C# gives the one the appendix
+    shows for Go. Without it the program computes the value again and answers the same."""
+    returned = _csharp_returned(node)
+    asked = _child(node, "condition")
+    owner, name = _csharp_callee(asked)
+    if returned is None or owner == "":
+        return False
+    given = _named(asked, "arguments")
+    if name == "TryGetValue":
+        out = _text(given[1]).split() if len(given) == 2 else []
+        return out[:1] == ["out"] and out[-1] == _text(returned)
+    key = _text(_child(returned, "subscript")).strip("[]")
+    return (
+        name == "ContainsKey"
+        and returned.type == "element_access_expression"
+        and _text(_child(returned, "expression")) == owner
+        and [_text(argument) for argument in given] == [key]
+    )
+
+
+def _csharp_generated(node: Node) -> bool:
+    """A method of ``System.Object`` that is usually generated, or the ``Load`` of a module of
+    Autofac or of Ninject: what the appendix leaves alone in Java, in the form C# gives it."""
+    name = _text(_child(node, "name"))
+    if name in CSHARP_OBJECT_METHODS:
+        return True
+    # the class around the list of members the method is in
+    holder = _parent(_parent(node))
+    bases = [] if holder is None else [c for c in holder.named_children if c.type == "base_list"]
+    extended = {_csharp_name(base) for found in bases for base in found.named_children}
+    return name == "Load" and bool(extended & CSHARP_MODULES)
+
+
+def _csharp_length(node: Node | None) -> bool:
+    """``xs.Count``, ``text.Length`` and ``xs.Count()``: a call is asked by what it calls."""
+    if node is not None and node.type == "invocation_expression":
+        node = _child(node, "function")
+    return _text(_child(node, "name")) in CSHARP_LENGTHS
+
+
+class CSharpRules:
+    """The rules of C#. The appendix has none for it: these are the general ones in the form the
+    language gives them, and the ones it has for another language where C# has the same thing
+    (the methods of ``Object`` and the module of Guice of Java, the ``assert`` and the ``print``
+    of Python, the lookup of a cache and the length against zero of Go). The ones on what is
+    never taken out for the compiler error it would leave (a declaration, a ``return`` with a
+    value, an assignment) need no rule: the tool that makes the mutants of C# takes none of them
+    out, and it makes no mutant in a value that has to be a constant, as the default value of a
+    parameter is. Nor does it change ``<`` into ``!=``."""
+
+    def statement(self, node: Node) -> bool:
+        kind = node.type
+        if kind == "method_declaration":
+            return _csharp_generated(node)
+        if kind == "if_statement":
+            return _csharp_cache_lookup(node)
+        call = _csharp_call_of(node)
+        return call is not None and _csharp_arid_call(*_csharp_callee(call))
+
+    def expression(self, node: Node) -> bool:
+        if node.type == "invocation_expression":
+            return _csharp_arid_call(*_csharp_callee(node))
+        if node.type != "object_creation_expression":
+            return False
+        made = _csharp_name(_child(node, "type"))
+        return made.endswith(CSHARP_ERRORS) or made in CSHARP_SIZED
+
+    def bodies(self, node: Node) -> list[Node] | None:
+        kind = node.type
+        if kind == "lock_statement":  # what it holds has no name: it comes after what is locked
+            return node.named_children[1:]
+        if kind in CSHARP_COMPOUNDS:
+            parts = [_child(node, field) for field in _CSHARP_BODIES]
+            clauses = [c for c in node.named_children if c.type in CSHARP_CLAUSES]
+            return [part for part in parts if part is not None] + clauses
+        if kind == "switch_statement":
+            return [s for s in _named(node, "body") if s.type == "switch_section"]
+        if kind == "switch_section":
+            # the ``break`` that ends a section does nothing of its own: Go needs none
+            return [
+                child
+                for child in node.named_children
+                if child.type.endswith(("_statement", "block")) and child.type != "break_statement"
+            ]
+        if kind == "catch_clause":
+            return _csharp_statements(_child(node, "body"))
+        if kind == "finally_clause":
+            return [child for child in node.named_children if child.type == "block"]
+        if kind == "block":
+            return _csharp_statements(node)
+        return None
+
+    def boundary(self, node: Node) -> bool:
+        return node.type in CSHARP_BOUNDARIES
+
+    def removal(self, node: Node) -> bool:
+        """The body of a function is not emptied: it is of the declaration, which the appendix
+        leaves alone."""
+        parent = node.parent
+        return node.type == "block" and parent is not None and parent.type in CSHARP_FUNCTIONS
+
+    def change(self, leaf: Node, mutant: str) -> bool:
+        """The length of anything is never below zero: a comparison of ``Count`` or ``Length``
+        with ``0`` is not changed into one that is always true or never true, on either side."""
+        left, right = _child(leaf.parent, "left"), _child(leaf.parent, "right")
+        if _csharp_length(left) and _text(right) == "0":
+            return mutant in {"<", ">="}
+        if _text(left) == "0" and _csharp_length(right):
+            return mutant in {">", "<="}
+        return False
+
+
 _SCRIPT = ScriptRules()
 RULES: dict[str, Rules] = {
     "go": GoRules(),
     "javascript": _SCRIPT,
     "typescript": _SCRIPT,
     "java": JavaRules(),
+    "csharp": CSharpRules(),
 }

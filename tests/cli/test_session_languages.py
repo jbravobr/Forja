@@ -31,14 +31,14 @@ def test_without_an_interpreter_from_the_run_a_python_project_uses_the_repositor
     assert interpreter_of(registry) == repo_python(tmp_path)
 
 
-@pytest.mark.parametrize("found", [("C:/tools/dotnet-coverage.exe",), None])
-def test_a_csharp_project_finds_the_tests_of_each_line_only_with_the_users_dotnet_coverage(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, found: tuple[str, ...] | None
+@pytest.mark.parametrize("found", [Path("C:/tools/stryker-net/Stryker.CLI.dll"), None])
+def test_a_csharp_project_runs_its_mutants_only_with_the_stryker_net_the_forja_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, found: Path | None
 ) -> None:
-    monkeypatch.setattr(session, "find_dotnet_coverage", lambda: found)
+    monkeypatch.setattr(session, "find_stryker_net", lambda: found)
 
     registry = languages(tmp_path)
 
     for adapter in (registry.project("csharp")._adapter, registry.language("csharp")):
-        offered = LanguageCapability.TEST_LINES in adapter.capabilities
+        offered = LanguageCapability.MUTATION in adapter.capabilities
         assert offered is (found is not None)

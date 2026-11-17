@@ -1,7 +1,8 @@
-"""Mutation of C# code, for real: ``dotnet test`` runs on copies changed by the mutator's rules.
+"""Mutation of a C# solution, for real: Stryker.NET makes and runs the mutants, in a copy, and the
+gate judges the ones of the lines of the attempt by the method.
 
-Needs the .NET SDK and its packages (xUnit, coverlet) in the NuGet cache or reachable by the
-network; the tests are skipped without the SDK.
+Needs the .NET SDK, its packages (xUnit, coverlet) in the NuGet cache or reachable by the network,
+and the Stryker.NET the Forja installs on the PATH; the tests are skipped without them.
 """
 
 import asyncio
@@ -16,18 +17,23 @@ from forja.checks.mutation import MutationCheck
 from forja.checks.tooling import Tools
 from forja.core.events import EventLog
 from forja.core.gates import GateInput
-from forja.core.gates.models import Approved, GateResult, Rejected
+from forja.core.gates.models import Approved, FindingKind, GateResult, Inconclusive, Rejected
 from forja.core.states import ExecutionState, Level
 from forja.languages.csharp import CSharpAdapter
 from forja.languages.csharp.adapter import DOTNET_ENVIRONMENT
+from forja.languages.csharp.stryker import find_stryker
 from tests.checks.support import RUN, sinks
 from tests.core.events.support import FakeClock
 from tests.core.idempotency.conftest import Repo
 
+STRYKER = find_stryker()
 pytestmark = [
     pytest.mark.slow,
     pytest.mark.skipif(shutil.which("dotnet") is None, reason="the .NET SDK is not installed"),
 ]
+needs_stryker = pytest.mark.skipif(
+    STRYKER is None, reason="the Stryker.NET of the Forja is not installed"
+)
 
 LIBRARY = """<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -72,13 +78,31 @@ Global
 \tEndGlobalSection
 EndGlobal
 """
+PRODUCTION = "src/Calc/Calc.cs"
+TEST_FILE = "tests/Calc.Tests/CalculatorTests.cs"
 CALC = (
     "namespace Calc;\n\npublic static class Calculator\n{\n"
     "    public static int Add(int a, int b)\n    {\n        return a + b;\n    }\n}\n"
 )
+SUB_LINE = 12
 WITH_SUB = CALC.replace(
     "    }\n}\n",
     "    }\n\n    public static int Sub(int a, int b)\n    {\n        return a - b;\n    }\n}\n",
+)
+# a line of the console, a call that is a statement of its own, and a value no mutator changes
+WITH_KEEP = "using System;\nusing System.Collections.Generic;\n\n" + CALC.replace(
+    "{\n    public static int Add",
+    "{\n    private static readonly List<int> Seen = new List<int>();\n\n    public static int Add",
+).replace(
+    "    }\n}\n",
+    "    }\n\n    public static int Keep(int a, int b)\n    {\n"
+    '        Console.WriteLine("keep " + (a + b));\n'
+    "        Seen.Add(a);\n        return Seen.Count;\n    }\n}\n",
+)
+KEEP_LINE = 18  # of ``Seen.Add(a);``
+NAMES = (
+    'namespace Calc;\n\npublic sealed class Names\n{\n    private string last = "";\n\n'
+    "    public void Keep(string name)\n    {\n        this.last = name;\n    }\n}\n"
 )
 TEST_ADD = (
     "using Calc;\n\nnamespace Calc.Tests;\n\npublic class CalculatorTests\n{\n"
@@ -99,9 +123,9 @@ BASE = {
     "Calc.sln": SOLUTION,
     ".gitignore": "bin/\nobj/\n.forja-coverage/\n",
     "src/Calc/Calc.csproj": LIBRARY,
-    "src/Calc/Calc.cs": CALC,
+    PRODUCTION: CALC,
     "tests/Calc.Tests/Calc.Tests.csproj": TESTS,
-    "tests/Calc.Tests/CalculatorTests.cs": TEST_ADD + "}\n",
+    TEST_FILE: TEST_ADD + "}\n",
 }
 
 
@@ -112,22 +136,18 @@ def write(root: Path, name: str, text: str) -> None:
 
 
 def judge(
-    repo: Repo,
-    tmp_path: Path,
-    test_text: str,
-    adapter: CSharpAdapter | None = None,
-    history: Path | None = None,
-    line_tests: bool = False,
+    repo: Repo, tmp_path: Path, change: dict[str, str] | str, adapter: CSharpAdapter | None = None
 ) -> GateResult:
-    """Commit the base solution, then add ``Sub`` with the given test file and judge the change:
-    by the whole command, or with ``line_tests`` by the tests of the lines first, as the policy
-    may ask."""
+    """Commit the base solution, then write ``change`` over it and judge the production files it
+    has. A text alone is the test file that goes with ``Sub`` added to the calculator."""
+    if isinstance(change, str):
+        change = {PRODUCTION: WITH_SUB, TEST_FILE: change}
     for name, text in BASE.items():
         write(repo.path, name, text)
     repo.sh("add", "-A")
     repo.sh("commit", "-m", "solution")
-    write(repo.path, "src/Calc/Calc.cs", WITH_SUB)
-    write(repo.path, "tests/Calc.Tests/CalculatorTests.cs", test_text)
+    for name, text in change.items():
+        write(repo.path, name, text)
 
     log = EventLog.open(tmp_path / "events.jsonl", RUN, clock=FakeClock())
     log.append_transition(Level.EXECUTION, RUN, None, ExecutionState.PREPARING)
@@ -147,33 +167,92 @@ def judge(
         host_env=host_env,
     )
     changes = asyncio.run(read_changes(repo.git.at(repo.path)))
+    production = tuple(name for name in change if name.startswith("src/"))
     check = MutationCheck(
         tools,
-        adapter or CSharpAdapter(),
+        adapter or CSharpAdapter(stryker=STRYKER),
         repo.path,
         changes,
-        ("src/Calc/Calc.cs",),
+        production,
         host_env,
         language="csharp",
-        history=history,
+        seed="run",
     )
-    values = {"limits": {"line_tests": 1}} if line_tests else {}
-    data = GateInput(Path("."), "c" * 40, "t", "s", "a", values=values)  # type: ignore[arg-type]
+    data = GateInput(Path("."), "c" * 40, "t", "s", "a", values={})
     return asyncio.run(check.evaluate(data))
 
 
-def test_a_new_method_the_tests_check_is_approved(repo: Repo, tmp_path: Path) -> None:
-    assert isinstance(judge(repo, tmp_path, TEST_THAT_CHECKS), Approved)
+def findings(result: GateResult) -> list[tuple[str, str]]:
+    assert isinstance(result, Rejected), result
+    assert {f.kind for f in result.findings} == {FindingKind.LIVE_MUTANT}
+    return sorted((f.target, f.message) for f in result.findings)
 
 
-@pytest.mark.parametrize("test_text", [TEST_THAT_ONLY_CALLS, TEST_THAT_IS_EMPTY])
-def test_a_test_that_checks_nothing_is_rejected(repo: Repo, tmp_path: Path, test_text: str) -> None:
-    result = judge(repo, tmp_path, test_text)
+@needs_stryker
+def test_a_new_method_the_tests_check_is_approved_and_the_project_is_left_as_it_was(
+    repo: Repo, tmp_path: Path
+) -> None:
+    result = judge(repo, tmp_path, TEST_THAT_CHECKS)
+
+    assert isinstance(result, Approved)
+    # Stryker.NET ran in a copy: neither its report nor anything else of it is in the worktree
+    assert not (repo.path / ".forja-mutation").exists()
+    assert not list(repo.path.rglob("StrykerOutput"))
+    changed = repo.sh("status", "--porcelain").split()
+    assert sorted(name for name in changed if "/" in name) == [PRODUCTION, TEST_FILE]
+
+
+@needs_stryker
+def test_a_test_that_only_calls_is_rejected_with_the_change_no_test_noticed(
+    repo: Repo, tmp_path: Path
+) -> None:
+    result = judge(repo, tmp_path, TEST_THAT_ONLY_CALLS)
+
+    assert findings(result) == [
+        (f"{PRODUCTION}:{SUB_LINE}", "change not noticed (survived): a - b -> a + b")
+    ]
+
+
+def test_a_new_line_no_test_runs_is_rejected_before_any_mutant(repo: Repo, tmp_path: Path) -> None:
+    result = judge(repo, tmp_path, TEST_THAT_IS_EMPTY)
 
     assert isinstance(result, Rejected)
-    if test_text is TEST_THAT_ONLY_CALLS:  # the line runs, and no change to it is noticed
-        assert result.findings[0].measured == 0.0
-        assert any(f.target == "src/Calc/Calc.cs:12" for f in result.findings)
-    else:  # no test runs the new line at all
-        assert "src/Calc/Calc.cs:12" in {f.target for f in result.findings}
-        assert "no test runs this new line" in result.findings[0].message
+    # the lines of the body of the new method, as the coverage tool names them
+    assert {f.kind for f in result.findings} == {FindingKind.UNTESTED_LINE}
+    assert f"{PRODUCTION}:{SUB_LINE}" in {f.target for f in result.findings}
+    assert "no test runs this new line" in result.findings[0].message
+
+
+@needs_stryker
+def test_a_statement_taken_out_is_found_and_a_line_of_the_console_is_not(
+    repo: Repo, tmp_path: Path
+) -> None:
+    calls = TEST_ADD + "\n    [Fact]\n    public void Keeps()\n    {\n"
+    calls += "        Calculator.Keep(1, 2);\n    }\n}\n"
+
+    result = judge(repo, tmp_path, {PRODUCTION: WITH_KEEP, TEST_FILE: calls})
+
+    assert findings(result) == [
+        (f"{PRODUCTION}:{KEEP_LINE}", "change not noticed (survived): delete Seen.Add(a);")
+    ]
+
+
+@needs_stryker
+def test_a_file_whose_only_mutant_is_the_body_of_a_method_emptied_is_approved(
+    repo: Repo, tmp_path: Path
+) -> None:
+    uses = TEST_ADD + "\n    [Fact]\n    public void Names()\n    {\n"
+    uses += '        new Names().Keep("calc");\n    }\n}\n'
+
+    result = judge(repo, tmp_path, {"src/Calc/Names.cs": NAMES, TEST_FILE: uses})
+
+    assert isinstance(result, Approved)
+
+
+def test_without_stryker_net_the_gate_cannot_say(repo: Repo, tmp_path: Path) -> None:
+    result = judge(repo, tmp_path, TEST_THAT_CHECKS, CSharpAdapter())
+
+    assert isinstance(result, Inconclusive)
+    assert result.detail == (
+        "mutation: stryker-net cannot run (Stryker.NET is not installed (forja instalar))"
+    )

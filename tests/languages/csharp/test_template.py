@@ -1,9 +1,11 @@
-"""A project made by the C# template measures its coverage, and the mutation gate judges a change
-to it with the tests of each line (the .NET SDK and dotnet-coverage for real)."""
+"""A project made by the C# template measures its coverage, stops its tests at the first that
+fails when asked to, and has a change to it judged by the mutation gate (the .NET SDK and the
+Stryker.NET of the Forja for real)."""
 
 import asyncio
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -11,32 +13,34 @@ import pytest
 from forja.checks.changes import read_changes
 from forja.checks.mutation import MutationCheck
 from forja.checks.tooling import Tools
-from forja.core.adapters import CommandPlan, Operation, OperationRequest
+from forja.core.adapters import CommandPlan, Operation, OperationRequest, Parsed, ToolOutput
 from forja.core.events import EventLog
 from forja.core.gates import GateInput
 from forja.core.gates.models import Approved, GateResult
 from forja.core.states import ExecutionState, Level
 from forja.languages.csharp import CSharpAdapter
-from forja.languages.csharp.adapter import DOTNET_ENVIRONMENT, find_dotnet_coverage
+from forja.languages.csharp.adapter import DOTNET_ENVIRONMENT
+from forja.languages.csharp.stryker import find_stryker
 from forja.languages.csharp.template import template
 from tests.checks.support import RUN, sinks
 from tests.core.events.support import FakeClock
 from tests.core.idempotency.conftest import Repo
 from tests.languages.csharp.test_mutation import write
-from tests.languages.csharp.test_test_lines import execute
 
+STRYKER = find_stryker()
 pytestmark = [
     pytest.mark.slow,
     pytest.mark.skipif(shutil.which("dotnet") is None, reason="the .NET SDK is not installed"),
 ]
-
-COVERAGE = find_dotnet_coverage(os.environ)
-needs_coverage = pytest.mark.skipif(COVERAGE is None, reason="dotnet-coverage is not installed")
 TWICE = "    public static int Twice(int x)\n    {\n        return x * 2;\n    }\n}\n"
 TWICE_TESTS = (
     "using MyTool;\nusing Xunit;\n\nnamespace MyTool.Tests;\n\npublic class TwiceTests\n{\n"
     "    [Fact]\n    public void Doubles()\n    {\n"
     "        Assert.Equal(4, MyTool.Version.Twice(2));\n    }\n}\n"
+)
+WRONG_TESTS = (
+    "using Xunit;\n\nnamespace MyTool.Tests;\n\npublic class AaaTests\n{\n"
+    "    [Fact]\n    public void Wrong()\n    {\n        Assert.Equal(3, 1 + 1);\n    }\n}\n"
 )
 
 
@@ -45,12 +49,21 @@ def project(root: Path) -> None:
         write(root, relative, text)
 
 
-def adapter() -> CSharpAdapter:
-    assert COVERAGE is not None
-    return CSharpAdapter(dotnet_coverage=COVERAGE)
+def execute(plan: CommandPlan, log: Path) -> int:
+    """Run a plan with its variables, the way the core runs it, and keep the output."""
+    env = {**os.environ, **plan.env_set}
+    with log.open("wb") as out:
+        done = subprocess.run(
+            list(plan.argv),
+            cwd=plan.cwd,
+            env=env,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+    return done.returncode
 
 
-@needs_coverage
 def test_a_project_made_by_the_template_measures_its_coverage(tmp_path: Path) -> None:
     project(tmp_path)
     plan = CSharpAdapter().plan(Operation.COVERAGE, OperationRequest(root=tmp_path))
@@ -61,7 +74,25 @@ def test_a_project_made_by_the_template_measures_its_coverage(tmp_path: Path) ->
     assert len(reports) == 1
 
 
-@needs_coverage
+def test_a_whole_run_with_rerun_stops_at_the_failure(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    project(root)
+    write(root, "tests/MyTool.Tests/AaaTests.cs", WRONG_TESTS)
+    adapter = CSharpAdapter()
+    plan = adapter.plan(Operation.TEST, OperationRequest(root=root, rerun=True))
+    assert isinstance(plan, CommandPlan)
+    log = tmp_path / "whole.log"
+
+    code = execute(plan, log)
+
+    assert code != 0
+    parsed = adapter.parse(Operation.TEST, ToolOutput(code, log, root))
+    assert isinstance(parsed, Parsed), parsed
+    outcomes = {d.target.id: d.value for d in parsed.drafts if d.measurement == "test.outcome"}
+    assert outcomes["MyTool.Tests.AaaTests.Wrong"] == "failed"
+
+
+@pytest.mark.skipif(STRYKER is None, reason="the Stryker.NET of the Forja is not installed")
 def test_the_mutation_gate_approves_a_new_method_the_template_tests_check(
     repo: Repo, tmp_path: Path
 ) -> None:
@@ -72,15 +103,13 @@ def test_the_mutation_gate_approves_a_new_method_the_template_tests_check(
     text = source.read_text(encoding="utf-8")
     source.write_text(text.rstrip()[: -len("}")] + TWICE, encoding="utf-8", newline="\n")
     write(repo.path, "tests/MyTool.Tests/TwiceTests.cs", TWICE_TESTS)
-    history = tmp_path / "history.json"
 
-    result = judge(repo, tmp_path, adapter(), history)
+    result = judge(repo, tmp_path)
 
     assert isinstance(result, Approved)
-    assert "MyTool.Tests.TwiceTests.Doubles" in history.read_text(encoding="utf-8")
 
 
-def judge(repo: Repo, tmp_path: Path, tool: CSharpAdapter, history: Path) -> GateResult:
+def judge(repo: Repo, tmp_path: Path) -> GateResult:
     log = EventLog.open(tmp_path / "events.jsonl", RUN, clock=FakeClock())
     log.append_transition(Level.EXECUTION, RUN, None, ExecutionState.PREPARING)
     wanted = {name.upper() for name in DOTNET_ENVIRONMENT} | {
@@ -101,15 +130,13 @@ def judge(repo: Repo, tmp_path: Path, tool: CSharpAdapter, history: Path) -> Gat
     changes = asyncio.run(read_changes(repo.git.at(repo.path)))
     check = MutationCheck(
         tools,
-        tool,
+        CSharpAdapter(stryker=STRYKER),
         repo.path,
         changes,
         ("src/MyTool/Version.cs",),
         host_env,
         language="csharp",
-        history=history,
+        seed="run",
     )
-    # the tests of the lines first, as the policy may ask: the history names the test that killed
-    values: dict[str, object] = {"limits": {"line_tests": 1}}
-    data = GateInput(Path("."), "c" * 40, "t", "s", "a", values=values)  # type: ignore[arg-type]
+    data = GateInput(Path("."), "c" * 40, "t", "s", "a", values={})
     return asyncio.run(check.evaluate(data))

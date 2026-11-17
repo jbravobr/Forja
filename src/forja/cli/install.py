@@ -79,9 +79,9 @@ def is_present(manifest: Manifest, tool: Tool, root: Path, environ: Mapping[str,
     """On the PATH, or installed whole by the Forja in its own folder. A tool made of npm
     packages is only ever the Forja's: a command of that name on the PATH is a launcher the
     user installed, without the packages and the settings the Forja's has beside it. So is a
-    tool made of jars, which is no command at all."""
+    tool made of jars, or the package of a .NET tool, which is no command at all."""
     try:
-        packages = artifact_for(manifest, tool.name).kind in ("npm", "jar")
+        packages = artifact_for(manifest, tool.name).kind in ("npm", "jar", "nupkg")
     except NoArtifactForPlatform:
         packages = False
     if not packages and locate_in_path(tool.executable, environ.get("PATH")) is not None:

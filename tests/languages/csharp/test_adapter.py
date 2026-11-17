@@ -24,7 +24,12 @@ from forja.core.adapters import (
 from forja.core.reports import ReportFormat, ReportSpec
 from forja.core.reports.readers import read_coverage
 from forja.languages.csharp import CSharpAdapter
-from forja.languages.csharp.adapter import COVERAGE_DIRECTORY, COVERAGE_REPORT, artifacts_dir
+from forja.languages.csharp.adapter import (
+    COVERAGE_DIRECTORY,
+    COVERAGE_REPORT,
+    INJECTION,
+    artifacts_dir,
+)
 from forja.languages.csharp.parsers import MAX_LINE
 from tests.core.adapters.conformance import language_problems
 
@@ -170,12 +175,31 @@ def test_a_project_alone_is_enough(tmp_path: Path) -> None:
     assert isinstance(plan(Operation.BUILD, tmp_path / "nowhere"), NotSupported)
 
 
-def test_the_coverage_run_offers_no_filter_and_the_test_run_offers_no_file_filter(
-    project: Path,
-) -> None:
+def test_no_filter_of_the_tests_is_offered(project: Path) -> None:
     assert isinstance(plan(Operation.COVERAGE, project, tests=("Adds",)), NotSupported)
     assert isinstance(plan(Operation.COVERAGE, project, test_files=("a.cs",)), NotSupported)
     assert isinstance(plan(Operation.TEST, project, test_files=("a.cs",)), NotSupported)
+    # Stryker.NET chooses the tests of each mutant, and nothing else ever asked for some of them
+    assert plan(Operation.TEST, project, tests=("Calc.Tests.CalculatorTests.Adds",)) == (
+        NotSupported("test", "filtering the tests is not offered")
+    )
+    assert isinstance(plan(Operation.TEST_LINES, project), NotSupported)
+
+
+def test_a_rerun_of_the_tests_stops_at_the_first_failure_by_a_piece_of_the_forja(
+    project: Path,
+) -> None:
+    again = argv(Operation.TEST, project, rerun=True)
+
+    assert again[:-3] == argv(Operation.TEST, project)
+    assert again[-3:] == (
+        f"-p:CustomAfterMicrosoftCommonTargets={INJECTION / 'forja.targets'}",
+        f"-p:ForjaInjectDir={INJECTION}",
+        "-p:ForjaRunner=runner-stop.json",
+    )
+    # the pieces are there, and no other: nothing orders the tests or follows each one any more
+    pieces = sorted(path.name for path in INJECTION.iterdir())
+    assert pieces == ["forja.targets", "runner-stop.json"]
 
 
 def test_dotnet_may_read_its_own_settings_from_the_environment(project: Path) -> None:
@@ -250,6 +274,22 @@ def test_a_failed_test_is_a_failed_outcome() -> None:
     result = facts(read(Operation.TEST, "test-fail.txt", 1))
 
     assert ("test.outcome", "Calc.Tests.CalculatorTests.AddsTwoNumbers", "failed") in result
+
+
+def test_a_failed_test_with_data_is_read_by_its_whole_id(tmp_path: Path) -> None:
+    fact = "Calc.Tests.CalculatorTests.Adds"
+    case = 'Calc.Tests.CalculatorTests.Sum(a: 1, b: "x|y&z=(1)~!")'
+    log = tmp_path / "log.txt"
+    log.write_text(
+        f"  Passed {fact} [1 ms]\n  Failed {case} [2 ms]\n  Error Message:\n   Assert\n",
+        encoding="utf-8",
+    )
+
+    parsed = ADAPTER.parse(Operation.TEST, ToolOutput(1, log, WORK))
+
+    assert isinstance(parsed, Parsed)
+    outcomes = {d.target.id: d.value for d in parsed.drafts if d.measurement == "test.outcome"}
+    assert outcomes == {fact: "passed", case: "failed"}
 
 
 def test_test_output_that_contradicts_the_exit_code_is_not_understood() -> None:

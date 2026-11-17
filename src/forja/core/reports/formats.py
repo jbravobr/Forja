@@ -21,7 +21,7 @@ class ReportFormat(StrEnum):
     ISTANBUL_JSON = "istanbul_json"  # JavaScript and TypeScript: c8 or istanbul
     # any language: the tests of each line, as the Forja's own piece in the test run writes them
     TEST_LINES_JSON = "test_lines_json"
-    # JavaScript and TypeScript: StrykerJS (the mutation-testing-report-schema)
+    # JavaScript, TypeScript and C#: StrykerJS and Stryker.NET (the mutation-testing-report-schema)
     MUTATION_ELEMENTS_JSON = "mutation_elements_json"
     PIT_XML = "pit_xml"  # Java: PIT (``mutations.xml``)
 

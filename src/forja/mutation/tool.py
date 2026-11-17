@@ -1,8 +1,8 @@
 """The mutants a tool of the language made and ran by itself, judged by the method.
 
-Where a tool runs the mutants (StrykerJS, PIT), it is told the lines of the attempt and runs every
-mutant it can make that lies whole inside them, or, where it cannot be told lines (PIT), every
-mutant of the classes they are in. What is the Forja's is the same in every language,
+Where a tool runs the mutants (StrykerJS, Stryker.NET, PIT), it is told the lines of the attempt
+and runs every mutant it can make that lies whole inside them, or, where it cannot be told lines
+(PIT), every mutant of the classes they are in. What is the Forja's is the same in every language,
 and is applied here to what the tool reports: a mutant of no operator family of the method is not
 looked at, a mutant in an arid node is no finding (``forja.mutation.arid``), and of the mutants
 that live one is shown for a line and seven for a file (``forja.mutation.choice``), drawn as they
@@ -13,6 +13,7 @@ it: the line is one a test runs, or the attempt would have been turned back for 
 test before any mutant ran, so the code is reached by the tests and the change is seen by none.
 """
 
+import re
 from collections.abc import Callable, Iterable, Sequence
 
 from tree_sitter import Node
@@ -46,14 +47,62 @@ STRYKER = {
 _LOGICAL_ASSIGNMENTS = ("&&=", "||=", "??=")
 _CASES = frozenset({"switch_case", "switch_default"})
 
+# Stryker.NET writes the same report and names in it the change, not the mutator. The names it
+# gives the changes of the operator families of the method, by the category each one belongs to.
+# The ones that are not here are of no family (the text of a string, a method of a string, of
+# LINQ or of ``Math`` swapped for another, what a collection starts with, a regular expression,
+# ``checked``): the tool is told not to make them, and one that shows up is not looked at.
+STRYKER_NET = {
+    "Arithmetic mutation": "arithmetic",
+    "Bitwise mutation": "arithmetic",  # ``&`` for ``|``, a shift for the other: as with PIT
+    "Equality mutation": "comparison",
+    "Conditional (true) mutation": "comparison",  # the condition of ``x ? a : b``
+    "Conditional (false) mutation": "comparison",
+    "Logical mutation": "logical",
+    "Null coalescing mutation (left to right)": "logical",  # ``a ?? b``, a connector as ``||``
+    "Null coalescing mutation (remove left)": "logical",
+    "Null coalescing mutation (remove right)": "logical",
+    "Boolean mutation": "boolean",
+    "Negate expression": "boolean",  # the condition of an ``if`` or of a ``while``, denied
+    "Statement mutation": "statement",
+    "Block removal mutation": "block",
+}
+# The changes of one operator into another are named by the two kinds of node the compiler gives
+# them: ``AddAssignmentExpression to SubtractAssignmentExpression mutation``,
+# ``LogicalNotExpression to un-LogicalNotExpression mutation``.
+_NET_KINDS = re.compile(r"^(\w+)Expression to (?:un-)?\w+Expression mutation$")
+_NET_UNARY = frozenset(
+    {
+        "UnaryMinus",
+        "UnaryPlus",
+        "BitwiseNot",
+        "PreIncrement",
+        "PreDecrement",
+        "PostIncrement",
+        "PostDecrement",
+    }
+)
+
+
+def _stryker_net(operator: str) -> str | None:
+    named = STRYKER_NET.get(operator)
+    kinds = _NET_KINDS.match(operator)
+    if named is not None or kinds is None:
+        return named
+    kind = kinds.group(1)
+    if kind.endswith("Assignment"):
+        return "logical" if kind == "CoalesceAssignment" else "arithmetic"  # ``??=`` made ``=``
+    if kind == "LogicalNot":
+        return "boolean"
+    return "unary" if kind in _NET_UNARY else None
+
 
 def _stryker(operator: str, node: Node, original: str) -> str | None:
-    category = STRYKER.get(operator)
     if operator == "AssignmentOperator" and any(sign in original for sign in _LOGICAL_ASSIGNMENTS):
         return "logical"
     if operator == "ConditionalExpression" and node.type in _CASES:
         return "block"  # the statements of a ``case`` taken out
-    return category
+    return STRYKER.get(operator) or _stryker_net(operator)
 
 
 # What says the category of a mutant, by the format of the report it came in.

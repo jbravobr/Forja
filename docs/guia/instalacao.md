@@ -109,7 +109,7 @@ Por linguagem, só quando ela é detectada no repositório:
 | Python | `mypy` (pacote Python em ambiente virtual próprio) |
 | Go | `go`, `golangci-lint` |
 | JavaScript e TypeScript | `node`; `stryker-js` (o StrykerJS com os executores de Vitest e de Jest, que faz o teste de mutação); `prettier` e `eslint`, o formato e o lint do projeto que não depende deles. Os três são pacotes do npm, cada um numa pasta própria |
-| C# | `dotnet-sdk` (o SDK do .NET) e `dotnet-coverage` (cobertura por teste, que a mutação usa para escolher os testes de cada linha) |
+| C# | `dotnet-sdk` (o SDK do .NET 10) e `stryker-net` (o Stryker.NET, que faz o teste de mutação; um pacote NuGet que o `dotnet` executa e que pede o runtime do .NET 10) |
 | Java | `jdk` (Temurin), `maven` se o repositório usa Maven, `gradle` se usa Gradle, `google-java-format` (executável único) e `pmd`, o formato e o lint do projeto que não declara os seus; `pit` (o PIT com o plugin dele para o JUnit 5, seis arquivos `.jar`), que faz o teste de mutação |
 
 Regras:
@@ -130,6 +130,8 @@ Exceção a observar: `semgrep` e `mypy` vêm como pacotes Python. A Forja confe
 O `stryker-js`, o `prettier` e o `eslint` vêm como pacotes do npm, e aqui todos são conferidos. A Forja traz um arquivo de travas (`package-lock.json`) com o endereço e o checksum SHA-512 de cada um dos pacotes, e instala com `npm ci --ignore-scripts`: o npm instala só o que o arquivo de travas diz, confere cada pacote contra o checksum dele e não roda script de instalação de nenhum. Antes disso a Forja baixa o pacote principal, confere o tamanho e o checksum dele contra o manifesto, e confere que o arquivo de travas aponta para esse mesmo pacote com esse mesmo checksum. O `npm` usado é o do `node` que a Forja instalou ou, sem ele, o do `PATH`; a instalação precisa de acesso ao registro do npm. O que a Forja traz para cada uma dessas ferramentas (o arquivo de travas e, no `eslint`, as regras) entra no marcador da instalação: quando uma versão nova da Forja muda algum desses arquivos, a ferramenta é instalada de novo.
 
 O `pit` vem como arquivos `.jar` do Maven Central, e todos são conferidos. O manifesto traz o `.jar` da linha de comando do PIT. A Forja traz também uma lista (`jars.json`) com o endereço, o tamanho e o checksum SHA-256 de cada um dos outros cinco: o PIT, o plugin do JUnit 5 e as duas bibliotecas Apache Commons que o relatório dele usa. Ela mesma baixa cada um, sem o Maven e sem o Gradle, e só o põe na pasta depois de conferir. O Maven Central publica o SHA-256 dos arquivos do PIT; dos dois da Apache Commons publica só o SHA-1, e o SHA-256 da lista foi tirado dos arquivos cujo SHA-1 conferiu com o de lá. A lista entra no marcador da instalação, como o arquivo de travas do npm.
+
+O `stryker-net` vem como um pacote do NuGet (`.nupkg`), conferido por tamanho e checksum SHA-512 contra o manifesto. A Forja mesma o abre na pasta dela, sem `dotnet tool install`, e o `dotnet` do `PATH` executa o que está lá. Esse `dotnet` precisa ter o runtime do .NET 10: o `dotnet-sdk` que a Forja instala tem. Com um `dotnet` seu, mais antigo e sem esse runtime, o Stryker.NET não inicia e o gate de mutação fica inconclusivo em projeto C#.
 
 ### Onde ficam
 
@@ -152,7 +154,7 @@ Sem terminal (CI) ou com `--config`, a Forja não instala por conta própria. El
 ## O que continua por sua conta
 
 - **git**, **a CLI do agente** e o **login** dela.
-- Em Windows e Linux x64, as ferramentas de linguagem que a Forja instala (`go`, `node`, `dotnet-sdk`, `jdk`, `maven`, `gradle`) são opcionais: você pode usar as suas, desde que estejam no `PATH`. `golangci-lint`, `mypy`, `dotnet-coverage`, `google-java-format` e `pmd` também. O `stryker-js`, o `prettier`, o `eslint` e o `pit` são a exceção: a Forja só usa o que ela mesma instalou, na versão do manifesto, e um `stryker`, um `prettier`, um `eslint` ou um PIT seu não é usado.
+- Em Windows e Linux x64, as ferramentas de linguagem que a Forja instala (`go`, `node`, `dotnet-sdk`, `jdk`, `maven`, `gradle`) são opcionais: você pode usar as suas, desde que estejam no `PATH`. `golangci-lint`, `mypy`, `google-java-format` e `pmd` também. O `stryker-js`, o `prettier`, o `eslint`, o `pit` e o `stryker-net` são a exceção: a Forja só usa o que ela mesma instalou, na versão do manifesto, e um `stryker`, um `prettier`, um `eslint`, um PIT ou um `dotnet-stryker` seu não é usado.
 - Em outras plataformas, todas as ferramentas externas: gitleaks, osv-scanner, jscpd, Semgrep, mais `go`, `node`, `dotnet`, JDK e Maven ou Gradle conforme as linguagens dos seus repositórios.
 - O ambiente do projeto alvo: o `pytest` precisa importar no Python do repositório (`forja doctor` confere), e as dependências de teste de cada linguagem são do projeto.
 - Em repositório Java com `gradlew`, o `doctor` usa o wrapper do repositório e não pede o `gradle`.

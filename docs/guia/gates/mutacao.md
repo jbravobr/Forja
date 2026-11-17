@@ -43,7 +43,7 @@ nota = mortos / (mortos + sobreviventes)
 
 Um mutante que estoura o tempo conta como morto, desde que a máquina não seja a causa (veja "Quando roda"). Um mutante em linha que nenhum teste executa não roda e fica fora da nota; num comando que ocupa várias linhas, basta que o relatório de cobertura marque a linha do mutante ou a linha onde o comando começa. Se nenhum mutante rodou, não há nota e o gate passa. Uma nota abaixo de `min_score` reprova.
 
-Em Go não há nota. O gate segue o método que o Google descreve: um mutante por linha da mudança, nenhum em código árido, e cada mutante vivo é um achado (veja "Go: o método do Google"). Em JavaScript e TypeScript vale o mesmo método, e quem faz e roda os mutantes é o StrykerJS (veja "JavaScript e TypeScript: o StrykerJS"). Em Java também, com Maven ou com Gradle, e quem faz e roda os mutantes é o PIT (veja "Java: o PIT"). As outras pilhas (Python e C#) passam a esse método quando a mutação delas for feita pela ferramenta de cada uma; até lá valem a nota e as regras desta página.
+Em Go não há nota. O gate segue o método que o Google descreve: um mutante por linha da mudança, nenhum em código árido, e cada mutante vivo é um achado (veja "Go: o método do Google"). Em JavaScript e TypeScript vale o mesmo método, e quem faz e roda os mutantes é o StrykerJS (veja "JavaScript e TypeScript: o StrykerJS"). Em Java também, com Maven ou com Gradle, e quem faz e roda os mutantes é o PIT (veja "Java: o PIT"). Em C# também, e quem faz e roda os mutantes é o Stryker.NET (veja "C#: o Stryker.NET"). Python passa a esse método quando a mutação dele for feita pela ferramenta da linguagem; até lá valem para ele a nota e as regras desta página.
 
 ### Que alterações a Forja faz
 
@@ -87,7 +87,7 @@ Esta parte vem desligada. Sem pedido na política, a Forja faz como o `unclebob/
 line_tests = 1
 ```
 
-Por que vem desligada: medida em projetos de testes rápidos, a escolha dos testes deixou a mutação mais lenta em Python, Go, Java e C#. Cada mutante paga a partida da ferramenta de testes de qualquer jeito, e a escolha acrescenta uma execução que descobre os testes de cada linha e uma verificação inicial por conjunto de testes. O ganho esperado é em projeto cujos testes demoram, e ele ainda não foi medido. Ligar ou desligar não muda veredito, só o tempo.
+Por que vem desligada: medida em projetos de testes rápidos, a escolha dos testes deixou a mutação mais lenta em Python e em Go, e em Java e em C# quando a Forja ainda rodava os mutantes deles. Cada mutante paga a partida da ferramenta de testes de qualquer jeito, e a escolha acrescenta uma execução que descobre os testes de cada linha e uma verificação inicial por conjunto de testes. O ganho esperado é em projeto cujos testes demoram, e ele ainda não foi medido. Ligar ou desligar não muda veredito, só o tempo.
 
 Ligada, a Forja roda primeiro só os testes que executam as linhas do mutante, onde sabe quais são:
 
@@ -105,9 +105,8 @@ Como a Forja sabe os testes de cada linha, em cada pilha:
 | --- | --- | --- | --- | --- |
 | Python (pytest) | do próprio relatório de cobertura (coverage.py, um contexto por teste); sem execução a mais | o caso | a pedida | `-x` |
 | Go | de uma execução própria: um binário de teste por pacote e uma chamada por teste | a função de teste ou o subteste | os pacotes na ordem pedida; dentro do pacote, a ordem de declaração | `-failfast` |
-| C# (xUnit) | de uma execução própria com o `dotnet-coverage`, um instantâneo por teste | o caso | a pedida dentro da classe | `stopOnFail` do xUnit |
 
-JavaScript e TypeScript não estão na tabela: os mutantes deles são do StrykerJS, que escolhe os testes de cada mutante sozinho, e a chave `line_tests` não muda nada ali. Java também não: os mutantes dele são do PIT.
+JavaScript e TypeScript não estão na tabela: os mutantes deles são do StrykerJS, que escolhe os testes de cada mutante sozinho, e a chave `line_tests` não muda nada ali. Java também não: os mutantes dele são do PIT. Nem C#: os mutantes dele são do Stryker.NET.
 
 Nada do projeto é alterado. O que a Forja acrescenta entra pela linha de comando, por variável de ambiente ou por arquivo dela, fora do projeto. O que a execução própria grava fica em `.forja-test-lines/`, na pasta do projeto, e é apagado depois de lido.
 
@@ -115,8 +114,7 @@ Quando o mutante não tem testes escolhidos, vale o que vale com a chave desliga
 
 - o relatório não diz que teste executa a linha (uma linha executada só na carga do módulo, por exemplo);
 - a execução própria falhou ou o relatório dela não pôde ser lido;
-- os testes são tantos que não cabem numa linha de comando;
-- em C#, o `dotnet-coverage` não está instalado (`forja instalar` o instala).
+- os testes são tantos que não cabem numa linha de comando.
 
 Nesses casos o mutante é julgado pelo comando inteiro. Em Go, como no `unclebob/mutator`, ele é julgado antes pelos testes do pacote do seu arquivo (`go test` nesse pacote, no lugar de `./...`), e o sobrevivente do pacote é julgado pelo comando inteiro, porque a cobertura é medida sobre todos os pacotes e a linha pode ser exercitada só por teste de outro pacote.
 
@@ -132,7 +130,7 @@ O comando de testes dos mutantes é o do adaptador da linguagem. Um comando de t
 
 ### Mutação incremental
 
-Esta seção vale para Python e C#. Em Go, em JavaScript, em TypeScript e em Java só entram as linhas da mudança (veja "Go: o método do Google").
+Esta seção vale para Python. Em Go, em JavaScript, em TypeScript, em Java e em C# só entram as linhas da mudança (veja "Go: o método do Google").
 
 A Forja não muta o projeto todo, só o que a tentativa tocou. Entram:
 
@@ -377,17 +375,90 @@ As regras são por nome, sem resolver tipos nem importações, como em Go. O PIT
 
 **Sem o PIT.** Se ele não está instalado, o gate fica inconclusivo: nada mais roda os mutantes de um projeto Java. `forja instalar` o instala quando o repositório tem Java. A Forja só usa o PIT que ela mesma instalou.
 
+### C#: o Stryker.NET
+
+Num projeto C#, quem faz e roda os mutantes é o Stryker.NET 5.1.0. A Forja o instala na pasta dela (`forja instalar`): o pacote da ferramenta, que o `dotnet` executa. Ele pede o runtime do .NET 10, qualquer que seja a versão do .NET que o projeto usa; o `dotnet-sdk` que a Forja instala o traz. O projeto não precisa declarar o Stryker.NET, e nada é gravado nele: nem ferramenta, nem arquivo de configuração, nem relatório.
+
+O método e o veredito são os de Go: só as linhas da tentativa, nenhum achado em código árido, um por linha e sete por arquivo, sem nota, achado cobrado uma vez por tarefa e a resposta "não é útil".
+
+**Como roda.**
+
+1. A Forja mede a cobertura e aplica a regra da linha sem teste, como nas outras linguagens.
+2. A Forja faz uma cópia da cópia de trabalho da tentativa numa pasta temporária e roda o Stryker.NET dentro dela: na solução da raiz ou, quando a raiz tem um projeto só e nenhuma solução, a partir desse projeto, que tem de ser o de testes. A configuração é a da Forja (`stryker_forja.json`, que fica dentro da Forja), e as linhas da tentativa vão pela opção `--mutate`, um padrão por arquivo com as faixas de caracteres das linhas.
+3. O Stryker.NET compila o projeto uma vez, com todos os mutantes dentro e nenhum ligado. Roda os testes uma vez assim, anotando que testes executam cada mutante, e depois liga um mutante por execução, só com os testes dele. Mutantes que nenhum teste em comum executa rodam na mesma sessão de testes.
+4. A Forja lê o relatório do Stryker.NET e apaga a cópia. O que a compilação dele grava (`obj` e `bin`) fica numa pasta temporária fora da cópia, apagada junto.
+
+**Quais mutantes rodam e quais aparecem.** O Stryker.NET faz todo mutante que cabe inteiro numa faixa de linhas da tentativa, e pode fazer vários na mesma linha. A Forja não escolhe o que roda; escolhe o que mostra. Dos mutantes vivos, tirados os de código árido, aparecem um por linha e sete por arquivo, pelo mesmo sorteio de Go.
+
+Conta como vivo o mutante com que todos os testes passaram (`Survived`) e o mutante que nenhum teste executa (`NoCoverage`).
+
+As famílias são as cinco do Google. O que o Stryker.NET tem além delas fica desligado.
+
+| Família | Mutadores do Stryker.NET | Exemplos |
+| --- | --- | --- |
+| AOR | `Arithmetic`, `Bitwise`, `Assignment` | `a + b` por `a - b`, `a * b` por `a / b`, `a % b` por `a * b`; `a & b` por `a \| b`, `a << b` por `a >> b`; `a += b` por `a -= b` |
+| ROR | `Equality`, `Conditional` | `a < b` por `a <= b` e por `a > b`, `a == b` por `a != b`, `is` por `is not`; a condição de `x ? a : b` por `true` e por `false` |
+| LCR | `Logical`, `NullCoalescing`, `Assignment` em `??=` | `a && b` por `a \|\| b`, `and` por `or` num padrão; `a ?? b` por `b ?? a`, por `a` e por `b`; `a ??= b` por `a = b` |
+| UOI | `Boolean`, `Unary`, `Update` | `true` por `false`, `!a` por `a`, a condição de um `if` ou de um `while` negada; `-a` por `+a`, `~a` por `a`; `a++` por `a--` |
+| SBR | `Statement`, `Block` | o comando que é só uma expressão, removido: `fila.Guardar(item);`, `total++;`; `throw`, `break`, `continue`, `goto`, `yield` e o `return` sem valor, removidos; um bloco por `{}` |
+
+Desligados: `String`, `StringMethod`, `Regex`, `Linq`, `Math`, `Initializer`, `CollectionExpression` e `Checked`.
+
+**O texto do achado.** É o de Go e o do StrykerJS: `a - b -> a + b`, `delete total++;`, `empty the block`. A condição negada aparece como `a > 0 -> !(a > 0)`.
+
+**O que o Stryker.NET não faz, diante do método.**
+
+- Na remoção de comando, não tira declaração, comando com atribuição (`x = y;`, `x += y;`), `return` com valor, nem o `return`, o `break`, o `continue`, o `goto` e o `throw` que estão num `case`. Um `if` ou um laço inteiro não sai.
+- Um bloco só é esvaziado quando não há outro mutante dentro dele, e nunca dentro de um `case`.
+- Um mutante só é feito se cabe inteiro nas linhas da tentativa; em Go basta a linha em que ele começa.
+- Não faz mutante em valor que tem de ser constante: o de um `const`, o de um `enum`, o valor padrão de um parâmetro.
+- Um arquivo cujo nome tem `*`, `?`, `[`, `]`, `{`, `}` ou `!` seria lido pelo Stryker.NET como padrão. O gate fica inconclusivo.
+- O limite de tempo de cada mutante é do Stryker.NET: dez vezes o tempo que os testes dele levam sem mutante, contada a partida da ferramenta de testes, mais 3 segundos. O mutante que estoura conta como morto. A conferência de máquina ocupada, que a Forja faz onde roda os mutantes, não existe aqui.
+- Se algum teste falha sem mutante nenhum, o Stryker.NET para e o gate fica inconclusivo.
+
+**Código árido.** As regras são as do artigo, na forma de C#. Um mutante vivo em código árido não vira achado.
+
+| Árido em C# | Exemplo |
+| --- | --- |
+| linha de log: chamada a uma variável ou campo de nome `log` ou `logger`, em qualquer caixa, com ou sem `_` na frente, quando o nome do que é chamado começa por `Log`, `Trace`, `Debug`, `Info`, `Warn`, `Error`, `Fatal` ou `Verbose`. Vale com `?.` e com `!.` | `_logger.LogInformation("soma {S}", a + b)`, `Log.Warning(...)`, `this.logger?.Info(...)` |
+| console: `Console.Write` e `Console.WriteLine`, também em `Console.Out` e em `Console.Error` | `Console.WriteLine(a + b)` |
+| `Debug` e `Trace`, de `System.Diagnostics`: qualquer chamada. `Debug.Assert` é o `assert` de C# | `Debug.Assert(a > b)`, `Trace.WriteLine(a + b)` |
+| tempo: `Thread.Sleep` e `Task.Delay` | `Thread.Sleep(espera * 2)`, `await Task.Delay(n)` |
+| reserva de memória: os argumentos de `new` de `List`, `Dictionary`, `HashSet`, `Queue`, `Stack`, `SortedList`, `PriorityQueue` e `StringBuilder` | `new List<int>(n + 1)` |
+| texto de erro: os argumentos de `new` de uma classe cujo nome termina em `Exception`. O texto não muda; o `throw` pode sair | `throw new ArgumentException("fora: " + (a - b))` |
+| métodos de `Object` que costumam ser gerados | o corpo de `Equals`, `GetHashCode` e `ToString` |
+| módulo de injeção de dependência | o corpo de `Load` numa classe que estende `Module` (Autofac) ou `NinjectModule` (Ninject) |
+| consulta a cache | `if (cache.TryGetValue(k, out var v)) return v;` e `if (cache.ContainsKey(k)) return cache[k];`, inteiros |
+| comando composto só com código árido | um `if`, laço, `switch`, `case`, `try`, `catch`, `finally`, `using` ou `lock` cujo corpo só tem código árido é árido inteiro, com a condição; vale para o corpo vazio. O `break` que fecha um `case` não conta |
+| corpo de função | o corpo de um método, de um construtor, de um acessor de propriedade, de uma função local ou de uma função anônima não é esvaziado |
+
+Uma alteração fica de fora mesmo em código que não é árido: comparar `.Count`, `.Length` ou `.Count()` com `0` nunca vira uma comparação sempre verdadeira ou nunca verdadeira (`xs.Count > 0` não vira `xs.Count >= 0` nem `xs.Count < 0`).
+
+O que não é árido:
+
+- outra chamada a algo de nome `log` (`log.Append(...)`) e um método `Log` de outra coisa (`razao.Log(...)`);
+- `relogio.Sleep(...)`: só o `Sleep` de `Thread` e o `Delay` de `Task`;
+- a função escrita dentro de código árido: em `_logger.LogDebug(xs.Select(x => x + 1))`, o `x + 1` é código como outro qualquer;
+- a condição de um `if` cujo corpo faz alguma coisa além de registrar;
+- o `throw`: o texto do erro não muda, mas o `throw` pode ser removido, e a condição que leva a ele continua mutada.
+
+As regras são por nome, sem resolver tipos nem `using`, como em Go. O artigo não traz regras para C#: estas são as gerais dele e as que ele tem para outra linguagem onde C# tem a mesma coisa.
+
+**O veredito.** É o de Go, com os mesmos textos de achado. Para o mutante que nenhum teste executa, o texto é `change not noticed (uncovered): ...`. Não há nota, e `thresholds.csharp.min_score` não tem efeito.
+
+**Sem o Stryker.NET.** Se ele não está instalado, o gate fica inconclusivo: nada mais roda os mutantes de um projeto C#. `forja instalar` o instala quando o repositório tem C#. Um `dotnet-stryker` que você tenha instalado por conta própria não é usado: a Forja roda a versão do manifesto dela.
+
 ### Chaves
 
 | Chave | Tipo | Padrão | Efeito |
 | --- | --- | --- | --- |
 | `mode` | `blocking` ou `observation` | `observation` | `blocking` exige `promotion` |
 | `on_inconclusive` | `block` ou `premise` | `premise` | o que fazer quando a medição não pôde ser feita |
-| `thresholds.<linguagem>.min_score` | número maior que `0` e até `1` | `0.80`; `0.70` para `python` | nota mínima. Valor fora dessa faixa é ignorado e vale o padrão. Não vale para `go`, para `typescript` nem para `java`, que não têm nota. |
-| `limits.workers` | inteiro maior que `0` | o número de processadores | quantos mutantes rodam em paralelo, no máximo. Cada trabalhador usa uma cópia do projeto, e nunca há mais trabalhadores que mutantes a rodar. Valor que não é inteiro positivo é ignorado. Com o StrykerJS, é o número de executores de teste dele; sem a chave, o StrykerJS decide (um a menos que o número de processadores, ou todos quando são até quatro). Com o PIT, é o número de processos de teste dele (`--threads`), nunca mais que as linhas da tentativa. |
-| `limits.line_tests` | inteiro | `0` (desligado) | `1` ou mais liga "Os testes da linha primeiro". Não muda veredito, só o tempo. Sem efeito em JavaScript, em TypeScript e em Java. |
+| `thresholds.<linguagem>.min_score` | número maior que `0` e até `1` | `0.70` para `python` | nota mínima. Valor fora dessa faixa é ignorado e vale o padrão. Só vale para `python`: `go`, `typescript`, `java` e `csharp` não têm nota. |
+| `limits.workers` | inteiro maior que `0` | o número de processadores | quantos mutantes rodam em paralelo, no máximo. Cada trabalhador usa uma cópia do projeto, e nunca há mais trabalhadores que mutantes a rodar. Valor que não é inteiro positivo é ignorado. Com o StrykerJS, é o número de executores de teste dele; sem a chave, o StrykerJS decide (um a menos que o número de processadores, ou todos quando são até quatro). Com o PIT, é o número de processos de teste dele (`--threads`), nunca mais que as linhas da tentativa. Com o Stryker.NET, é o número de sessões de teste dele (`--concurrency`), nunca mais que as linhas da tentativa; sem a chave, o Stryker.NET decide (metade dos processadores). |
+| `limits.line_tests` | inteiro | `0` (desligado) | `1` ou mais liga "Os testes da linha primeiro". Não muda veredito, só o tempo. Sem efeito em JavaScript, em TypeScript, em Java e em C#. |
 
-O padrão menor de Python existe porque a mutação nessa linguagem é mais lenta e mais frágil.
+O padrão de Python é menor que o que as outras linguagens tinham (`0.80`) porque a mutação nessa linguagem é mais lenta e mais frágil.
 
 ```toml
 # Torna a mutação bloqueante. Ela nasce em observação, então a promoção
@@ -397,20 +468,16 @@ mode = "blocking"
 on_inconclusive = "premise"   # se os testes não rodarem, segue com a lacuna declarada
 promotion = { date = 2030-01-31, reason = "a suíte do repositório já mata mais de 90% dos mutantes" }
 
-# Nota mínima mais exigente só para Python. As outras linguagens mantêm os padrões.
+# Nota mínima mais exigente para Python, a única linguagem que ainda tem nota.
 [checks.mutation.thresholds.python]
 min_score = 0.85
-
-# Nota mínima para C#, que não tem valor próprio por padrão (vale 0.80).
-[checks.mutation.thresholds.csharp]
-min_score = 0.75
 
 # Dois mutantes em paralelo, para uma máquina compartilhada ou com pouca memória.
 [checks.mutation.limits]
 workers = 2
 ```
 
-O exemplo faz três coisas independentes, e cada bloco pode ser usado sozinho. Sem `[checks.mutation]`, a mutação continua em observação. `min_score` é por linguagem porque a nota depende de quão frágil a mutação é em cada uma. `workers` vale para o repositório todo.
+O exemplo faz três coisas independentes, e cada bloco pode ser usado sozinho. Sem `[checks.mutation]`, a mutação continua em observação. `min_score` é por linguagem, e hoje só Python tem nota. `workers` vale para o repositório todo.
 
 ### Linha sem teste
 
@@ -420,11 +487,11 @@ Se a tentativa acrescenta uma linha com ponto de mutação que nenhum teste exec
 no test runs this new line; a test for it is needed before mutation
 ```
 
-Em observação, o achado só aparece no relatório. Em bloqueio, a tentativa volta ao agente com a lista de linhas. Em Go, em JavaScript, em TypeScript e em Java a regra é a mesma, e vale também para linha de código árido.
+Em observação, o achado só aparece no relatório. Em bloqueio, a tentativa volta ao agente com a lista de linhas. Em Go, em JavaScript, em TypeScript, em Java e em C# a regra é a mesma, e vale também para linha de código árido.
 
 ### Quando a nota fica abaixo do limite
 
-Em Go, em JavaScript, em TypeScript e em Java não há nota; o que acontece com um mutante vivo está em "Go: o método do Google". Nas outras pilhas, o resultado é reprovado, com:
+Em Go, em JavaScript, em TypeScript, em Java e em C# não há nota; o que acontece com um mutante vivo está em "Go: o método do Google". Em Python, o resultado é reprovado, com:
 
 - um achado `the tests do not notice enough changes to the new code`, com a nota medida (duas casas) e o limite;
 - um achado por mutante sobrevivente, no formato `change not noticed (survived): <original> -> <mutante>`, com arquivo e linha.
@@ -450,6 +517,13 @@ A lista de sobreviventes diz ao agente que teste falta: cada linha é uma mudan�
 | o Maven, o Gradle ou o PIT termina com erro (o projeto não compila, os testes falham sem mutante) | `mutation: pit ended with <código>` |
 | o PIT não termina em uma hora | `mutation: <programa> timed out`, com o `gradle` ou o `java` que o roda |
 | o relatório do PIT não pôde ser lido | `mutation: the report of pit cannot be read (<motivo>)` |
+| projeto C#, e o Stryker.NET não está instalado | `mutation: stryker-net cannot run (Stryker.NET is not installed (forja instalar))` |
+| projeto C#, e a tentativa mexeu num arquivo cujo nome o Stryker.NET leria como padrão | `mutation: stryker-net cannot run (a file whose name Stryker.NET would read as a pattern)` |
+| projeto C#, e um arquivo mexido não pôde ser lido como texto em UTF-8 | `mutation: stryker-net cannot run (a file that cannot be read as the compiler reads it)` |
+| projeto C#, e as linhas da tentativa não cabem numa linha de comando | `mutation: stryker-net cannot run (the command line would not take these lines)` |
+| o Stryker.NET termina com erro (o projeto não compila, um teste falha sem mutante, a pasta não é a de uma solução nem a de um projeto de testes) | `mutation: stryker-net ended with <código>` |
+| o Stryker.NET não termina em uma hora | `mutation: <programa> timed out`, com o `dotnet` que o roda |
+| o relatório do Stryker.NET não foi escrito ou não pôde ser lido | `mutation: the report of stryker-net cannot be read (<motivo>)` |
 | a linguagem não tem cobertura disponível | não aplicável |
 
 Em `observation`, o inconclusivo só aparece no relatório. Em `blocking`, `on_inconclusive` decide entre bloquear a tarefa (`block`) e seguir declarando a lacuna (`premise`).
