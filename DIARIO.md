@@ -1222,7 +1222,7 @@ Orçamento declarado: 6 h, 8 núcleos na suíte rápida e 4 no `scripts/mutate.p
 - **Ponto 1: "Sem supressão".** O mutante de `sites.py:61` não entra no `mutation-suppressions.toml`. O código não mudou: quando a semente o sorteia, o script termina em 3 com ele. A leitura de que o código fica como está é minha.
 - **Ponto 2: "Sim, não usamos mais o indicador, aprendemos isto com o material lido do Google sobre mutação".** A chave `min_score` fica recusada.
 - **Pontos 3, 4 e 6: "OK".**
-- **Ponto 5: "Explique melhor".** Expliquei na conversa, com três saídas; está sem decisão. As três: deixar como está (mexer em código desses dois arquivos termina o script em 3, e quem roda lê a mensagem); o script passar a listar, sem reprovar, os arquivos que o `pyproject.toml` disser que rodam em outro processo; ou escrever testes rápidos que rodem os dois lançadores dentro do processo de teste.
+- **Ponto 5: "Explique melhor".** Expliquei na conversa, com três saídas. A resposta do dono não escolheu nenhuma das três e deu a regra: "para todas as linguagens da Forja existe uma aplicação externa que trata o teste de mutação, logo reprovação deveriam vir ou destas ferramentas ou do output destas ferramentas e analisadas pela Forja, óbvio com a REGRA DE OURO que é seguir o que os artigos lidos e aprendidos do Google determinam". E em seguida: "Arquivos sem testes ou linhas não testadas deveriam ser travadas sobre o mandate de Code Coverange e não mutação. Só pode ser mutado o que possui teste." Feito no `scripts/mutate.py`; o gate do produto fica para a tarefa seguinte. Está tudo na entrada seguinte.
 - **Ponto 7:** não foi comentado.
 - **"commit, mas novamente a branch de trabalho era o outro Worktree existente, então novamente estamos com branches divergentes".** Commitei. Conferi as branches antes: `correcoes-p0` (`ae26b21`, o checkout principal, sem nada pendente) é ancestral de `mutacao-nova-abordagem`. Não há commit lá que falte aqui; ela está atrás, e um avanço rápido (`git merge --ff-only`) a traz para cá sem conflito. Não o fiz: o plano de 16/11 deixa a ida da branch a `correcoes-p0` com o dono, e perguntei.
 
@@ -1329,10 +1329,81 @@ No worktree, um comando de cada vez.
 ### Para retomar
 
 - **Onde se trabalha:** no worktree `.claude/worktrees/mutacao-nova-abordagem`. O checkout principal está em `correcoes-p0`.
-- **A tarefa 9 está em `916c52e`,** commitada a pedido do dono em 17/11/2026. A ida da branch a `correcoes-p0` espera a resposta dele: é um avanço rápido, sem conflito.
+- **A tarefa 9 está em `916c52e`,** commitada a pedido do dono em 17/11/2026.
 - **Para ver a mutação desta tarefa:** `scripts/mutate.py --base 4fbf002`.
-- **Abertos para o dono:** o ponto 5 do começo desta entrada (os dois lançadores que reprovam o script), a ida da branch a `correcoes-p0`, e os pontos 3 a 6 da entrada da tarefa 8, de que ele não falou.
-- **Seguinte, fora da fila da mutação:** a fila do suporte por linguagem (instalar dependência nova só existe para PyPI) e o que o dono decidiu em 14/11, em "Pendências abertas".
+- **Abertos para o dono:** os pontos 3 a 6 da entrada da tarefa 8, de que ele não falou. O ponto 5 foi decidido e a branch foi a `correcoes-p0`: entrada seguinte.
+- **Seguinte:** a verificação de cobertura, da entrada seguinte. Depois dela, fora da mutação: a fila do suporte por linguagem (instalar dependência nova só existe para PyPI) e o que o dono decidiu em 14/11, em "Pendências abertas".
 - **Para rodar a suíte com as ferramentas da Forja:** `suite.ps1 -minutos <n> -nome <log> -pytest "<argumentos>"`, na pasta `tarefa9`. Os argumentos são separados por espaço: uma expressão de `-k` ou de `-m` com espaço não passa.
 - Nesta sessão nada foi recusado pelo classificador de permissões.
 - O resto de "Para retomar" das entradas das tarefas 4, 6, 7 e 8 continua valendo.
+
+## 17/11/2026 — decisão do dono: linha e arquivo sem teste são da cobertura, não da mutação
+
+Mesma sessão da tarefa 9, depois do commit `916c52e`. Mudou o `scripts/mutate.py` e os testes dele: commit `3322cd3`, feito quando o dono pediu. O gate do produto não mudou: fica para a tarefa descrita no fim desta entrada.
+
+### Decisão do dono
+
+Respondendo ao ponto 5 da entrada da tarefa 9, em duas mensagens:
+
+- "para todas as linguagens da Forja existe uma aplicação externa que trata o teste de mutação, logo reprovação deveriam vir ou destas ferramentas ou do output destas ferramentas e analisadas pela Forja, óbvio com a REGRA DE OURO que é seguir o que os artigos lidos e aprendidos do Google determinam".
+- "Arquivos sem testes ou linhas não testadas deveriam ser travadas sobre o mandate de Code Coverange e não mutação. Só pode ser mutado o que possui teste."
+
+É o que o artigo diz: só a linha do diff que é coberta e não é árida ganha mutante, e a cobertura do diff é mostrada à parte, na revisão de código.
+
+### O que o código mostra
+
+- **A Forja não tem verificação de cobertura.** `checks/coverage.py` só mede, para a mutação e para o CRAP; nenhuma classe de verificação julga a cobertura, e `checks/specs.py` não tem um `coverage`.
+- **Quem trava a linha nova sem teste é só o gate de mutação** (`UNTESTED_LINE`, em `checks/mutation.py`), e o achado vai ao autor de testes pelo tipo dele (`orchestrator/task_cycle.py`, `untested_targets`).
+- **A mutação nasce em `observation`.** Sem a promoção dela, a linha nova sem teste hoje só aparece no relatório.
+- Não li por inteiro `core/gates`, o `measurer.py` nem a política: o plano abaixo é um esboço.
+
+### Feito nesta sessão
+
+- **No `scripts/mutate.py`, só um mutante reprova.** O arquivo-fonte que nenhum teste rápido executa não ganha mutante e é listado (`no test runs it (no mutant)`), como a linha mexida sem teste já era. A decisão 20 da entrada da tarefa 9 caiu, com a função que a servia; o cosmic-ray volta a não ser perguntado sobre arquivo sem teste.
+- Com isso os dois lançadores (`coverage_driver.py` e `cosmic_ray_driver.py`) deixam de reprovar o script: o ponto 5 está fechado.
+
+### Não feito, de propósito
+
+**A linha sem teste continua no gate de mutação do produto.** Tirá-la agora deixaria a linha nova sem teste sem trava nenhuma, porque a verificação de cobertura não existe. As duas mudanças andam juntas. Até lá valem as decisões 1 a 5 da entrada da tarefa 9, que a tarefa seguinte desfaz (`makeable`, `unreached` e `Untested` saem).
+
+### Verificação
+
+- `ruff check .`, `ruff format --check` e `mypy`: limpos, 685 arquivos.
+- Testes do script: 44 rápidos e os 3 `slow`, com o cosmic-ray de verdade, aprovados. A suíte rápida inteira e a completa não rodaram depois desta mudança, que só toca o script e o arquivo de teste dele.
+- `scripts/mutate.py --max-workers 4 --base 4fbf002`, com cobertura nova (418 s) e limite de tempo forçado, semente `26521ed6`: 22 mutantes, todos mortos, código de saída 0. Os dois arquivos sem teste rápido saíram listados, sem reprovar. Log em `tarefa9\mutate.log`; o da rodada anterior passou a `mutate-4.log`.
+
+### A tarefa seguinte: a verificação de cobertura
+
+**Propósito:** a linha acrescentada que nenhum teste executa e o arquivo de produção que nenhum teste carrega passam a ser travados por uma verificação de cobertura, e o gate de mutação só muta o que tem teste, igual nas seis linguagens.
+
+**Pronto quando:** a verificação nova reprova a linha executável acrescentada sem teste e o arquivo mexido que nenhum teste carrega, nas seis linguagens, provado com a ferramenta de cobertura de verdade de cada uma; `checks/mutation.py` não tem mais achado de linha sem teste; o planejador (`protects`, `weak_nets`) soma as duas verificações; o guia diz o que cada uma faz; a suíte completa com `slow` passa; medido antes e depois.
+
+**Decisões minhas no esboço, para o dono vetar antes de a tarefa começar:**
+
+1. **Nome e lugar:** verificação `coverage`, no gate 7, antes de `mutation`.
+2. **Modo padrão `blocking`.** O dono disse "travadas"; hoje a regra só trava se a mutação foi promovida. Muda o comportamento padrão de todo projeto.
+3. **A regra é a de hoje, linha a linha:** toda linha executável acrescentada precisa de um teste que a execute, árida ou não. Não é um percentual de cobertura do diff.
+4. **O achado é o mesmo** (`FindingKind.UNTESTED_LINE`), e vai ao autor de testes como hoje.
+5. **O relatório de cobertura tem de trazer todo arquivo de produção da tentativa, carregado ou não.** É o adaptador de cada linguagem que absorve isso. Hoje o `coverage.py` e o Vitest deixam de fora o arquivo que nenhum teste carrega (visto nesta sessão); Go, Java, C# e o Jest não foram conferidos.
+6. **A cobertura continua medida uma vez por tentativa** e dividida entre `coverage`, `mutation` e `crap`.
+
+**A fila, uma tarefa por sessão, na ordem, com as proteções de sempre:**
+
+| # | Tarefa | Pronto quando |
+| --- | --- | --- |
+| 1 | **A verificação `coverage` no núcleo:** política, `specs`, medidor, guia. Passa para ela a regra do arquivo que o relatório conhece. A mutação fica só com o caso do arquivo fora do relatório, até a tarefa de cada linguagem. | os casos de linha sem teste das seis linguagens reprovam pela verificação nova; medido antes e depois |
+| 2 | **Python:** o relatório do `coverage.py` traz o arquivo que nenhum teste importa. | provado com a ferramenta de verdade; o caso sai da mutação em Python |
+| 3 | **JavaScript e TypeScript com Vitest.** | o mesmo |
+| 4 | **JavaScript e TypeScript com Jest.** | o mesmo |
+| 5 | **Go.** | o mesmo, ou a prova de que o perfil já traz o arquivo |
+| 6 | **Java, com Maven e com Gradle.** | o mesmo, para o JaCoCo |
+| 7 | **C#.** | o mesmo, para o coverlet |
+| 8 | **Fecho:** saem `makeable`, `unreached`, `Untested` e o uso das regras de Go para dizer linha sem teste; a suíte completa com `slow`. | a leva pronta |
+
+A primeira sessão dessa fila começa lendo por inteiro `checks/coverage.py`, `core/gates`, a política e o `measurer.py`, e fecha este plano antes de escrever código.
+
+### Para retomar
+
+- **Commitado a pedido do dono, em 17/11/2026:** o script e os testes dele em `3322cd3`, e esta entrada no commit seguinte.
+- **`correcoes-p0` foi avançada até a ponta desta branch,** por avanço rápido (`git merge --ff-only`), a pedido do dono, no mesmo dia. As duas branches apontam para o mesmo commit. Nada foi enviado ao remoto: `origin/correcoes-p0` e `origin/mutacao-nova-abordagem` continuam onde estavam.
+- **A próxima sessão** é a tarefa 1 da fila acima. O dono recebeu as seis decisões do esboço e não falou delas: continuam para ele vetar.
