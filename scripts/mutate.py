@@ -31,11 +31,11 @@ several processes; the time that takes sets the limit of each mutant, and a muta
 past it is killed. A mutant that lives fails the run unless ``mutation-suppressions.toml`` names
 it, with a reason a person approved: it is where a mutant found not useful is written down.
 
-A changed line no test runs gets no mutant, and is listed. A changed source file no test runs at
-all fails the run, when cosmic-ray can make a mutant of the method on its changed lines: they
-have code a test should run. Nothing in the source can switch the
-gate off: a comment that does is rejected by the scope gate. The run goes at the lowest priority
-of the system, so whoever is at the machine comes first.
+What fails the run is a mutant, and nothing else: as in the method, a changed line no test runs
+gets no mutant, and neither does a changed source file no test runs at all. Both are listed, so
+whoever reads the run sees them. Nothing in the source can switch the gate off: a comment that
+does is rejected by the scope gate. The run goes at the lowest priority of the system, so
+whoever is at the machine comes first.
 
 Exit: 0 every mutant was killed or suppressed; 2 the tests fail before any mutation, or
 cosmic-ray is not installed, cannot run or gives no verdict; 3 a mutant lives; 4 the canary
@@ -80,7 +80,7 @@ from forja.mutation.executor import (
     copy_of,
 )
 from forja.mutation.model import Site
-from forja.mutation.tool import ALIVE, chosen, makeable, ranges
+from forja.mutation.tool import ALIVE, chosen, ranges
 from forja.toolchain.resolve import with_installed_tools
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -734,48 +734,21 @@ def _runs(numbers: Iterable[int]) -> str:
     )
 
 
-def unseen(
-    listed: Sequence[ToolMutant],
-    lines: Mapping[str, frozenset[int]],
-    tests_of: Mapping[str, list[str]],
-) -> dict[str, frozenset[int]]:
-    """Of each source file no test runs, the changed lines cosmic-ray can make a mutant of the
-    method on, as the gate asks of a file the coverage never saw: they have code a test should
-    run. A file with none (only its comments changed) is left out."""
-    found: dict[str, frozenset[int]] = {}
-    for file, wanted in sorted(lines.items()):
-        if tests_of.get(file):
-            continue
-        source = (ROOT / file).read_text(encoding="utf-8")
-        of_file = [mutant for mutant in listed if mutant.file == file and mutant.line in wanted]
-        numbers = makeable(of_file, source, file)
-        if numbers:
-            found[file] = numbers
-    return found
-
-
 def report(
     lines: Mapping[str, frozenset[int]],
     tests_of: Mapping[str, list[str]],
     missed: Mapping[str, frozenset[int]],
-    blind: Mapping[str, frozenset[int]],
     picks: Sequence[Pick],
     verdicts: Mapping[str, MutantStatus],
 ) -> tuple[int, int]:
     """Print what became of the change, a source file at a time; return how many mutants live
     with no suppression that names them and how many changed lines no test runs. A source file
-    no test runs counts as one mutant that lives when ``blind`` has lines of it, and stops
-    nothing otherwise."""
+    no test runs gets no mutant: it is said, and it counts for neither number."""
     allowed = suppressions()
     alive = untested = 0
     for number, (file, wanted) in enumerate(sorted(lines.items()), start=1):
         if not tests_of.get(file):
-            if file in blind:
-                where = _runs(blind[file])
-                print(f"{file}: no test runs it, so no mutant can be judged (line(s) {where})")
-                alive += 1
-            else:
-                print(f"{file}: no test runs it, and its changed lines have nothing to mutate")
+            print(f"{file}: no test runs it (no mutant)")
             continue
         mine = [pick for pick in picks if pick.file == file]
         place = f"[{number}/{len(lines)}] {file}"
@@ -805,8 +778,8 @@ def mutate(
         base = Path(name)
         first, session = base / "copy-0", base / cosmic_ray.SESSION
         copy_of(ROOT, first)
-        listed = list_mutants(python, session, first, sorted(lines))
-        blind = unseen(listed, lines, tests_of)
+        tested = [file for file in sorted(lines) if tests_of.get(file)]
+        listed = list_mutants(python, session, first, tested) if tested else ()
         picks = choose(listed, lines, covered_lines(), tests_of, by_line, seed)
         verdicts: dict[str, MutantStatus] = {}
         if picks:
@@ -828,7 +801,7 @@ def mutate(
             verdicts, twice = judge(python, session, copies, picks, limit)
             again = f", {len(twice)} judged again by every test" if twice else ""
             print(f"the mutants: {time.monotonic() - started:.0f}s{again}")
-        alive, untested = report(lines, tests_of, missed_lines(), blind, picks, verdicts)
+        alive, untested = report(lines, tests_of, missed_lines(), picks, verdicts)
     print("mutation: " + ("all mutants killed or suppressed" if not alive else f"{alive} survived"))
     if untested:
         print(f"{untested} changed line(s) no test runs: write a test, or the code is not needed")

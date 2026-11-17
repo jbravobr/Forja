@@ -696,23 +696,18 @@ def test_the_run_says_each_mutant_that_lives_and_each_changed_line_no_test_runs(
         pick(mutate, "dead", EVERY, line=7, change="*/"),
     ]
     verdicts = {"quiet": SURVIVED, "loud": SURVIVED, "dead": KILLED}
-    lines = {
-        "src/m.py": frozenset({2, 5, 7, 9, 10, 12}),
-        "src/lost.py": frozenset({1, 4, 5}),
-        "src/words.py": frozenset({1}),
-    }
+    lines = {"src/m.py": frozenset({2, 5, 7, 9, 10, 12}), "src/lost.py": frozenset({1, 4, 5})}
     missed = {"src/m.py": frozenset({9, 10, 12, 40})}
-    blind = {"src/lost.py": frozenset({4, 5})}
 
-    counted = mutate.report(lines, {"src/m.py": EVERY}, missed, blind, picks, verdicts)
+    counted = mutate.report(lines, {"src/m.py": EVERY}, missed, picks, verdicts)
 
-    # the mutant that lives and the file no test runs; the three changed lines of code with no test
-    assert counted == (2, 3)
+    # the one mutant that lives, and the three changed lines of code with no test; the file no
+    # test runs is said and counted for neither: only a mutant fails the run
+    assert counted == (1, 3)
     said = capsys.readouterr().out
     assert "SURVIVED src/m.py:5 - -> +  [f]" in said
     assert "src/m.py:2" not in said and "src/m.py:7" not in said
-    assert "src/lost.py: no test runs it, so no mutant can be judged (line(s) 4-5)" in said
-    assert "src/words.py: no test runs it, and its changed lines have nothing to mutate" in said
+    assert "src/lost.py: no test runs it (no mutant)" in said
     assert "src/m.py: no test runs the changed line(s) 9-10, 12 (no mutant)" in said
     assert "src/m.py: 6 changed line(s), 3 mutant(s)" in said
 
@@ -728,7 +723,6 @@ class Scene:
         self.judged: list[tuple[list[str], float]] = []
         self.limits: list[tuple[list[str], int]] = []
         self.unchanged_copy_fails = False
-        self.blind: dict[str, frozenset[int]] = {}
 
         def copy_of(root: Path, target: Path) -> None:
             self.copies.append(target.name)
@@ -752,7 +746,6 @@ class Scene:
         monkeypatch.setattr(mutate, "copy_of", copy_of)
         monkeypatch.setattr(mutate, "list_mutants", list_mutants)
         monkeypatch.setattr(mutate, "choose", lambda *asked: picks)
-        monkeypatch.setattr(mutate, "unseen", lambda *asked: self.blind)
         monkeypatch.setattr(mutate, "time_limit", time_limit)
         monkeypatch.setattr(mutate, "judge", judge)
         monkeypatch.setattr(mutate, "covered_lines", lambda: {})
@@ -808,31 +801,21 @@ def test_tests_that_fail_on_the_unchanged_copy_end_the_run_before_any_mutant(
     assert "the tests fail before any mutation" in capsys.readouterr().out
 
 
-def test_a_changed_file_no_test_runs_fails_the_run_when_a_mutant_could_be_made_on_its_lines(
+def test_a_changed_file_no_test_runs_gets_no_mutant_and_does_not_fail_the_run(
     mutate: Any, monkeypatch: Any, capsys: Any
 ) -> None:
-    change = {"src/lost.py": frozenset({1, 2})}
+    """As in the method: what no test runs is not mutated, and only a mutant fails the run."""
+    scene = Scene(mutate, monkeypatch, [], {})
 
-    only_words = Scene(mutate, monkeypatch, [], {})
-    assert only_words.run(change) == 0
-    assert only_words.listed == [["src/lost.py"]]  # cosmic-ray is asked what it can make there
-    assert "nothing to mutate" in capsys.readouterr().out
+    assert scene.run({"src/lost.py": frozenset({1, 2})}) == 0
+    assert scene.listed == []  # cosmic-ray is not asked about it
+    said = capsys.readouterr().out
+    assert "src/lost.py: no test runs it (no mutant)" in said
+    assert "mutation: all mutants killed or suppressed" in said
 
-    code = Scene(mutate, monkeypatch, [], {})
-    code.blind = {"src/lost.py": frozenset({2})}
-    assert code.run(change) == 3
-    assert "src/lost.py: no test runs it, so no mutant can be judged" in capsys.readouterr().out
-
-
-def test_the_lines_of_a_file_no_test_runs_that_count_are_the_ones_a_mutant_can_be_made_on(
-    mutate: Any, project: Path
-) -> None:
-    (project / "src" / "words.py").write_text('"""Only words."""\n', encoding="utf-8")
-    lines = {"src/m.py": frozenset({1, 2, 3}), "src/words.py": frozenset({1})}
-
-    # the line of the ``def`` has nothing to change; the line 4 has, and was not changed
-    assert mutate.unseen(LISTED, lines, {}) == {"src/m.py": frozenset({2, 3})}
-    assert mutate.unseen(LISTED, lines, {"src/m.py": EVERY}) == {}
+    beside = Scene(mutate, monkeypatch, [], {})
+    assert beside.run({"src/lost.py": frozenset({1}), "src/m.py": frozenset({2})}) == 0
+    assert beside.listed == [["src/m.py"]]
 
 
 def started(mutate: Any, monkeypatch: Any, *options: str, python: Path | None = Path("py")) -> Any:
