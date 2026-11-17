@@ -182,7 +182,7 @@ Um limiar vale para uma linguagem. A tabela abaixo traz, por verificação, o no
 | --- | --- | --- | --- | --- |
 | `complexity` | `max_ccn` | `15` | maior que zero; a parte decimal é descartada | complexidade ciclomática máxima de uma função. Reprova só função nova ou que piorou; o passivo antigo não reprova. |
 | `crap` | `max_crap` | `30.0` | maior que zero | índice CRAP máximo de uma função, que é a complexidade ao quadrado vezes (1 - cobertura) ao cubo, mais a complexidade. Reprova só função nova ou que piorou. |
-| `mutation` | `min_score` | `0.80`; `0.70` para `python` | maior que zero e no máximo `1` | fração mínima de mutantes mortos (mortos sobre mortos mais sobreviventes). Abaixo disso, reprova. Não vale para `go`, que não tem nota: lá um mutante vivo basta (veja `gates\mutacao.md`). |
+| `mutation` | `min_score` | nenhum | maior que zero e no máximo `1` | sem efeito: nenhuma linguagem tem nota de mutação, e um mutante vivo basta (veja `gates\mutacao.md`). A chave continua aceita, para o `forja.toml` de antes não ser recusado. |
 | `module_depth` | `max_interface_ratio` | `1.0` | maior que zero | razão máxima entre a superfície pública (um por nome público, mais um por parâmetro) e as instruções do módulo. Acima dela o módulo é raso. Reprova só módulo novo ou que ficou mais raso. |
 | `module_depth` | `min_statements` | `10` | maior que zero | módulo com menos instruções que isso é deixado em paz. |
 | `package_metrics` | `max_distance` | `0.8` | maior que zero | distância máxima de um diretório à sequência principal. Reprova só diretório tocado pela tentativa, acima do limite e que se afastou ou é novo. |
@@ -202,10 +202,6 @@ max_ccn = 10
 
 [checks.complexity.thresholds.typescript]
 max_ccn = 12
-
-# Pontuação mínima de mutação só para Go (o padrão do Go é 0.70).
-[checks.mutation.thresholds.go]
-min_score = 0.75
 
 # Dependências novas precisam ter ao menos 60 dias de publicação em Python.
 [checks.new_dependency.thresholds.python]

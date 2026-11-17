@@ -13,6 +13,7 @@ it: the line is one a test runs, or the attempt would have been turned back for 
 test before any mutant ran, so the code is reached by the tests and the change is seen by none.
 """
 
+import ast
 import re
 from collections.abc import Callable, Iterable, Sequence
 
@@ -21,7 +22,7 @@ from tree_sitter import Node
 from forja.core.reports.formats import ReportFormat
 from forja.core.reports.models import MutantStatus, ToolMutant
 from forja.mutation.arid import RULES, Arid
-from forja.mutation.choice import choose
+from forja.mutation.choice import choose, one_for_each_place
 from forja.mutation.model import Site
 from forja.mutation.sites import tree
 
@@ -394,6 +395,158 @@ def _pit_statement(on_line: list[Node], line: int) -> Node | None:
     found = [node for node in on_line if node.type.endswith(_JAVA_STATEMENTS)]
     starting = [node for node in found if node.start_point.row + 1 == line]
     return next(iter(starting or reversed(found)), None)
+
+
+# -- cosmic-ray ----------------------------------------------------------------------------------
+#
+# cosmic-ray says where each mutant is and names the operator that makes it; the name says the
+# change (``core/ReplaceBinaryOperator_Add_Sub``). It makes every change of one operator into
+# another, and the Forja, which tells it which mutants to run, takes the ones of the families of
+# the method. A change that breaks the types of the operands, or that may never end, would be
+# killed by any test that runs the line, and would say the line is tested when it is only run:
+# an arithmetic operator is changed into another arithmetic one and never into ``**``, a bitwise
+# one into another bitwise one, a shift into the other shift, a comparison into another
+# comparison, and ``is`` into ``is not``. The tables were taken from the source of cosmic-ray
+# 8.9.0, operator by operator.
+
+_COSMIC_RAY_ARITHMETIC = {
+    "Add": "+",
+    "Sub": "-",
+    "Mul": "*",
+    "Div": "/",
+    "FloorDiv": "//",
+    "Mod": "%",
+}
+_COSMIC_RAY_BITWISE = {"BitOr": "|", "BitAnd": "&", "BitXor": "^"}
+_COSMIC_RAY_SHIFTS = {"LShift": "<<", "RShift": ">>"}
+_COSMIC_RAY_COMPARISONS = {
+    "Eq": "==",
+    "NotEq": "!=",
+    "Lt": "<",
+    "LtE": "<=",
+    "Gt": ">",
+    "GtE": ">=",
+}
+_COSMIC_RAY_IDENTITY = {"Is": "is", "IsNot": "is not"}
+_COSMIC_RAY_UNARY = {"UAdd": "+", "USub": "-", "Invert": "~", "Not": "not"}
+# the operators with one change each: the category and what is written
+_COSMIC_RAY_WORDS = {
+    "ReplaceTrueWithFalse": ("boolean", "False"),
+    "ReplaceFalseWithTrue": ("boolean", "True"),
+    "ReplaceAndWithOr": ("logical", "or"),
+    "ReplaceOrWithAnd": ("logical", "and"),
+    # the loop that never runs its body: the block of the ``for`` taken out
+    "ZeroIterationForLoop": ("block", "[]"),
+}
+
+
+def _cosmic_ray_swap(
+    rest: str, category: str, *groups: dict[str, str], also_from: str | None = None
+) -> tuple[str, str] | None:
+    """The change ``<from>_<to>`` of one operator into another of the same group, or of
+    ``also_from`` into one of a group."""
+    before, _, after = rest.partition("_")
+    for group in groups:
+        if after in group and (before in group or before == also_from):
+            return category, group[after]
+    return None
+
+
+def _cosmic_ray_number(original: str, offset: str) -> str:
+    """The number cosmic-ray writes in place of ``original``: one more, or one less."""
+    try:
+        value = ast.literal_eval(original)
+        return str(value + (1 if offset == "+1" else -1))
+    except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+        return f"{original} {offset[:1]} 1"  # what it makes of it, when the text is no number
+
+
+def cosmic_ray_change(operator: str, original: str, offset: str) -> tuple[str, str] | None:
+    """What the mutant of the cosmic-ray operator ``operator`` makes of the code ``original``, as
+    ``(category, text)`` with the category of ``forja.mutation.model.FAMILIES`` it belongs to;
+    ``None`` for the mutants the Forja does not have run. ``offset`` is what the report says of
+    a number that is replaced: ``+1`` or ``-1``.
+
+    Of no family, and so not run: ``break`` made ``continue`` and back, the class of an
+    exception in an ``except``, a decorator taken out, and the operators that need a variable
+    named in the configuration."""
+    kind, _, rest = operator.removeprefix("core/").partition("_")
+    if kind == "ReplaceBinaryOperator":
+        return _cosmic_ray_swap(
+            rest, "arithmetic", _COSMIC_RAY_ARITHMETIC, also_from="Pow"
+        ) or _cosmic_ray_swap(rest, "arithmetic", _COSMIC_RAY_BITWISE, _COSMIC_RAY_SHIFTS)
+    if kind == "ReplaceComparisonOperator":
+        return _cosmic_ray_swap(rest, "comparison", _COSMIC_RAY_COMPARISONS, _COSMIC_RAY_IDENTITY)
+    if kind == "ReplaceUnaryOperator":
+        if rest.startswith("Delete_"):
+            return "unary", ""
+        after = rest.partition("_")[2]
+        return ("unary", _COSMIC_RAY_UNARY[after]) if after in _COSMIC_RAY_UNARY else None
+    if kind == "AddNot":  # the condition of an ``if``, of a ``while`` or of ``a if b else c``
+        return "boolean", f"not {original.strip()}"
+    if kind == "NumberReplacer":
+        return "constant", _cosmic_ray_number(original, offset)
+    return _COSMIC_RAY_WORDS.get(kind)
+
+
+def _cosmic_ray_site(
+    mutant: ToolMutant,
+    root: Node,
+    source: str,
+    lines: list[str],
+    starts: list[int],
+    arid: Arid | None,
+) -> Site | None:
+    """The mutant cosmic-ray can make as a site of the method, or ``None`` when it is none: it is
+    out of the text, of no family, or in an arid node."""
+    if mutant.end_line > len(lines):
+        return None
+    start = _byte(lines, starts, mutant.line, mutant.column)
+    end = _byte(lines, starts, mutant.end_line, mutant.end_column)
+    node = root.descendant_for_byte_range(start, end) if end > start else None
+    if node is None:
+        return None
+    original = source.encode("utf-8")[start:end].decode("utf-8", errors="replace")
+    change = cosmic_ray_change(mutant.operator, original, mutant.replacement)
+    if change is None:
+        return None
+    category, written = change
+    if arid is not None and (arid.spares(node) or arid.suppresses(node, written)):
+        return None
+    return Site(
+        line=mutant.line,
+        start=start,
+        end=end,
+        original=_one_line(original),
+        mutant=_one_line(written),
+        category=category,
+        function="",
+    )
+
+
+def chosen(
+    mutants: Sequence[ToolMutant], source: str, path: str, seed: str
+) -> list[tuple[Site, str]]:
+    """Of the ``mutants`` a tool can make in the file ``path``, whose text is ``source``, and
+    waits to be told to run, the ones it is told to: of a family of the method, in no arid node,
+    one for a line and seven for the file, drawn as they are where the Forja makes the mutants
+    itself. Each one comes with the name the tool runs it by.
+
+    Raises ``ValueError`` for a file of a language without grammar and ``SyntaxError`` if the
+    text does not parse, as ``forja.mutation.sites.discover``."""
+    dialect, root = tree(source, path)
+    rules = RULES.get(dialect.language)
+    arid = Arid(rules) if rules is not None else None
+    lines, starts = source.split("\n"), _offsets(source)
+    names: dict[Site, str] = {}
+    for mutant in sorted(mutants, key=_place):
+        if mutant.file != path or mutant.status is not MutantStatus.PENDING or not mutant.id:
+            continue
+        site = _cosmic_ray_site(mutant, root, source, lines, starts, arid)
+        if site is not None:
+            names.setdefault(site, mutant.id)
+    candidates = one_for_each_place(list(names), source, path, seed)
+    return [(site, names[site]) for site in choose(candidates, source, path, seed)]
 
 
 def _place(mutant: ToolMutant) -> tuple[int, int, int, int, str, str]:

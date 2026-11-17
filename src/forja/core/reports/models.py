@@ -100,6 +100,8 @@ class MutantStatus(StrEnum):
     SURVIVED = "survived"  # every test passed: the change went unnoticed
     UNCOVERED = "uncovered"  # no test runs the line: not run, and left out of the score
     TIMEOUT = "timeout"  # the tests did not finish; tools differ on whether this counts as killed
+    # a tool that waits to be told which mutants to run can make it, and no test ran yet
+    PENDING = "pending"
 
 
 @dataclass(frozen=True)
@@ -131,7 +133,10 @@ class ToolMutant:
 
     A tool that changes the compiled code (PIT) knows the line and no column: its mutant starts
     and ends in the same place, the column is only its order among the mutants of the line, and
-    ``replacement`` is the sentence the tool describes the change with."""
+    ``replacement`` is the sentence the tool describes the change with.
+
+    A tool that is told which mutants to run (cosmic-ray) names each one: ``id`` is that name,
+    and it is empty for the tools that run every mutant they make."""
 
     file: str
     line: int
@@ -141,6 +146,7 @@ class ToolMutant:
     operator: str
     replacement: str
     status: MutantStatus
+    id: str = ""
 
     def __post_init__(self) -> None:
         check_relative_path(self.file)

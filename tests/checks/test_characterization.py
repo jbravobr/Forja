@@ -10,11 +10,15 @@ import pytest
 from forja.checks.mutation import MutationCheck
 from forja.core.artifacts.models import Producer
 from forja.core.gates import Approved, GateInput, Verdict
+from forja.languages.python.cosmic_ray import find_cosmic_ray
 from forja.orchestrator.ports import AttemptContext, TaskInfo
 from tests.checks.support import Scene, sinks
 from tests.checks.test_measurer import findings, ran
 from tests.core.idempotency.conftest import Repo
 
+needs_cosmic_ray = pytest.mark.skipif(
+    find_cosmic_ray() is None, reason="the cosmic-ray of the Forja is not installed"
+)
 MOD = "src/sample/mod.py"
 THREE = (
     "def add(a: int, b: int) -> int:\n    return a + b\n\n\n"
@@ -92,6 +96,7 @@ def test_a_function_the_measure_of_complexity_does_not_know_is_not_called_weak(
 
 
 @pytest.mark.slow
+@needs_cosmic_ray
 def test_a_function_is_weak_when_a_line_has_no_test_or_a_change_goes_unnoticed(
     repo: Repo, tmp_path: Any
 ) -> None:
@@ -106,7 +111,10 @@ def test_a_function_is_weak_when_a_line_has_no_test_or_a_change_goes_unnoticed(
 
 
 @pytest.mark.slow
-def test_the_limit_of_the_score_is_the_one_of_the_policy(repo: Repo, tmp_path: Any) -> None:
+@needs_cosmic_ray
+def test_one_change_no_test_notices_makes_a_function_weak_whatever_score_the_policy_asks(
+    repo: Repo, tmp_path: Any
+) -> None:
     pytest.importorskip("coverage")
     scene = Scene(repo, tmp_path, real=True)
     scene.write(MOD, BOTH)
@@ -114,10 +122,11 @@ def test_the_limit_of_the_score_is_the_one_of_the_policy(repo: Repo, tmp_path: A
 
     assert weak(scene, "both") == {"both"}
 
+    # there is no score any more: one mutant that lives is enough
     loose = {"mutation": {"thresholds": {"python": {"min_score": 0.2}}}}
     scene.measurer = scene.make_measurer(values=loose)
 
-    assert weak(scene, "both") == set()
+    assert weak(scene, "both") == {"both"}
 
 
 def answers(monkeypatch: pytest.MonkeyPatch, protected: bool) -> list[Mapping[str, frozenset[int]]]:

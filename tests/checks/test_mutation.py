@@ -46,19 +46,13 @@ from forja.core.adapters.scoped import ScopedAdapter
 from forja.core.evidence import Target, TargetKind
 from forja.core.gates import GateInput
 from forja.core.gates.models import (
-    Approved,
-    FindingKind,
     Inconclusive,
     InconclusiveReason,
-    Rejected,
 )
 from forja.core.process import ProcessRunner, ProcessSpec
 from forja.core.reports.models import CoverageReport, FileCoverage
-from forja.core.states import Level
 from forja.mutation.executor import Mutant, TestsDidNotRun, TestVerdict
 from forja.mutation.sites import discover
-from tests.checks.support import Scene, sinks
-from tests.core.idempotency.conftest import Repo
 
 pytest.importorskip("coverage")
 
@@ -339,87 +333,6 @@ def test_a_test_command_that_cannot_start_means_the_tests_did_not_run(tmp_path: 
 
     with pytest.raises(TestsDidNotRun, match="spawn_failed"):
         asyncio.run(runner(tmp_path, 20.0))
-
-
-def judge(scene: Scene) -> object:
-    from forja.checks.changes import read_changes  # noqa: PLC0415
-
-    git = scene.repo.git.at(scene.repo.path)
-    changes = asyncio.run(read_changes(git))
-    tools = scene.measurer._tools(sinks, Level.ATTEMPT, "a")  # noqa: SLF001
-    check = MutationCheck(
-        tools,
-        scene.adapter,
-        scene.repo.path,
-        changes,
-        ("src/sample/mod.py",),
-        scene.repo.env,
-    )
-    return asyncio.run(check.evaluate(gate_input()))
-
-
-@pytest.mark.slow
-def test_a_new_line_the_tests_check_is_approved(repo: Repo, tmp_path: Path) -> None:
-    scene = Scene(repo, tmp_path, real=True)
-    scene.write(
-        "src/sample/mod.py",
-        "def add(a: int, b: int) -> int:\n    return a + b\n\n\n"
-        "def sub(a: int, b: int) -> int:\n    return a - b\n",
-    )
-    scene.write(
-        "tests/test_mod.py",
-        "from sample.mod import add, sub\n\n\n"
-        "def test_add() -> None:\n    assert add(1, 2) == 3\n\n\n"
-        "def test_sub() -> None:\n    assert sub(3, 1) == 2\n",
-    )
-
-    assert isinstance(judge(scene), Approved)
-
-
-@pytest.mark.slow
-def test_a_new_line_a_test_runs_without_checking_it_is_rejected_with_the_score(
-    repo: Repo, tmp_path: Path
-) -> None:
-    scene = Scene(repo, tmp_path, real=True)
-    scene.write(
-        "src/sample/mod.py",
-        "def add(a: int, b: int) -> int:\n    return a + b\n\n\n"
-        "def sub(a: int, b: int) -> int:\n    return a - b\n",
-    )
-    scene.write(
-        "tests/test_mod.py",
-        "from sample.mod import add, sub\n\n\n"
-        "def test_add() -> None:\n    add(1, 2)\n    sub(3, 1)\n",
-    )
-
-    result = judge(scene)
-
-    assert isinstance(result, Rejected)
-    assert result.findings[0].measured == 0.0
-    assert result.findings[0].limit == 0.70
-    assert any(f.target == "src/sample/mod.py:6" for f in result.findings)
-
-
-@pytest.mark.slow
-def test_a_new_line_no_test_runs_is_rejected_for_the_test_author_to_cover(
-    repo: Repo, tmp_path: Path
-) -> None:
-    scene = Scene(repo, tmp_path, real=True)
-    scene.write(
-        "src/sample/mod.py",
-        "def add(a: int, b: int) -> int:\n    return a + b\n\n\n"
-        "def sub(a: int, b: int) -> int:\n    return a - b\n",
-    )
-    scene.write(
-        "tests/test_mod.py",
-        "from sample.mod import add\n\n\ndef test_add() -> None:\n    assert add(1, 2) == 3\n",
-    )
-
-    result = judge(scene)
-
-    assert isinstance(result, Rejected)
-    assert [f.target for f in result.findings] == ["src/sample/mod.py:6"]
-    assert {f.kind for f in result.findings} == {FindingKind.UNTESTED_LINE}
 
 
 def test_untested_lines_are_missed_lines_and_mutable_lines_of_files_the_tool_never_saw() -> None:
@@ -906,84 +819,3 @@ def test_the_killers_of_a_run_are_those_of_the_mutants_their_tests_killed(tmp_pa
 
     # not the one whose tests passed, nor the ones no test of their lines judged
     assert found == {"a.py:1": "t::a"}
-
-
-@pytest.mark.slow
-def test_the_gate_judges_by_the_tests_of_the_lines_and_keeps_which_one_killed(
-    repo: Repo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    scene = Scene(repo, tmp_path, real=True)
-    scene.write(
-        "src/sample/mod.py",
-        "def add(a: int, b: int) -> int:\n    return a + b\n\n\n"
-        "def sub(a: int, b: int) -> int:\n    return a - b\n",
-    )
-    scene.write(
-        "tests/test_mod.py",
-        "from sample.mod import add, sub\n\n\n"
-        "def test_add() -> None:\n    assert add(1, 2) == 3\n\n\n"
-        "def test_sub() -> None:\n    assert sub(3, 1) == 2\n",
-    )
-    scene.write(
-        "tests/test_other.py",
-        "from sample.mod import sub\n\n\ndef test_runs_it() -> None:\n    sub(3, 1)\n",
-    )
-    commands: list[tuple[str, ...]] = []
-    run = ProcessRunner.run
-
-    async def noted(self: ProcessRunner, operation_id: str, spec: ProcessSpec, log: Path) -> object:
-        if operation_id.startswith("mutant:"):
-            commands.append(tuple(spec.command))
-        else:
-            measured.append(operation_id)
-        return await run(self, operation_id, spec, log)
-
-    measured: list[str] = []
-    monkeypatch.setattr(ProcessRunner, "run", noted)
-    history = tmp_path / "measure" / "killers.json"
-
-    def judged() -> object:
-        git = scene.repo.git.at(scene.repo.path)
-        from forja.checks.changes import read_changes  # noqa: PLC0415
-
-        changes = asyncio.run(read_changes(git))
-        tools = scene.measurer._tools(sinks, Level.ATTEMPT, "a")  # noqa: SLF001
-        check = MutationCheck(
-            tools,
-            scene.adapter,
-            scene.repo.path,
-            changes,
-            ("src/sample/mod.py",),
-            scene.repo.env,
-            history=history,
-        )
-        return asyncio.run(check.evaluate(gate_input(limits={"workers": 1, "line_tests": 1})))
-
-    assert isinstance(judged(), Approved)
-
-    # the check was given no place to share the coverage, and still measured it only once
-    assert len([run for run in measured if ":coverage:" in run]) == 1
-    killed_by = "tests/test_mod.py::test_sub"
-    (killer,) = set(load_killers(history).values())
-    assert killer == killed_by
-    asked = [tuple(part for part in command if "::" in part) for command in commands]
-    # the tests of the line, in the order of their ids: once on the unchanged copy, then for each
-    # mutant, stopping at the first that fails. All were killed, so the whole command never ran
-    assert len(asked) > 1
-    assert set(asked) == {(killed_by, "tests/test_other.py::test_runs_it")}
-    assert all("-x" in command for command in commands)
-
-    commands.clear()
-    scene.write(
-        "tests/test_first.py",
-        "from sample.mod import sub\n\n\ndef test_runs_it_too() -> None:\n    sub(3, 1)\n",
-    )
-
-    assert isinstance(judged(), Approved)
-    # the test that killed runs ahead of one whose id would come before it
-    ahead = (
-        killed_by,
-        "tests/test_first.py::test_runs_it_too",
-        "tests/test_other.py::test_runs_it",
-    )
-    assert {tuple(p for p in command if "::" in p) for command in commands} == {ahead}

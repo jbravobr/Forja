@@ -26,6 +26,7 @@ from forja.core.gates import CheckSettings, InconclusivePolicy, Mode
 from forja.core.process import ProcessIdentity
 from forja.core.states import ExecutionState, Level
 from forja.languages.python import PythonAdapter
+from forja.languages.python.cosmic_ray import find_cosmic_ray
 from forja.orchestrator.measurer import PipelineMeasurer
 from forja.orchestrator.ports import AttemptContext, TaskInfo
 from tests.core.adapters.fakes import FakeLanguageAdapter
@@ -149,7 +150,9 @@ class Scene:
         self.log = EventLog.open(work / "events.jsonl", RUN, clock=FakeClock())
         self.log.append_transition(Level.EXECUTION, RUN, None, ExecutionState.PREPARING)
         if real:
-            self.adapter = PythonAdapter(cache_dir=work / "pycache")
+            # with the cosmic-ray the Forja installed, when it is on the PATH: without it the
+            # mutation of a Python project has no verdict
+            self.adapter = PythonAdapter(cache_dir=work / "pycache", cosmic_ray=find_cosmic_ray())
             self.lizard = LIZARD
         else:
             fake = (sys.executable, FAKE_TOOLS)

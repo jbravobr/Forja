@@ -60,6 +60,7 @@ from forja.languages.csharp.stryker import find_stryker as find_stryker_net
 from forja.languages.go.adapter import find_golangci_lint
 from forja.languages.java.own import find_google_java_format, find_pmd
 from forja.languages.java.pit import find_pit
+from forja.languages.python.cosmic_ray import find_cosmic_ray
 from forja.languages.python.environment import RunEnvironment, VirtualEnvironment
 from forja.languages.typescript.adapter import find_stryker
 from forja.languages.typescript.own import find_eslint, find_prettier
@@ -148,9 +149,13 @@ def languages(
     python = repo_python(repo)
     mypy = (missing_tool("mypy"),)
     lint = find_golangci_lint()
+    # the cosmic-ray the Forja installed runs the mutants of the Python projects
+    cosmic_ray = find_cosmic_ray()
     registry.register_language(
-        PythonAdapter(python=python, mypy=mypy),
-        lambda: PythonAdapter(python=(python_of or (lambda: python))(), mypy=mypy),
+        PythonAdapter(python=python, mypy=mypy, cosmic_ray=cosmic_ray),
+        lambda: PythonAdapter(
+            python=(python_of or (lambda: python))(), mypy=mypy, cosmic_ray=cosmic_ray
+        ),
     )
     registry.register_language(GoAdapter(golangci_lint=lint), lambda: GoAdapter(golangci_lint=lint))
     # the StrykerJS the Forja installed runs the mutants of the projects that run Jest; its

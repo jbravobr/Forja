@@ -35,19 +35,21 @@ Todas as verificações olham só arquivos de produção. Arquivos de teste, fix
 
 A Forja faz pequenas alterações no código que a tentativa tocou, uma por vez, e roda os testes depois de cada uma. Cada alteração é um mutante. Se algum teste falha, o mutante foi morto: os testes perceberam a mudança. Se todos passam, o mutante sobreviveu: a mudança passou despercebida, o que indica um teste fraco ou ausente.
 
-A nota é a fração de mutantes mortos:
+Não há nota em nenhuma linguagem. O gate segue o método que o Google descreve: só as linhas da mudança, um mutante por linha e sete por arquivo, nenhum em código árido, e cada mutante vivo é um achado (veja "Go: o método do Google"). Um mutante que estoura o tempo conta como morto.
 
-```text
-nota = mortos / (mortos + sobreviventes)
-```
+Quem faz e roda os mutantes muda com a linguagem:
 
-Um mutante que estoura o tempo conta como morto, desde que a máquina não seja a causa (veja "Quando roda"). Um mutante em linha que nenhum teste executa não roda e fica fora da nota; num comando que ocupa várias linhas, basta que o relatório de cobertura marque a linha do mutante ou a linha onde o comando começa. Se nenhum mutante rodou, não há nota e o gate passa. Uma nota abaixo de `min_score` reprova.
-
-Em Go não há nota. O gate segue o método que o Google descreve: um mutante por linha da mudança, nenhum em código árido, e cada mutante vivo é um achado (veja "Go: o método do Google"). Em JavaScript e TypeScript vale o mesmo método, e quem faz e roda os mutantes é o StrykerJS (veja "JavaScript e TypeScript: o StrykerJS"). Em Java também, com Maven ou com Gradle, e quem faz e roda os mutantes é o PIT (veja "Java: o PIT"). Em C# também, e quem faz e roda os mutantes é o Stryker.NET (veja "C#: o Stryker.NET"). Python passa a esse método quando a mutação dele for feita pela ferramenta da linguagem; até lá valem para ele a nota e as regras desta página.
+| Linguagem | Quem faz e roda os mutantes | Seção |
+| --- | --- | --- |
+| Go | a própria Forja | "Go: o método do Google" |
+| JavaScript e TypeScript | o StrykerJS | "JavaScript e TypeScript: o StrykerJS" |
+| Java, com Maven ou com Gradle | o PIT | "Java: o PIT" |
+| C# | o Stryker.NET | "C#: o Stryker.NET" |
+| Python | o cosmic-ray | "Python: o cosmic-ray" |
 
 ### Que alterações a Forja faz
 
-As regras são as do `unclebob/mutator`. O conjunto do Java é a base, e as demais linguagens são esse conjunto escrito na sintaxe delas.
+Esta tabela vale para Go, onde a Forja faz os mutantes, e diz também, em todas as linguagens, que linha tem ponto de mutação para a regra da linha sem teste. As alterações que cada ferramenta faz estão na seção dela. As regras são as do `unclebob/mutator`: o conjunto do Java é a base, e as demais linguagens são esse conjunto escrito na sintaxe delas.
 
 | Categoria | Alteração |
 | --- | --- |
@@ -75,19 +77,22 @@ A verificação só age se a tentativa acrescentou linhas em arquivo de produç�
 
 1. A Forja roda a cobertura de testes da linguagem, para saber quais linhas algum teste executa.
 2. Se alguma linha acrescentada com ponto de mutação não tem cobertura, o gate reprova nesse ponto, sem rodar mutantes (veja "Linha sem teste").
-3. A Forja confirma que os testes passam numa cópia do projeto sem alteração. Se falham, o resultado é inconclusivo.
-4. Cada mutante roda em cópia descartável: troca-se o arquivo, rodam-se os testes, restaura-se o arquivo. O repositório e a cópia de trabalho da tentativa nunca são alterados.
+3. Os mutantes das linhas da tentativa rodam em cópia descartável, pela ferramenta da linguagem ou, em Go, pela Forja. O repositório e a cópia de trabalho da tentativa nunca são alterados.
+
+O resto desta seção vale para Go, onde a Forja roda os mutantes. Como cada ferramenta roda está na seção dela.
+
+A Forja confirma que os testes passam numa cópia do projeto sem alteração; se falham, o resultado é inconclusivo. Depois cada mutante roda numa cópia: troca-se o arquivo, rodam-se os testes, restaura-se o arquivo.
 
 #### Os testes da linha primeiro
 
-Esta parte vem desligada. Sem pedido na política, a Forja faz como o `unclebob/mutator`: roda o comando de testes para cada mutante (em Go, o do pacote do arquivo primeiro) e para no primeiro teste que falha. Para ligar:
+Esta parte vem desligada. Sem pedido na política, a Forja faz como o `unclebob/mutator`: roda o comando de testes para cada mutante (o do pacote do arquivo primeiro) e para no primeiro teste que falha. Para ligar:
 
 ```toml
 [checks.mutation.limits]
 line_tests = 1
 ```
 
-Por que vem desligada: medida em projetos de testes rápidos, a escolha dos testes deixou a mutação mais lenta em Python e em Go, e em Java e em C# quando a Forja ainda rodava os mutantes deles. Cada mutante paga a partida da ferramenta de testes de qualquer jeito, e a escolha acrescenta uma execução que descobre os testes de cada linha e uma verificação inicial por conjunto de testes. O ganho esperado é em projeto cujos testes demoram, e ele ainda não foi medido. Ligar ou desligar não muda veredito, só o tempo.
+Por que vem desligada: medida em projetos de testes rápidos, a escolha dos testes deixou a mutação mais lenta em Go, e em Python, em Java e em C# quando a Forja ainda rodava os mutantes deles. Cada mutante paga a partida da ferramenta de testes de qualquer jeito, e a escolha acrescenta uma execução que descobre os testes de cada linha e uma verificação inicial por conjunto de testes. O ganho esperado é em projeto cujos testes demoram, e ele ainda não foi medido. Ligar ou desligar não muda veredito, só o tempo.
 
 Ligada, a Forja roda primeiro só os testes que executam as linhas do mutante, onde sabe quais são:
 
@@ -95,7 +100,7 @@ Ligada, a Forja roda primeiro só os testes que executam as linhas do mutante, o
 - na frente, o teste que matou o mesmo mutante na tentativa anterior;
 - parando no primeiro teste que falha.
 
-Morto por eles, o mutante está morto. O que sobrevive a eles ainda não conta como sobrevivente: é julgado de novo pelo comando inteiro antes de entrar na nota. Nenhum veredito depende da escolha dos testes; ela só muda o tempo.
+Morto por eles, o mutante está morto. O que sobrevive a eles ainda não conta como sobrevivente: é julgado de novo pelo comando inteiro antes de virar achado. Nenhum veredito depende da escolha dos testes; ela só muda o tempo.
 
 Antes de julgar qualquer mutante, os testes escolhidos têm de passar sozinhos na cópia sem alteração. Um teste que só passa junto dos outros (porque depende do que outro teste deixou) falharia sozinho com qualquer código, e mataria o mutante sem motivo. Se os testes escolhidos não passam sozinhos, a Forja não os usa: o mutante é julgado só pelo comando inteiro.
 
@@ -103,10 +108,9 @@ Como a Forja sabe os testes de cada linha, em cada pilha:
 
 | Pilha | De onde vêm os testes de cada linha | Unidade | Ordem pedida | Parada no primeiro que falha |
 | --- | --- | --- | --- | --- |
-| Python (pytest) | do próprio relatório de cobertura (coverage.py, um contexto por teste); sem execução a mais | o caso | a pedida | `-x` |
 | Go | de uma execução própria: um binário de teste por pacote e uma chamada por teste | a função de teste ou o subteste | os pacotes na ordem pedida; dentro do pacote, a ordem de declaração | `-failfast` |
 
-JavaScript e TypeScript não estão na tabela: os mutantes deles são do StrykerJS, que escolhe os testes de cada mutante sozinho, e a chave `line_tests` não muda nada ali. Java também não: os mutantes dele são do PIT. Nem C#: os mutantes dele são do Stryker.NET.
+As outras linguagens não estão na tabela, e a chave `line_tests` não muda nada nelas. O StrykerJS, o PIT e o Stryker.NET escolhem sozinhos os testes de cada mutante. O cosmic-ray, em Python, roda o comando de testes inteiro para cada mutante.
 
 Nada do projeto é alterado. O que a Forja acrescenta entra pela linha de comando, por variável de ambiente ou por arquivo dela, fora do projeto. O que a execução própria grava fica em `.forja-test-lines/`, na pasta do projeto, e é apagado depois de lido.
 
@@ -116,7 +120,7 @@ Quando o mutante não tem testes escolhidos, vale o que vale com a chave desliga
 - a execução própria falhou ou o relatório dela não pôde ser lido;
 - os testes são tantos que não cabem numa linha de comando.
 
-Nesses casos o mutante é julgado pelo comando inteiro. Em Go, como no `unclebob/mutator`, ele é julgado antes pelos testes do pacote do seu arquivo (`go test` nesse pacote, no lugar de `./...`), e o sobrevivente do pacote é julgado pelo comando inteiro, porque a cobertura é medida sobre todos os pacotes e a linha pode ser exercitada só por teste de outro pacote.
+Nesses casos o mutante é julgado pelo comando inteiro. Como no `unclebob/mutator`, ele é julgado antes pelos testes do pacote do seu arquivo (`go test` nesse pacote, no lugar de `./...`), e o sobrevivente do pacote é julgado pelo comando inteiro, porque a cobertura é medida sobre todos os pacotes e a linha pode ser exercitada só por teste de outro pacote.
 
 O comando inteiro, quando roda para um mutante, também para no primeiro teste que falha: só interessa saber se algum falha. O paralelismo dele não muda.
 
@@ -128,25 +132,11 @@ Estouro de tempo com a máquina ocupada: um mutante que estoura o tempo ao lado 
 
 O comando de testes dos mutantes é o do adaptador da linguagem. Um comando de teste trocado em `[checks.tests.commands]` não vale para a mutação, e a mutação não aceita `commands`. A execução própria que acha os testes de cada linha também não aceita comando trocado: ela só funciona com as peças da Forja.
 
-### Mutação incremental
+### Só o que a tentativa mexeu
 
-Esta seção vale para Python. Em Go, em JavaScript, em TypeScript, em Java e em C# só entram as linhas da mudança (veja "Go: o método do Google").
+A Forja não muta o projeto todo: em todas as linguagens só entram as linhas que a tentativa acrescentou ou modificou. O resto de uma função tocada não entra, e um mutante que já viveria numa linha antiga não é cobrado. A regra é de catraca, não de faxina: o gate cobra o que a tentativa mexeu, não a dívida antiga.
 
-A Forja não muta o projeto todo, só o que a tentativa tocou. Entram:
-
-- todo ponto de mutação nas linhas que a tentativa acrescentou;
-- todo ponto de mutação dentro das funções que contêm alguma linha acrescentada, mesmo nas linhas antigas dessas funções.
-
-Uma função que a tentativa não tocou não entra, e um sobrevivente que já existia nela não é cobrado. A Forja também não aproveita veredito de uma tentativa para a seguinte: cada tentativa vale por si, e todo mutante roda de novo. Com `limits.line_tests` ligado, a única coisa guardada entre tentativas da mesma execução é qual teste matou cada mutante, e ela só serve para pôr esse teste na frente da fila. Desligado, nada é guardado. A regra é de catraca, não de faxina: o gate cobra o que a tentativa mexeu, não a dívida antiga.
-
-| Situação | O que acontece |
-| --- | --- |
-| Linha acrescentada sem cobertura | reprova (veja "Linha sem teste") |
-| Linha antiga, sem cobertura, em função tocada | não reprova; o mutante não roda e fica fora da nota |
-| Linha antiga, coberta, em função tocada | o mutante roda como qualquer outro; se sobreviver, entra na nota |
-| Função aninhada | a função de fora tem como trecho as linhas da de dentro; tocar numa das duas põe as duas no conjunto |
-| Duas definições com o mesmo nome qualificado (sobrecarga) | entram juntas |
-| Função grande | tocá-la custa muitos mutantes a mais; funções menores deixam a mutação mais rápida |
+A Forja também não aproveita veredito de uma tentativa para a seguinte: cada tentativa vale por si, e todo mutante roda de novo. Em Go, com `limits.line_tests` ligado, a única coisa guardada entre tentativas da mesma execução é qual teste matou cada mutante, e ela só serve para pôr esse teste na frente da fila.
 
 ### Go: o método do Google
 
@@ -448,17 +438,95 @@ As regras são por nome, sem resolver tipos nem `using`, como em Go. O artigo n�
 
 **Sem o Stryker.NET.** Se ele não está instalado, o gate fica inconclusivo: nada mais roda os mutantes de um projeto C#. `forja instalar` o instala quando o repositório tem C#. Um `dotnet-stryker` que você tenha instalado por conta própria não é usado: a Forja roda a versão do manifesto dela.
 
+### Python: o cosmic-ray
+
+Num projeto Python, quem faz e roda os mutantes é o cosmic-ray 8.9.0. A Forja o instala num ambiente virtual dela (`forja instalar`), separado do ambiente do projeto. O projeto não precisa depender do cosmic-ray, e nada é gravado nele: nem pacote, nem arquivo de configuração, nem sessão, nem relatório.
+
+O método e o veredito são os de Go: só as linhas da tentativa, nenhum mutante em código árido, um por linha e sete por arquivo, sem nota, achado cobrado uma vez por tarefa e a resposta "não é útil".
+
+**Como roda.** O cosmic-ray não escolhe os testes de um mutante, roda um mutante de cada vez e não aceita linhas: ele lista todo mutante que sabe fazer num arquivo e roda os que ficam na sessão dele. Por isso a Forja dá dois passos com ele.
+
+1. A Forja mede a cobertura e aplica a regra da linha sem teste, como nas outras linguagens.
+2. A Forja faz uma cópia da cópia de trabalho da tentativa numa pasta temporária. Nela o cosmic-ray lista os mutantes dos arquivos que a tentativa mexeu (`cosmic-ray init`). Nenhum teste roda neste passo.
+3. A Forja escolhe, entre os listados, os que vão rodar (veja "Quais mutantes rodam"). Se nenhum sobra, o gate aprova e nada mais roda.
+4. A Forja roda os testes do projeto uma vez na cópia sem alteração. Eles têm de passar; se falham, o resultado é inconclusivo. O limite de cada mutante é dez vezes o tempo dessa execução, nunca menos de 2 segundos.
+5. O cosmic-ray roda os mutantes escolhidos (`cosmic-ray exec`). Os outros ficam marcados na sessão como pulados, como os filtros do próprio cosmic-ray fazem. Para cada mutante ele escreve a alteração sobre o arquivo da cópia, roda o comando de testes inteiro, que para no primeiro teste que falha (`pytest -x`), e põe o arquivo de volta.
+6. A Forja lê o que o cosmic-ray registrou de cada mutante (`cosmic-ray dump`) e apaga as cópias.
+
+O paralelismo é da Forja: o cosmic-ray roda um mutante de cada vez, então a Forja faz tantas cópias quantas `limits.workers` permite (uma por processador, sem a chave), nunca mais cópias que mutantes, reparte os mutantes entre elas e roda um cosmic-ray em cada uma ao mesmo tempo.
+
+**Quais mutantes rodam.** Aqui a escolha vale no que roda, como em Go, e não só no que aparece: rodam no máximo um mutante por linha e sete por arquivo. Entre os mutantes listados, a Forja fica com os que começam numa linha da tentativa, são de uma família do método e não estão em código árido, e sorteia como em Go. O cosmic-ray lista várias trocas para o mesmo operador (`+` por `-`, por `*`, por `/`); uma delas é sorteada, com a mesma semente.
+
+As famílias são as cinco do Google.
+
+| Família | Operadores do cosmic-ray | Exemplos |
+| --- | --- | --- |
+| AOR | `ReplaceBinaryOperator` | `+`, `-`, `*`, `/`, `//` e `%` trocados entre si; `**` por um deles; `\|`, `&` e `^` trocados entre si; `<<` por `>>` e o inverso |
+| ROR | `ReplaceComparisonOperator` | `==`, `!=`, `<`, `<=`, `>` e `>=` trocados entre si; `is` por `is not` e o inverso |
+| LCR | `ReplaceAndWithOr`, `ReplaceOrWithAnd` | `and` por `or` e o inverso |
+| UOI | `ReplaceUnaryOperator`, `AddNot`, `ReplaceTrueWithFalse`, `ReplaceFalseWithTrue`, `NumberReplacer` | `-a` por `+a`, por `~a` e por `a`; `not a` por `a`; a condição de um `if`, de um `while` ou de `x if c else y` negada; `True` por `False`; um número mais um ou menos um (`10` por `11` e por `9`) |
+| SBR | `ZeroIterationForLoop` | `for x in itens:` por `for x in []:`, que é o corpo do laço esvaziado |
+
+Não rodam:
+
+- a troca de um operador por outro de outra espécie: aritmético por operador de bits, comparação por `is`, qualquer um por `**`, um operador de bits por um deslocamento. Uma troca dessas costuma quebrar o tipo dos operandos ou não terminar, e aí qualquer teste que só execute a linha mata o mutante: a linha pareceria testada quando só foi executada;
+- `break` por `continue` e o inverso, a classe de exceção de um `except`, a remoção de um decorador e os operadores que pedem o nome de uma variável na configuração: não são de nenhuma das cinco famílias.
+
+**O texto do achado.** É o de Go: `+ -> -`, `10 -> 11`, `a > b -> not a > b`, `delete not` para o operador unário removido e `empty the block` para o laço de zero voltas.
+
+**O que o cosmic-ray não faz, diante do método.**
+
+- Não remove comando. Da família SBR só há o laço `for` de zero voltas: uma linha como `fila.guardar(item)` ou `total += 1` não ganha mutante de remoção. No `total += 1`, o que pode rodar é o número (`1` por `2` ou por `0`).
+- Não escolhe os testes de cada mutante: roda o comando de testes inteiro para cada um. O custo de um mutante é o da suíte, até o primeiro teste que falha.
+- Lista os mutantes do arquivo inteiro, e não só os das linhas da tentativa. Medido, o passo de listar levou 0,8 s num arquivo de 70 linhas e 2,2 s num de 1200 linhas.
+- O limite de tempo de cada mutante é o que a Forja mediu, e o mutante que estoura conta como morto. A conferência de máquina ocupada, que a Forja faz onde roda os mutantes, não existe aqui.
+- Só lê arquivos `.py`: um `.pyi` não ganha mutante.
+
+**Código árido.** As regras são as do artigo, que traz três para Python (o teste de `__main__`, `print` e `assert`, e o valor padrão de argumento), mais as gerais dele e as que ele tem para outra linguagem onde Python tem a mesma coisa. Em código árido nenhum mutante é escolhido.
+
+| Árido em Python | Exemplo |
+| --- | --- |
+| linha de log: chamada a `logging` ou a uma variável ou atributo de nome `log` ou `logger`, em qualquer caixa, com ou sem `_` na frente, quando o nome do que é chamado começa por `log`, `debug`, `info`, `warn`, `error`, `exception`, `critical` ou `fatal` | `log.info("soma %s", a + b)`, `self._logger.debug(...)`, `logging.warning(...)` |
+| saída padrão: `print`, e `write` em `sys.stdout` e em `sys.stderr` | `print(a + b)` |
+| `assert` | `assert a > b, "fora"` |
+| tempo: `sleep`, sozinho ou de `time` ou de `asyncio` | `time.sleep(espera * 2)`, `await asyncio.sleep(n)` |
+| definição de flag do programa: `DEFINE_...` de `flags` (absl) e `add_argument` (argparse) | `parser.add_argument("--n", default=10)` |
+| `import` | `import json`, `from os import path` |
+| valor padrão de parâmetro | o `10` de `def f(n=10):` e o de `lambda n=10: n` |
+| texto de erro: os argumentos da chamada a uma classe cujo nome termina em `Error` ou em `Exception`. A condição que leva ao `raise` continua mutada | `raise ValueError("fora: %d" % (a - b))` |
+| métodos que dizem o que um objeto é | o corpo de `__eq__`, `__hash__`, `__repr__` e `__str__` |
+| o teste de programa principal | `if __name__ == "__main__":`, com a condição e o corpo |
+| consulta a cache | `if chave in cache: return cache[chave]`, inteiro |
+| comando composto só com código árido | um `if`, `elif`, `else`, `for`, `while`, `try`, `except`, `finally`, `with`, `match` ou `case` cujo corpo só tem código árido é árido inteiro, com a condição. O corpo que é só `pass` conta como vazio |
+
+Duas alterações ficam de fora mesmo em código que não é árido:
+
+- comparar `len(x)` com `0` nunca vira uma comparação sempre verdadeira ou nunca verdadeira: `len(x) > 0` não vira `len(x) >= 0` nem `len(x) < 0`, e o `0` não vira `-1`;
+- na condição de um `while`, `<` não vira `!=`. É a regra do artigo para a condição do `for` de outras linguagens, que Python escreve com `while`.
+
+O que não é árido:
+
+- outra chamada a algo de nome `log` (`log.append(...)`) e um método `log` de outra coisa (`razao.log(...)`);
+- `relogio.sleep(...)`: só o `sleep` sozinho, o de `time` e o de `asyncio`;
+- a função escrita dentro de código árido: em `log.info(sorted(xs, key=lambda x: x + 1))`, o `x + 1` é código como outro qualquer;
+- a condição de um `if` cujo corpo faz alguma coisa além de registrar;
+- a atribuição: `n = a + b` ganha mutante no `+`.
+
+As regras são por nome, sem resolver tipos nem `import`, como em Go.
+
+**O veredito.** É o de Go, com os mesmos textos de achado. Não há nota, e `thresholds.python.min_score` não tem efeito.
+
+**Sem o cosmic-ray.** Se ele não está instalado, o gate fica inconclusivo: nada mais roda os mutantes de um projeto Python. `forja instalar` o instala quando o repositório tem Python. Um `cosmic-ray` que você tenha instalado por conta própria, no ambiente do projeto ou em outro, não é usado: a Forja roda a versão do manifesto dela.
+
 ### Chaves
 
 | Chave | Tipo | Padrão | Efeito |
 | --- | --- | --- | --- |
 | `mode` | `blocking` ou `observation` | `observation` | `blocking` exige `promotion` |
 | `on_inconclusive` | `block` ou `premise` | `premise` | o que fazer quando a medição não pôde ser feita |
-| `thresholds.<linguagem>.min_score` | número maior que `0` e até `1` | `0.70` para `python` | nota mínima. Valor fora dessa faixa é ignorado e vale o padrão. Só vale para `python`: `go`, `typescript`, `java` e `csharp` não têm nota. |
-| `limits.workers` | inteiro maior que `0` | o número de processadores | quantos mutantes rodam em paralelo, no máximo. Cada trabalhador usa uma cópia do projeto, e nunca há mais trabalhadores que mutantes a rodar. Valor que não é inteiro positivo é ignorado. Com o StrykerJS, é o número de executores de teste dele; sem a chave, o StrykerJS decide (um a menos que o número de processadores, ou todos quando são até quatro). Com o PIT, é o número de processos de teste dele (`--threads`), nunca mais que as linhas da tentativa. Com o Stryker.NET, é o número de sessões de teste dele (`--concurrency`), nunca mais que as linhas da tentativa; sem a chave, o Stryker.NET decide (metade dos processadores). |
-| `limits.line_tests` | inteiro | `0` (desligado) | `1` ou mais liga "Os testes da linha primeiro". Não muda veredito, só o tempo. Sem efeito em JavaScript, em TypeScript, em Java e em C#. |
-
-O padrão de Python é menor que o que as outras linguagens tinham (`0.80`) porque a mutação nessa linguagem é mais lenta e mais frágil.
+| `thresholds.<linguagem>.min_score` | número maior que `0` e até `1` | nenhum | sem efeito: nenhuma linguagem tem nota. A chave continua aceita, para o `forja.toml` de antes não ser recusado. |
+| `limits.workers` | inteiro maior que `0` | o número de processadores | quantos mutantes rodam em paralelo, no máximo. Cada trabalhador usa uma cópia do projeto, e nunca há mais trabalhadores que mutantes a rodar. Valor que não é inteiro positivo é ignorado. Com o StrykerJS, é o número de executores de teste dele; sem a chave, o StrykerJS decide (um a menos que o número de processadores, ou todos quando são até quatro). Com o PIT, é o número de processos de teste dele (`--threads`), nunca mais que as linhas da tentativa. Com o Stryker.NET, é o número de sessões de teste dele (`--concurrency`), nunca mais que as linhas da tentativa; sem a chave, o Stryker.NET decide (metade dos processadores). Com o cosmic-ray, é o número de cópias do projeto em que ele roda ao mesmo tempo, nunca mais que os mutantes escolhidos. |
+| `limits.line_tests` | inteiro | `0` (desligado) | `1` ou mais liga "Os testes da linha primeiro". Não muda veredito, só o tempo. Só tem efeito em Go. |
 
 ```toml
 # Torna a mutação bloqueante. Ela nasce em observação, então a promoção
@@ -468,16 +536,12 @@ mode = "blocking"
 on_inconclusive = "premise"   # se os testes não rodarem, segue com a lacuna declarada
 promotion = { date = 2030-01-31, reason = "a suíte do repositório já mata mais de 90% dos mutantes" }
 
-# Nota mínima mais exigente para Python, a única linguagem que ainda tem nota.
-[checks.mutation.thresholds.python]
-min_score = 0.85
-
 # Dois mutantes em paralelo, para uma máquina compartilhada ou com pouca memória.
 [checks.mutation.limits]
 workers = 2
 ```
 
-O exemplo faz três coisas independentes, e cada bloco pode ser usado sozinho. Sem `[checks.mutation]`, a mutação continua em observação. `min_score` é por linguagem, e hoje só Python tem nota. `workers` vale para o repositório todo.
+O exemplo faz duas coisas independentes, e cada bloco pode ser usado sozinho. Sem `[checks.mutation]`, a mutação continua em observação. `workers` vale para o repositório todo.
 
 ### Linha sem teste
 
@@ -487,16 +551,11 @@ Se a tentativa acrescenta uma linha com ponto de mutação que nenhum teste exec
 no test runs this new line; a test for it is needed before mutation
 ```
 
-Em observação, o achado só aparece no relatório. Em bloqueio, a tentativa volta ao agente com a lista de linhas. Em Go, em JavaScript, em TypeScript, em Java e em C# a regra é a mesma, e vale também para linha de código árido.
+Em observação, o achado só aparece no relatório. Em bloqueio, a tentativa volta ao agente com a lista de linhas. A regra é a mesma nas seis linguagens, e vale também para linha de código árido.
 
-### Quando a nota fica abaixo do limite
+### Quando um mutante vive
 
-Em Go, em JavaScript, em TypeScript, em Java e em C# não há nota; o que acontece com um mutante vivo está em "Go: o método do Google". Em Python, o resultado é reprovado, com:
-
-- um achado `the tests do not notice enough changes to the new code`, com a nota medida (duas casas) e o limite;
-- um achado por mutante sobrevivente, no formato `change not noticed (survived): <original> -> <mutante>`, com arquivo e linha.
-
-A lista de sobreviventes diz ao agente que teste falta: cada linha é uma mudança que nenhum teste percebe.
+Não há nota: o que acontece com um mutante vivo está em "Go: o método do Google", na parte "O veredito", e vale para as seis linguagens. Cada achado tem o formato `change not noticed (survived): <alteração>`, com arquivo e linha, e diz ao agente que teste falta: é uma mudança que nenhum teste percebe.
 
 ### Quando fica inconclusivo
 
@@ -524,6 +583,12 @@ A lista de sobreviventes diz ao agente que teste falta: cada linha é uma mudan�
 | o Stryker.NET termina com erro (o projeto não compila, um teste falha sem mutante, a pasta não é a de uma solução nem a de um projeto de testes) | `mutation: stryker-net ended with <código>` |
 | o Stryker.NET não termina em uma hora | `mutation: <programa> timed out`, com o `dotnet` que o roda |
 | o relatório do Stryker.NET não foi escrito ou não pôde ser lido | `mutation: the report of stryker-net cannot be read (<motivo>)` |
+| projeto Python, e o cosmic-ray não está instalado | `mutation: cosmic-ray cannot run (cosmic-ray is not installed (forja instalar))` |
+| projeto Python, e os mutantes escolhidos não cabem numa linha de comando | `mutation: cosmic-ray cannot run (the command line would not take these mutants)` |
+| o cosmic-ray termina com erro (um arquivo mexido não é Python que ele consiga ler, por exemplo) | `mutation: cosmic-ray ended with <código>` |
+| o cosmic-ray não diz o que os testes fizeram com um mutante que foi mandado rodar | `mutation: cosmic-ray gave no verdict on <n> of the <total> mutants it was told to run` |
+| o cosmic-ray não termina em uma hora | `mutation: <programa> timed out`, com o `python` que o roda |
+| o relatório do cosmic-ray não foi escrito ou não pôde ser lido | `mutation: the report of cosmic-ray cannot be read (<motivo>)` |
 | a linguagem não tem cobertura disponível | não aplicável |
 
 Em `observation`, o inconclusivo só aparece no relatório. Em `blocking`, `on_inconclusive` decide entre bloquear a tarefa (`block`) e seguir declarando a lacuna (`premise`).
@@ -729,7 +794,6 @@ Detecta código duplicado novo nos arquivos de produção alterados. Chaves: `li
 | Quero | Configuração |
 | --- | --- |
 | mutação bloqueando | `[checks.mutation]` com `mode = "blocking"` e `promotion` |
-| nota de mutação diferente em uma linguagem (Python, C#) | `[checks.mutation.thresholds.<linguagem>]` com `min_score` |
 | menos processos de mutação em paralelo | `[checks.mutation.limits]` com `workers` |
 | limite de complexidade por linguagem | `[checks.complexity.thresholds.<linguagem>]` com `max_ccn` |
 | complexidade só reportando | `[checks.complexity]` com `mode = "observation"` |

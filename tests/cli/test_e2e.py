@@ -45,8 +45,10 @@ AFTER = (
 TEST = (
     "from pkg.mod import label\n\n\n"
     "def test_label():\n"
-    f"    assert [label(i) for i in range({CASES + 2})] == "
-    f"[f'n{{i}}' for i in range({CASES})] + ['other', 'other']\n"
+    # from below the first branch: with values from zero up, ``n == 0`` made ``n <= 0`` is a
+    # change no test notices, and the planner asks for tests before the refactoring
+    f"    assert [label(i) for i in range(-1, {CASES + 2})] == "
+    f"['other'] + [f'n{{i}}' for i in range({CASES})] + ['other', 'other']\n"
 )
 DECLARED = {
     "actions": [

@@ -993,6 +993,190 @@ class CSharpRules:
         return False
 
 
+# -- Python --------------------------------------------------------------------------------------
+
+PYTHON_IMPORTS = frozenset({"import_statement", "import_from_statement", "future_import_statement"})
+# what has a body, or more than one: an ``if``, a loop, a ``try``, a ``with``
+PYTHON_COMPOUNDS = frozenset(
+    {"if_statement", "for_statement", "while_statement", "try_statement", "with_statement"}
+)
+# what comes after the first body of a compound statement, each with a body of its own
+PYTHON_CLAUSES = frozenset(
+    {"elif_clause", "else_clause", "except_clause", "except_group_clause", "finally_clause"}
+)
+# a variable or an attribute named after the log it writes to (``log``, ``LOG``, ``self._logger``)
+# or the module itself (``logging.info``), and what writes a line of it, by how its name starts:
+# the levels of ``logging`` (``warning``, ``exception``, ``critical``). As in Go, the name of the
+# method alone says nothing: ``ledger.log(...)`` may be what the code is for
+PYTHON_LOGGERS = frozenset({"log", "logger", "logging"})
+PYTHON_LOG_LINES = ("log", "debug", "info", "warn", "error", "exception", "critical", "fatal")
+PYTHON_OUTPUTS = frozenset({"sys.stdout", "sys.stderr"})  # what ``print`` writes to
+# who ``sleep`` is called on: nobody (``from time import sleep``), ``time`` or ``asyncio``
+PYTHON_SLEEPERS = frozenset({"", "time", "asyncio"})
+PYTHON_ERRORS = ("Error", "Exception")  # how the name of the class of an error ends
+# the methods of ``object`` that say what an object is equal to and how it is shown, as the ones
+# the appendix names for Java
+PYTHON_OBJECT_METHODS = frozenset({"__eq__", "__hash__", "__repr__", "__str__"})
+PYTHON_PARAMETERS = frozenset({"default_parameter", "typed_default_parameter"})
+PYTHON_WRAPPERS = frozenset({"await", "parenthesized_expression"})
+_PYTHON_MAIN = frozenset({'__name__=="__main__"', '"__main__"==__name__'})
+
+
+def _python_callee(call: Node | None) -> tuple[str, str]:
+    """Who is called, as ``(owner, name)``: ``("self._logger", "info")``, ``("logging",
+    "warning")``, ``("", "print")``. The owner is the whole text the method is called on. Empty
+    names for what is no call of a name."""
+    function = _child(call, "function")
+    kind = _kind(function)
+    if kind == "identifier":
+        return "", _text(function)
+    if kind == "attribute":
+        return _text(_child(function, "object")), _text(_child(function, "attribute"))
+    return "", ""
+
+
+def _python_arid_call(owner: str, name: str) -> bool:
+    """A call nothing a unit test looks at depends on: a line of a log, what is written to the
+    standard output, a sleep, the definition of a flag of the program."""
+    last = owner.rpartition(".")[2]
+    if last.strip("_").lower() in PYTHON_LOGGERS:
+        return name.lower().startswith(PYTHON_LOG_LINES)
+    if (owner, name) == ("", "print") or (owner in PYTHON_OUTPUTS and name == "write"):
+        return True
+    if name == "sleep":
+        return owner in PYTHON_SLEEPERS
+    # the flags of absl (what gflags is in Python) and the arguments of ``argparse``
+    return (last == "flags" and name.startswith("DEFINE_")) or name == "add_argument"
+
+
+def _python_call_of(statement: Node) -> Node | None:
+    """The call a statement is, and nothing else (awaited or in parentheses, it is the same
+    call); else ``None``."""
+    if statement.type != "expression_statement":
+        return None
+    value = statement.named_children[0]
+    while value.type in PYTHON_WRAPPERS:
+        value = value.named_children[0]
+    return value if value.type == "call" else None
+
+
+def _python_statements(inside: list[Node]) -> list[Node]:
+    """The statements among what a block holds: the comments are left out."""
+    return [child for child in inside if child.type != "comment"]
+
+
+def _python_main(node: Node) -> bool:
+    """``if __name__ == "__main__":``, which the appendix names: it only runs when the file is
+    the program, never inside a test."""
+    sides = _text(_child(node, "condition")).strip("()").replace(" ", "").replace("'", '"')
+    return sides in _PYTHON_MAIN
+
+
+def _python_cache_lookup(node: Node) -> bool:
+    """``if key in cache: return cache[key]``: the lookup of a cache, in the form Python gives
+    the one the appendix shows for Go. Without it the program computes the value again and
+    answers the same."""
+    asked = _child(node, "condition")
+    body = _python_statements(_named(node, "consequence"))
+    if node.children_by_field_name("alternative") or asked is None:
+        return False
+    if [statement.type for statement in body] != ["return_statement"]:
+        return False
+    returned, sides = body[0].named_children, asked.named_children
+    # one value returned, and one thing asked of another: ``a in b in c`` is no lookup
+    if len(returned) != 1 or len(sides) != 2:
+        return False
+    # only a subscript has a value and a key: anything else returned matches neither
+    keys = returned[0].children_by_field_name("subscript")
+    return (
+        asked.type == "comparison_operator"
+        and asked.children[1].type == "in"
+        and _text(sides[1]) == _text(_child(returned[0], "value"))
+        and [_text(key) for key in keys] == [_text(sides[0])]
+    )
+
+
+def _python_length(node: Node | None) -> bool:
+    """``len(x)``: never below zero."""
+    return node is not None and node.type == "call" and _python_callee(node) == ("", "len")
+
+
+class PythonRules:
+    """The rules of Python: the general ones of the appendix in the form the language gives
+    them, the ones the appendix has for Python (the main check, ``print``, ``assert`` and the
+    default value of a parameter), and the ones it has for another language where Python has the
+    same thing (the methods of ``Object`` and the text of an exception of Java, the lookup of a
+    cache and the length against zero of Go). The ones on what is never taken out for the error
+    it would leave need no rule: the tool that makes the mutants of Python takes no statement
+    out."""
+
+    def statement(self, node: Node) -> bool:
+        kind = node.type
+        # ``pass`` is the body with nothing in it
+        if kind in PYTHON_IMPORTS or kind in {"assert_statement", "pass_statement"}:
+            return True
+        if kind == "function_definition":
+            return _text(_child(node, "name")) in PYTHON_OBJECT_METHODS
+        if kind == "if_statement":
+            return _python_main(node) or _python_cache_lookup(node)
+        call = _python_call_of(node)
+        return call is not None and _python_arid_call(*_python_callee(call))
+
+    def expression(self, node: Node) -> bool:
+        if node.type in PYTHON_PARAMETERS:
+            return True
+        if node.type != "call":
+            return False
+        owner, name = _python_callee(node)
+        return _python_arid_call(owner, name) or name.endswith(PYTHON_ERRORS)
+
+    def bodies(self, node: Node) -> list[Node] | None:
+        kind = node.type
+        if kind in PYTHON_COMPOUNDS:
+            # the first body, and after it the ``elif``, the ``else``, the ``except``
+            parts = [_child(node, "consequence"), _child(node, "body")]
+            clauses = [child for child in node.named_children if child.type in PYTHON_CLAUSES]
+            return [part for part in parts if part is not None] + clauses
+        if kind == "match_statement":
+            return [case for case in _named(node, "body") if case.type == "case_clause"]
+        if kind in PYTHON_CLAUSES or kind == "case_clause":
+            return [child for child in node.named_children if child.type == "block"]
+        if kind == "block":
+            return _python_statements(node.named_children)
+        return None
+
+    def boundary(self, node: Node) -> bool:
+        return node.type == "lambda"
+
+    def removal(self, node: Node) -> bool:
+        return False
+
+    def change(self, leaf: Node, mutant: str) -> bool:
+        """Two changes that leave the same program. The length of anything is never below zero:
+        a comparison of ``len(x)`` with ``0`` is not changed into one that is always true or
+        never true, on either side, whether it is the operator that changes or the ``0`` that is
+        made ``-1``. And in the condition of a ``while``, ``<`` is not changed into ``!=``: what
+        the appendix says of the condition of a ``for``, which Python writes that way."""
+        compared = leaf.parent
+        if compared is None or compared.type != "comparison_operator":
+            return False
+        sides = compared.named_children
+        if len(sides) != 2:  # ``a < b < c``: neither side is alone against the other
+            return False
+        left, right = sides
+        if _python_length(left) and _text(right) == "0":
+            return mutant in {"<", ">="} or (leaf == right and mutant == "-1")
+        if _text(left) == "0" and _python_length(right):
+            return mutant in {">", "<="} or (leaf == left and mutant == "-1")
+        loop = compared.parent
+        return (
+            (_text(leaf), mutant) == ("<", "!=")
+            and loop is not None
+            and loop.type == "while_statement"
+            and _child(loop, "condition") == compared
+        )
+
+
 _SCRIPT = ScriptRules()
 RULES: dict[str, Rules] = {
     "go": GoRules(),
@@ -1000,4 +1184,5 @@ RULES: dict[str, Rules] = {
     "typescript": _SCRIPT,
     "java": JavaRules(),
     "csharp": CSharpRules(),
+    "python": PythonRules(),
 }

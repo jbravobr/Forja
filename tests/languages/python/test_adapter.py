@@ -220,33 +220,22 @@ def test_what_the_adapter_does_not_offer_is_said_so(operation: Operation, projec
     assert isinstance(ADAPTER.tool_info(operation), NotSupported)
 
 
-def test_the_tests_asked_for_run_in_the_order_given_and_no_other(project: Path) -> None:
+def test_the_tests_of_a_name_are_refused_rather_than_ignored(project: Path) -> None:
+    """Only an engine that ran the mutants asked for them, and cosmic-ray runs the mutants."""
     ids = ("tests/test_b.py::test_z[a b]", "tests/test_a.py::TestC::test_y")
+    together = OperationRequest(root=project, test_files=("tests/test_a.py",), tests=ids)
 
-    plan = ADAPTER.plan(Operation.TEST, OperationRequest(root=project, tests=ids))
-
-    assert isinstance(plan, CommandPlan)
-    assert plan.argv[-3:] == ("--", *ids)
-    assert "-x" not in plan.argv
-    assert LanguageCapability.TEST_FILTER_BY_TEST in ADAPTER.capabilities
-
-
-def test_files_and_tests_asked_for_together_both_run(project: Path) -> None:
-    request = OperationRequest(
-        root=project, test_files=("tests/test_a.py",), tests=("tests/test_b.py::test_z",)
-    )
-
-    plan = ADAPTER.plan(Operation.TEST, request)
-
-    assert isinstance(plan, CommandPlan)
-    assert plan.argv[-3:] == ("--", "tests/test_a.py", "tests/test_b.py::test_z")
+    refusal = NotSupported("test", "filtering by test name is not offered")
+    assert ADAPTER.plan(Operation.TEST, OperationRequest(root=project, tests=ids)) == refusal
+    assert ADAPTER.plan(Operation.TEST, together) == refusal
+    assert LanguageCapability.TEST_FILTER_BY_TEST not in ADAPTER.capabilities
 
 
 def test_a_copy_tested_again_stops_at_the_first_test_that_fails(project: Path) -> None:
     plain = ADAPTER.plan(Operation.TEST, OperationRequest(root=project))
     again = ADAPTER.plan(Operation.TEST, OperationRequest(root=project, rerun=True))
     chosen = ADAPTER.plan(
-        Operation.TEST, OperationRequest(root=project, rerun=True, tests=("tests/test_a.py::t",))
+        Operation.TEST, OperationRequest(root=project, rerun=True, test_files=("tests/test_a.py",))
     )
 
     assert isinstance(plain, CommandPlan) and isinstance(again, CommandPlan)
@@ -254,7 +243,7 @@ def test_a_copy_tested_again_stops_at_the_first_test_that_fails(project: Path) -
     assert "-x" not in plain.argv  # whoever reads the report wants every test in it
     assert [part for part in again.argv if part not in plain.argv] == ["-x"]
     assert chosen.argv.index("-x") < chosen.argv.index("--")  # an option, not a test
-    assert chosen.argv[-2:] == ("--", "tests/test_a.py::t") and "-x" in chosen.argv
+    assert chosen.argv[-2:] == ("--", "tests/test_a.py") and "-x" in chosen.argv
     # the file a mutant changed says nothing to pytest
     assert again == ADAPTER.plan(
         Operation.TEST, OperationRequest(root=project, rerun=True, mutated="src/a.py")
@@ -262,13 +251,13 @@ def test_a_copy_tested_again_stops_at_the_first_test_that_fails(project: Path) -
 
 
 def test_more_tests_than_fit_in_one_command_are_refused_rather_than_cut(project: Path) -> None:
-    ids = tuple(f"tests/test_a.py::test_{number:04}" for number in range(1500))
+    files = tuple(f"tests/a_long_folder_name/test_{number:04}.py" for number in range(1500))
 
-    answer = ADAPTER.plan(Operation.TEST, OperationRequest(root=project, tests=ids))
-    fitting = ADAPTER.plan(Operation.TEST, OperationRequest(root=project, tests=ids[:500]))
+    answer = ADAPTER.plan(Operation.TEST, OperationRequest(root=project, test_files=files))
+    fitting = ADAPTER.plan(Operation.TEST, OperationRequest(root=project, test_files=files[:500]))
 
     assert answer == NotSupported("test", "more tests than fit in one command")
-    assert isinstance(fitting, CommandPlan) and fitting.argv[-500:] == ids[:500]
+    assert isinstance(fitting, CommandPlan) and fitting.argv[-500:] == files[:500]
 
 
 def test_coverage_of_only_some_tests_is_refused_rather_than_ignored(project: Path) -> None:

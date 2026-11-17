@@ -4,6 +4,11 @@ coverage.py (through a small driver) for coverage.
 It only describes commands and reads their output; the core runs them. The program for each tool
 is a parameter, because ruff comes from Forja's own environment while pytest must run in the
 repository's, with its dependencies.
+
+The mutants are another matter. They are made and run by cosmic-ray, which the Forja installs
+for itself (``cosmic_ray``): it lists the mutants it can make of the files of the attempt and
+then runs the ones it is told to, with the test command of this adapter. So this adapter offers
+no filter of tests by name: only an engine that ran the mutants ever asked for one.
 """
 
 import os
@@ -29,7 +34,7 @@ from forja.core.adapters import (
 )
 from forja.core.adapters.common import PROPERTY_SEED, fits_command_line
 from forja.core.reports import ReportFormat, ReportSpec
-from forja.languages.python import mypy_config, parsers
+from forja.languages.python import cosmic_ray, mypy_config, parsers
 from forja.languages.python.manifest import (
     declared_dependencies,
     declared_requirements,
@@ -79,11 +84,13 @@ class PythonAdapter:
     capabilities = frozenset(
         {
             LanguageCapability.TEST_FILTER_BY_FILE,
-            LanguageCapability.TEST_FILTER_BY_TEST,
             LanguageCapability.COVERAGE,
             LanguageCapability.STRUCTURAL_METERS,
         }
     )
+    # the tool that makes the mutants lists them and runs the ones it is told to: whoever asks
+    # for the mutation chooses them
+    lists_mutants = True
 
     def __init__(
         self,
@@ -92,11 +99,24 @@ class PythonAdapter:
         ruff: tuple[str, ...] = (sys.executable, "-m", "ruff"),
         mypy: tuple[str, ...] = (sys.executable, "-m", "mypy"),
         cache_dir: Path | None = None,
+        cosmic_ray: Path | None = None,
     ) -> None:
         self._python = python
         self._ruff = ruff
         self._mypy = mypy
         self._cache = str(cache_dir or default_cache_dir())
+        # the interpreter of the environment of the Forja's own cosmic-ray
+        self._cosmic_ray = cosmic_ray
+        # the mutants need cosmic-ray: without it the adapter does not offer them
+        if cosmic_ray is not None:
+            self.capabilities = type(self).capabilities | {LanguageCapability.MUTATION}
+
+    def mutation_tool(self, root: Path) -> str | None:
+        """The tool that makes and runs the mutants of the project at ``root``, by the name the
+        manifest of tools gives it: cosmic-ray for a directory with a ``pyproject.toml``, whether
+        it is installed or not, since without it nothing else runs those mutants. ``None`` for a
+        directory that is no Python project."""
+        return cosmic_ray.TOOL if (root / MANIFEST).is_file() else None
 
     # -- finding and classifying ---------------------------------------------------------------
 
@@ -247,21 +267,16 @@ class PythonAdapter:
                     "--",
                     *targets,
                 )
+            case Operation.TEST | Operation.COVERAGE if request.tests:
+                # only an engine that ran the mutants ever asked for the tests of a line, and the
+                # mutants of Python are run by cosmic-ray, with the whole test command
+                return NotSupported(operation.value, "filtering by test name is not offered")
             case Operation.TEST:
-                # the ids of pytest name the file too, and run in the order given
-                chosen = (*request.test_files, *request.tests)
-                argv = (
-                    *self._python,
-                    *("-m", "pytest", "-p", "no:cacheprovider", "-q", "-rA", "--color=no"),
-                    # whoever runs the same copy again only asks whether a test fails
-                    *(("-x",) if request.rerun else ()),
-                    *_seed(request.root),
-                    *(("--", *chosen) if chosen else ()),
-                )
+                argv = self._tests(request)
                 if not fits_command_line(argv):
                     return NotSupported("test", "more tests than fit in one command")
-            case Operation.COVERAGE if request.tests:
-                return NotSupported("coverage", "filtering by test name is not offered")
+            case Operation.MUTATION:
+                return self._mutation(request)
             case Operation.COVERAGE:
                 argv = (
                     *self._python,
@@ -280,9 +295,50 @@ class PythonAdapter:
             source_path=operation in (Operation.TEST, Operation.COVERAGE),
         )
 
+    def _tests(self, request: OperationRequest) -> tuple[str, ...]:
+        return (
+            *self._python,
+            *("-m", "pytest", "-p", "no:cacheprovider", "-q", "-rA", "--color=no"),
+            # whoever runs the same copy again only asks whether a test fails
+            *(("-x",) if request.rerun else ()),
+            *_seed(request.root),
+            *(("--", *request.test_files) if request.test_files else ()),
+        )
+
+    def _mutation(self, request: OperationRequest) -> CommandPlan | NotSupported:
+        """cosmic-ray in the directory of the project, which whoever runs it has made a copy
+        for. Without mutants named, it lists the ones it can make of the files of the attempt.
+        With them, it runs those and no other, with the test command of this adapter as it is
+        for a copy tested again and again, and the time each mutant is given. The session goes
+        to the scratch directory, where every copy finds the same list."""
+        if request.incremental:
+            return NotSupported("mutation", "no incremental mutation")
+        if self._cosmic_ray is None:
+            return NotSupported("mutation", "cosmic-ray is not installed (forja instalar)")
+        if not request.lines:
+            return NotSupported("mutation", "no lines to mutate")
+        if request.scratch is None:
+            return NotSupported("mutation", "nowhere outside the project to keep the session")
+        session = request.scratch / cosmic_ray.SESSION
+        if not request.mutants:
+            modules = tuple(sorted({file for file, _, _ in request.lines}))
+            argv = cosmic_ray.list_argv(self._cosmic_ray, session, modules)
+        elif request.timeout is None:
+            return NotSupported("mutation", "no time limit for the tests of a mutant")
+        else:
+            tests = self._tests(OperationRequest(root=request.root, rerun=True))
+            argv = cosmic_ray.run_argv(
+                self._cosmic_ray, session, request.mutants, request.timeout, tests
+            )
+        if not fits_command_line(argv):
+            return NotSupported("mutation", "the command line would not take these mutants")
+        return self._plan(request.root, argv, config_files=CONFIG_FILES, source_path=True)
+
     def report(self, operation: Operation) -> ReportSpec | NotSupported:
         if operation is Operation.COVERAGE:
             return ReportSpec(ReportFormat.COVERAGE_PY_JSON, COVERAGE_REPORT)
+        if operation is Operation.MUTATION and self._cosmic_ray is not None:
+            return ReportSpec(ReportFormat.COSMIC_RAY_JSON, cosmic_ray.REPORT)
         return NotSupported(operation.value, "the Python adapter writes no such report")
 
     @staticmethod

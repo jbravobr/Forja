@@ -136,6 +136,35 @@ checksum_source = "https://pypi.org/pypi/mypy/2.4.1/json"
 executable_path = "bin/mypy"
 
 [[tools]]
+name = "cosmic-ray"
+executable = "forja-cosmic-ray"
+purpose = "Teste de mutação de repositórios Python (cosmic-ray)."
+license = "MIT"
+version = "8.9.0"
+needed_by = ["python"]
+
+# One wheel for every platform, in a virtual environment of its own, apart from the one of the
+# project: the interpreter of that environment runs it. The executable has a name of its own so
+# that a `cosmic-ray` the user installed, of another version, is never taken for this one.
+[tools.artifacts.windows-x64]
+url = "https://files.pythonhosted.org/packages/d6/a6/a69506bfe4ed9140cf88b30f6b6a54991c11061387e5d99417bfc08eaa68/cosmic_ray-8.9.0-py3-none-any.whl"
+kind = "wheel"
+size = 62823
+algorithm = "sha256"
+checksum = "3a37732939e1119e459c7b21f7ff6b62d0d1d0ff18ef2b9ea1e3e90e7e7829c6"
+checksum_source = "https://pypi.org/pypi/cosmic-ray/8.9.0/json"
+executable_path = "Scripts/cosmic-ray.exe"
+
+[tools.artifacts.linux-x64]
+url = "https://files.pythonhosted.org/packages/d6/a6/a69506bfe4ed9140cf88b30f6b6a54991c11061387e5d99417bfc08eaa68/cosmic_ray-8.9.0-py3-none-any.whl"
+kind = "wheel"
+size = 62823
+algorithm = "sha256"
+checksum = "3a37732939e1119e459c7b21f7ff6b62d0d1d0ff18ef2b9ea1e3e90e7e7829c6"
+checksum_source = "https://pypi.org/pypi/cosmic-ray/8.9.0/json"
+executable_path = "bin/cosmic-ray"
+
+[[tools]]
 name = "go"
 executable = "go"
 purpose = "Compilador e ferramentas do Go (com gofmt), para repositórios Go."

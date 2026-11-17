@@ -35,6 +35,23 @@ def _of_line(sites: Sequence[Site], seed: str, path: str, text: str) -> Site:
     return next(site for site in sites if site.family == family)
 
 
+def one_for_each_place(sites: Sequence[Site], source: str, path: str, seed: str) -> list[Site]:
+    """Where a tool can make more than one mutant of the same piece of code in the same family
+    (``+`` made ``-``, ``*`` or ``/``), one of them, drawn as the mutant of a line is: from the
+    seed and the text of the line. The sites come back in the order they were given in."""
+    lines = source.split("\n")
+    places: dict[tuple[int, int, str | None], list[Site]] = {}
+    for site in sites:
+        places.setdefault((site.start, site.end, site.family), []).append(site)
+    return [
+        min(
+            found,
+            key=lambda site: _draw(seed, path, _line_text(lines, site.line), "change", site.mutant),
+        )
+        for found in places.values()
+    ]
+
+
 def choose(sites: Sequence[Site], source: str, path: str, seed: str) -> list[Site]:
     """Of ``sites`` (the candidates of the file ``path``, whose text is ``source``), one for each
     line and no more than ``PER_FILE`` in all, in the order of the file. A site of no operator

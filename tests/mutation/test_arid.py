@@ -233,10 +233,11 @@ def test_a_length_compared_with_zero_is_not_changed_into_what_cannot_be(
     assert kept(f"\tif {condition} {{\n\t\treturn b\n\t}}\n") == left
 
 
-def test_a_language_with_no_arid_rules_keeps_every_site() -> None:
+def test_every_language_of_the_engine_has_its_arid_rules() -> None:
     source = "def f(a, b):\n    print(a + b)\n    return a - b\n"
 
-    assert productive(source, "m.py") == discover(source, "m.py") != []
+    assert [site.description for site in discover(source, "m.py")] == ["+ -> -", "- -> +"]
+    assert [site.description for site in productive(source, "m.py")] == ["- -> +"]
 
 
 def test_a_file_that_does_not_parse_is_refused_as_by_discover() -> None:

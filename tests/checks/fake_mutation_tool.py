@@ -14,4 +14,8 @@ if report is not None:
     target = here / os.environ["FAKE_REPORT_PATH"]
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(report, encoding="utf-8")
+done = os.environ.get("FAKE_DONE")
+if done is not None:  # a file for each run that got to its end, named after where it ran
+    Path(done).mkdir(parents=True, exist_ok=True)
+    (Path(done) / here.name).write_text("", encoding="utf-8")
 sys.exit(int(os.environ.get("FAKE_EXIT", "0")))

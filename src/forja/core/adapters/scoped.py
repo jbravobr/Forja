@@ -47,6 +47,8 @@ class ScopedAdapter:
             self.owns_test = self._owns_test
         if callable(getattr(adapter, "mutation_tool", None)):
             self.mutation_tool = self._mutation_tool
+        # whether its mutation tool lists the mutants and runs the ones it is told to
+        self.lists_mutants = bool(getattr(adapter, "lists_mutants", False))
 
     # -- what the adapter is -------------------------------------------------------------------
 

@@ -125,6 +125,12 @@ class OperationRequest:
     scratch: Path | None = None
     # mutation: how many test runs the tool may have going at once; ``None`` leaves it to the tool
     workers: int | None = None
+    # mutation, where the tool is told which mutants to run: the names its own report gave the
+    # ones to run, and no other runs. With none, the tool only reports the mutants it can make on
+    # ``lines``, and runs no test
+    mutants: tuple[str, ...] = ()
+    # mutation, with ``mutants``: how many seconds the tests of one mutant may take
+    timeout: float | None = None
 
 
 # What a new project may be called: lower-case words joined by hyphens. Every language derives its

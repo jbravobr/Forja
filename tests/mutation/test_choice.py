@@ -1,6 +1,6 @@
 """The choice of the mutants: one for a line, seven for a file, drawn from the seed and the text."""
 
-from forja.mutation.choice import PER_FILE, choose
+from forja.mutation.choice import PER_FILE, choose, one_for_each_place
 from forja.mutation.model import Site
 
 CATEGORIES = ("arithmetic", "logical", "comparison", "unary", "statement")  # one of each family
@@ -102,6 +102,58 @@ def test_another_file_draws_for_itself() -> None:
     }
 
     assert len(lines) > 1
+
+
+def variant(line: int, start: int, mutant: str, category: str = "arithmetic") -> Site:
+    return Site(line, start, start + 1, "+", mutant, category, "f")
+
+
+def test_of_the_changes_a_tool_can_make_to_the_same_code_one_is_kept_for_each_family() -> None:
+    sites = [
+        variant(1, 5, "-"),
+        variant(1, 5, "*"),
+        variant(1, 5, "/"),
+        variant(1, 5, "", "statement"),  # another family in the same place
+        variant(2, 20, "-"),  # another place
+    ]
+
+    kept = one_for_each_place(sites, text(2), "m.py", "seed")
+
+    assert [(s.line, s.start, s.family) for s in kept] == [
+        (1, 5, "AOR"),
+        (1, 5, "SBR"),
+        (2, 20, "AOR"),
+    ]
+    assert kept[0] in sites[:3] and kept[1:] == sites[3:]
+
+
+def test_the_change_kept_is_drawn_from_the_seed_and_the_same_seed_draws_the_same() -> None:
+    sites = [variant(1, 5, mutant) for mutant in ("-", "*", "/", "//", "%")]
+
+    def drawn(seed: str) -> str:
+        (kept,) = one_for_each_place(sites, text(1), "m.py", seed)
+        return kept.mutant
+
+    assert {drawn(str(seed)) for seed in range(60)} == {"-", "*", "/", "//", "%"}
+    assert all(drawn(str(seed)) == drawn(str(seed)) for seed in range(60))
+    # whatever order the tool listed them in
+    (backwards,) = one_for_each_place(sites[::-1], text(1), "m.py", "7")
+    assert backwards.mutant == drawn("7")
+
+
+def test_the_change_kept_follows_the_text_of_the_line_and_the_file() -> None:
+    sites = [variant(1, 5, mutant) for mutant in ("-", "*", "/", "//", "%")]
+    moved = [Site(2, s.start, s.end, s.original, s.mutant, s.category, "f") for s in sites]
+
+    def drawn(candidates: list[Site], source: str, path: str = "m.py") -> list[str]:
+        return [
+            one_for_each_place(candidates, source, path, str(seed))[0].mutant for seed in range(8)
+        ]
+
+    here = drawn(sites, text(1))
+    assert drawn(moved, "# a comment\n" + text(1)) == here  # the same line, one line below
+    assert drawn(sites, "y = c + d\n") != here
+    assert drawn(sites, text(1), "n.py") != here
 
 
 def test_a_place_of_no_operator_family_is_no_candidate() -> None:

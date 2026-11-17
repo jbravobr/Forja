@@ -33,13 +33,17 @@ of JavaScript or TypeScript that runs Jest), the engine above makes none: the to
 lines of the attempt, in a copy of the worktree, and the same method judges what it reports
 (``forja.mutation.tool``). The verdict is the one of Go. Without the tool the gate is
 inconclusive: nothing else runs those mutants.
+
+One tool is told which mutants to run (cosmic-ray, in a Python project): it lists the ones it
+can make, the method chooses among them as it does where the Forja makes the mutants, and only
+the chosen ones run (``forja.checks.mutation_tool.run_chosen``).
 """
 
 import asyncio
 import contextlib
 import itertools
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import ClassVar
@@ -47,7 +51,7 @@ from typing import ClassVar
 from forja.checks.base import Undecided, decided, rejected
 from forja.checks.changes import Changes, added_lines
 from forja.checks.coverage import CoverageShare, run_coverage, run_line_tests
-from forja.checks.mutation_tool import run_tool, tool_of
+from forja.checks.mutation_tool import lists_mutants, run_chosen, run_tool, tool_of
 from forja.checks.structure import dialect_of
 from forja.checks.tooling import Tools
 from forja.core.adapters import (
@@ -71,7 +75,7 @@ from forja.core.gates import (
 )
 from forja.core.gates.models import InconclusiveReason
 from forja.core.process import Outcome, ProcessIdentity, ProcessRunner
-from forja.core.reports.models import CoverageReport, MutantStatus, MutationReport
+from forja.core.reports.models import CoverageReport, MutantStatus, MutationReport, ToolMutant
 from forja.mutation.apply import apply_site
 from forja.mutation.choice import choose
 from forja.mutation.executor import (
@@ -84,7 +88,7 @@ from forja.mutation.executor import (
 )
 from forja.mutation.model import Site
 from forja.mutation.sites import discover, function_spans, productive
-from forja.mutation.tool import shown
+from forja.mutation.tool import ALIVE, chosen, shown
 
 # The languages judged by Google's method on the engine of the Forja. The others keep the score
 # until the mutation tool of each one is the one that runs their mutants.
@@ -564,6 +568,8 @@ class MutationCheck:
         tool: str | None = None,
     ) -> list[Finding]:
         """A finding for each chosen mutant of ``lines`` the tests let live."""
+        if tool is not None and lists_mutants(self.adapter):
+            return await self._alive_of_the_chosen(data, lines, tool)
         if tool is not None:
             return await self._alive_by_the_tool(data, lines, tool)
         mutants = chosen_mutants(self.worktree, lines, coverage, self.seed)
@@ -592,6 +598,42 @@ class MutationCheck:
             except (OSError, SyntaxError, ValueError) as error:
                 raise _unreadable(path, error) from None
             found += [_live(path, site.line, status, site.description) for site, status in chosen]
+        return found
+
+    async def _alive_of_the_chosen(
+        self, data: GateInput, lines: Mapping[str, frozenset[int]], tool: str
+    ) -> list[Finding]:
+        """The same, where ``tool`` lists the mutants it can make and runs the ones it is told
+        to: the method chooses one for a line and seven for a file among the ones listed on
+        ``lines``, and only those run."""
+        places: dict[str, tuple[str, Site]] = {}
+
+        def choose(listed: Sequence[ToolMutant]) -> list[str]:
+            for path, wanted in sorted(lines.items()):
+                of_file = [m for m in listed if m.file == path and m.line in wanted]
+                try:
+                    source = (self.worktree / path).read_text(encoding="utf-8")
+                    picked = chosen(of_file, source, path, self.seed)
+                except (OSError, SyntaxError, ValueError) as error:
+                    raise _unreadable(path, error) from None
+                places.update({name: (path, site) for site, name in picked})
+            return list(places)
+
+        judged = await run_chosen(
+            self.tools,
+            self.adapter,
+            self.worktree,
+            lines,
+            tool,
+            choose,
+            lambda logs: AdapterRunner(self.adapter, self.host_env, logs),
+            worker_count(data),
+        )
+        found = []
+        for mutant in judged:
+            path, site = places[mutant.id]
+            if mutant.status in ALIVE:
+                found.append(_live(path, site.line, mutant.status, site.description))
         return found
 
     def _share(self) -> CoverageShare:

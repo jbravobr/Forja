@@ -6,6 +6,7 @@ import pytest
 
 from forja.core.gates.models import Approved, Rejected
 from forja.core.gates.pipeline import Verdict
+from forja.languages.python.cosmic_ray import find_cosmic_ray
 from tests.checks.support import BLOCKING, OBSERVATION, PREMISE, Scene, sinks
 from tests.core.idempotency.conftest import Repo
 
@@ -95,6 +96,9 @@ def test_a_split_that_lowers_crap_but_leaves_a_forwarder_is_rejected(
     assert outcome.verdict is Verdict.REJECTED  # type: ignore[attr-defined]
 
 
+@pytest.mark.skipif(
+    find_cosmic_ray() is None, reason="the cosmic-ray of the Forja is not installed"
+)
 def test_characterization_tests_that_check_nothing_are_rejected_by_mutation(
     repo: Repo, tmp_path: Path
 ) -> None:

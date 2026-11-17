@@ -275,7 +275,7 @@ def test_a_problem_names_where_it_is(tmp_path: Path) -> None:
 # --- the manifest that ships ---------------------------------------------------------------
 
 LANGUAGE_TOOLS = {
-    "python": {"mypy"},
+    "python": {"mypy", "cosmic-ray"},
     "go": {"go", "golangci-lint"},
     "javascript": {"node", "stryker-js", "prettier", "eslint"},
     "typescript": {"node", "stryker-js", "prettier", "eslint"},
@@ -284,7 +284,7 @@ LANGUAGE_TOOLS = {
 }
 
 
-def test_the_shipped_manifest_lists_the_nineteen_tools() -> None:
+def test_the_shipped_manifest_lists_the_twenty_tools() -> None:
     assert sorted(tool.name for tool in load_manifest().tools) == sorted(
         [
             "gitleaks",
@@ -292,6 +292,7 @@ def test_the_shipped_manifest_lists_the_nineteen_tools() -> None:
             "jscpd",
             "semgrep",
             "mypy",
+            "cosmic-ray",
             "go",
             "golangci-lint",
             "node",

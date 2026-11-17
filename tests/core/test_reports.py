@@ -153,7 +153,11 @@ def test_a_mutant_needs_its_change_text_and_a_valid_place() -> None:
 
 
 def test_every_format_is_of_coverage_of_the_tests_of_each_line_or_of_mutation() -> None:
-    mutation = {ReportFormat.MUTATION_ELEMENTS_JSON, ReportFormat.PIT_XML}
+    mutation = {
+        ReportFormat.MUTATION_ELEMENTS_JSON,
+        ReportFormat.PIT_XML,
+        ReportFormat.COSMIC_RAY_JSON,
+    }
     others = {ReportFormat.TEST_LINES_JSON} | mutation
     assert set(ReportFormat) - others == COVERAGE_FORMATS
     assert formats_of(Operation.COVERAGE) == COVERAGE_FORMATS
