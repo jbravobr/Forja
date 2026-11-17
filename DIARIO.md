@@ -53,7 +53,8 @@ Texto das entradas de origem, com a data de cada uma.
 ### Como rodar nesta máquina
 
 - **Java:** antes de rodar testes, definir `JAVA_HOME` como `C:\Program Files\Eclipse Adoptium\jdk-21.0.13.9-hotspot` e pôr o `bin` dele na frente do `PATH`, só no comando. Sem isso os testes de Java falham.
-- **Comandos de verificação:** `uv run ruff check .`, `uv run mypy`, `uv run pytest -q -m "not slow" -n auto -p no:cacheprovider`, a mesma linha sem `-m "not slow"` e `uv run python scripts/mutate.py <arquivos>`. As tarefas da fila da mutação rodaram a suíte rápida com `-n 8`.
+- **Comandos de verificação:** `uv run ruff check .`, `uv run mypy`, `uv run pytest -q -m "not slow" -n auto -p no:cacheprovider`, a mesma linha sem `-m "not slow"` e `uv run python scripts/mutate.py`. As tarefas da fila da mutação rodaram a suíte rápida com `-n 8`.
+- **`scripts/mutate.py` desde a tarefa 9 da fila da mutação:** muta só as linhas mudadas desde o `HEAD` (ou desde `--base <commit>`), pelo cosmic-ray da Forja e pelo método; um arquivo dado na linha de comando só restringe a esses arquivos. Rodar antes do commit, ou com `--base` depois dele. Imprime a semente; `--seed <semente>` repete a mesma escolha de mutantes.
 - **`--reuse-coverage` do `scripts/mutate.py`** só vale enquanto nem os testes nem as linhas do arquivo-fonte mudaram desde a cobertura: com cobertura velha, um mutante pode ser dado como "linha sem teste" e não rodar.
 - **Checkout de verificação:** `%LOCALAPPDATA%\forja-verif` é um worktree do git, destacado, com ambiente próprio em Python 3.12 (`uv sync --python 3.12`). Serve para rodar a mutação sem travar a árvore principal: `git -C <caminho> checkout --detach <commit>` e rodar lá. Para removê-lo: `git worktree remove`. Desde a tarefa 5 da fila da mutação está em `c8e25a7`.
 - **WSL:** só tinha Python. Go, JDK 21, Maven, Gradle, Node e .NET estão em `~/forja-fase3/tools` (1,7 GB, sem `sudo`) e entram no PATH com `. ~/forja-fase3/env.sh`.
@@ -81,7 +82,7 @@ Rodadas minhas, uma execução de cada vez, máquina parada, `MutationCheck.eval
 
 ## Pendências abertas
 
-A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item está como a entrada de origem o escreveu; nenhum estado foi conferido de novo ao montar a lista. Onde um item cita uma daquelas entradas, o texto dela está em `927a809`. Os itens sobre o motor de mutação da Forja em Python, Java, C#, JavaScript e TypeScript e sobre a chave `line_tests` são revistos na tarefa da ferramenta de cada pilha e no fecho da fila da mutação (tarefa 9), quando o motor sai dessas linguagens.
+A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item está como a entrada de origem o escreveu; nenhum estado foi conferido de novo ao montar a lista. Onde um item cita uma daquelas entradas, o texto dela está em `927a809`. Os itens sobre o motor de mutação da Forja em Python, Java, C#, JavaScript e TypeScript foram revistos no fecho da fila da mutação (tarefa 9, em 17/11/2026): o motor saiu dessas linguagens, e o que mudou nesta lista está dito em cada item.
 
 **Fila do suporte por linguagem** (da entrada de 15/11 sobre o suporte por linguagem; o agente rodar testes e lint em todas as linguagens, o JavaScript sem `tsconfig.json` e o formato e o lint em Java e em TypeScript sem ferramenta declarada estão feitos)
 
@@ -91,7 +92,7 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 **Decidido pelo dono em 14/11, a fazer, com mudança em `src`**
 
 - Item 5: ligar `authorize()`; ligar o `SentPackageStore` (gravar o pacote enviado ao agente, ADR 0009); artefato inválido refaz a etapa sozinho.
-- Item 12: exigir a nota de mutação da função para aprovar a etapa de caracterização. Hoje a etapa é aprovada quando os testes passam.
+- Item 12: exigir a nota de mutação da função para aprovar a etapa de caracterização. Hoje a etapa é aprovada quando os testes passam. Desde a tarefa 9 da fila da mutação não há nota em nenhuma linguagem: o que a decisão pode pedir hoje é que nenhum mutante escolhido da função viva (`MutationCheck.protects`). A decisão foi tomada com a nota; a leitura é minha.
 - Item 6, resto: lista de permissão de opções por subcomando na fachada de git e `protocol.ext.allow=never`.
 - Item 2, resto: o `pip` ainda resolve as dependências do wheel do Semgrep sem `--require-hashes`; pede um arquivo de travas com hashes por plataforma, gerado com rede. Desde a tarefa 8 da fila da mutação vale também para o wheel do `cosmic-ray`, que traz 27 pacotes assim.
 - Item 34: rodar a própria Forja sobre as 21 funções com CCN acima de 15 (`prepare`, CCN 48, primeiro), o que entrega também o E2E com agente real. A versão fica `0.0.0` até essa primeira execução com agente real.
@@ -122,6 +123,8 @@ Saíram da leitura de dois artigos da Anthropic, a pedido do dono: "Claude Manag
 3. **Um avaliador independente com rubrica, em observação.** Outro agente, sem o contexto de quem escreveu, lê o diff, os critérios e as alegações: alegação que a evidência citada não sustenta, teste que não confere o critério que diz conferir, mudança além do pedido dentro dos arquivos permitidos. Seria o primeiro gate com modelo: custa tokens e não é determinístico.
 
 **Mutações e verificações que não rodaram**
+
+Esta lista é de quando o `scripts/mutate.py` rodava todo mutante de um arquivo. Desde a tarefa 9 da fila da mutação ele muta só as linhas de uma mudança: nenhum destes arquivos pode mais ser rodado inteiro, e o que a lista diz é que aquelas mudanças entraram sem mutação.
 
 - Mutação dos arquivos de `src` da fase 4 da leva de desempenho.
 - Mutação da chave `line_tests`: `checks/mutation.py`, `checks/specs.py` e `core/policy/config.py`.
@@ -155,7 +158,6 @@ Saíram da leitura de dois artigos da Anthropic, a pedido do dono: "Claude Manag
   - A auditoria de dependências não lê `go.sum`, `build.gradle` nem `.csproj` (`checks/dependency_audit.py:33-41`).
   - `new_dependency` fica inconclusivo em Go (o registro não dá idade nem uso) e não tem downloads em Maven.
   - Os descartáveis do gate de escopo são os de Python e `node_modules`; `target/`, `bin/` e `obj/` não estão na lista (`checks/scope.py:44-65`).
-  - O guia diz que as regras de mutação de C# são as do mutator; o mutator não tem C# (`mutation/sites.py:8-9`).
   - Não há modelo de projeto com Gradle. O gate `e2e` só tem teste com ferramenta de verdade em Python.
 
 **Linux, WSL e macOS**
@@ -180,7 +182,7 @@ Saíram da leitura de dois artigos da Anthropic, a pedido do dono: "Claude Manag
 
 **Não conferido se ainda vale**
 
-- Os históricos da versão 1 em `.metrics/mutate` do checkout `%LOCALAPPDATA%\forja-verif`: a rodada seguinte lá roda todos os mutantes de cada arquivo. Na fase 4 o checkout estava em `c180ea5`.
+- Os históricos em `.metrics/mutate`, neste worktree e no checkout `%LOCALAPPDATA%\forja-verif`: desde a tarefa 9 da fila da mutação o `scripts/mutate.py` não os lê nem os escreve. A pasta é ignorada pelo git e pode ser apagada; não apaguei.
 - Para o dono decidir, se quiser (fases 1 e 2 da leva de desempenho): o padrão de um worker por núcleo, dado o custo de memória medido; e se o script deve mostrar o teste que falhou na base.
 - A diferença entre os 1477 s da fase 1 e os 2103 s da fase 2 em `measurer.py`, sem causa conferida. Uma hipótese, não conferida: a rodada da fase 1 pode ter sido feita ainda com o limite de 30 s por teste, quando o teste que estourava contava como morte e encerrava a execução mais cedo.
 - O que está no GitHub: a entrada do pull request 1 diz que a branch foi enviada ao remoto, e as das fases 1 e 2 da leva de desempenho dizem que os commits estavam em `correcoes-p0`, só na máquina.
@@ -307,7 +309,7 @@ Com isso, mais duas decisões:
 | 8 | **Python: cosmic-ray.** O paralelismo e o limite de tempo são da Forja: uma sessão por cópia. | o mesmo |
 | 9 | **Fecho:** sai do motor tudo o que não é de Go, conferido no código; a suíte completa com `slow`; a mutação da própria Forja (`scripts/mutate.py`) passa ao cosmic-ray e ao método. | a leva pronta |
 
-**Andamento da fila em 16/11/2026:** tarefas 1 e 2 fechadas, com entrada abaixo. Tarefa 3 escrita e verificada, em `bc76b50`; o dono aceitou a perda dela no projeto pequeno. Tarefa 4 escrita e verificada, em `1115a43`: a entrada dela diz o que foi medido. A medição da tarefa 4 mostrou perda no projeto pequeno e ganho no gerado, como a da tarefa 3, e o dono aceitou a perda em 16/11/2026. Tarefa 5 escrita e verificada, em `4f1597f`: a medição dela mostrou ganho nos dois projetos. Tarefa 6 escrita e verificada, em `4179f94`: ganho nos dois projetos também. Tarefa 7 escrita e verificada em 17/11/2026, em `9caffc1`: a medição dela mostrou perda no projeto pequeno e ganho no gerado, e o dono aceitou a perda em 17/11/2026 (entrada da tarefa 7). Tarefa 8 escrita e verificada em 17/11/2026, em `2135d87`: a medição dela mostrou perda no projeto pequeno e, no gerado, um veredito diferente do de antes; o dono aceitou a perda e manteve o sorteio em 17/11/2026 (entrada da tarefa 8). Tarefa 9 não começada; é a próxima.
+**Andamento da fila em 16/11/2026:** tarefas 1 e 2 fechadas, com entrada abaixo. Tarefa 3 escrita e verificada, em `bc76b50`; o dono aceitou a perda dela no projeto pequeno. Tarefa 4 escrita e verificada, em `1115a43`: a entrada dela diz o que foi medido. A medição da tarefa 4 mostrou perda no projeto pequeno e ganho no gerado, como a da tarefa 3, e o dono aceitou a perda em 16/11/2026. Tarefa 5 escrita e verificada, em `4f1597f`: a medição dela mostrou ganho nos dois projetos. Tarefa 6 escrita e verificada, em `4179f94`: ganho nos dois projetos também. Tarefa 7 escrita e verificada em 17/11/2026, em `9caffc1`: a medição dela mostrou perda no projeto pequeno e ganho no gerado, e o dono aceitou a perda em 17/11/2026 (entrada da tarefa 7). Tarefa 8 escrita e verificada em 17/11/2026, em `2135d87`: a medição dela mostrou perda no projeto pequeno e, no gerado, um veredito diferente do de antes; o dono aceitou a perda e manteve o sorteio em 17/11/2026 (entrada da tarefa 8). Tarefa 9 (o fecho) escrita e verificada em 17/11/2026, em `916c52e`: a medição dela não mostrou perda (entrada da tarefa 9). A fila está fechada; a branch só chega a `correcoes-p0` por ordem do dono.
 
 A ordem: a tarefa 1 põe o método e o contrato no núcleo e os prova com Go. Depois vêm as ferramentas, da pilha mais cara para a mais barata pelas medições que há (Jest 356 s, Gradle 101 a 126 s, C# 36 s, Python 9,5 s no projeto gerado da fase 4), com as duas pilhas da mesma ferramenta em seguida.
 
@@ -1204,3 +1206,133 @@ No worktree, um comando de cada vez.
 - **Nesta sessão nada foi recusado pelo classificador de permissões:** o cosmic-ray recém-baixado rodou no modo em que a sessão estava.
 - **O leitor de PDF da sessão não funciona nesta máquina** (falta o `pdftoppm`). O texto do artigo do Google está em `tarefa8\artigo\4203.txt`.
 - O resto de "Para retomar" das entradas das tarefas 4, 6 e 7 continua valendo.
+
+## 17/11/2026 — tarefa 9 da fila da mutação: o fecho
+
+Sessão nova, no worktree `.claude/worktrees/mutacao-nova-abordagem`, a partir de `4fbf002`. Commit `916c52e`, na branch `mutacao-nova-abordagem`, só na máquina, feito quando o dono pediu. Com esta tarefa a fila da mutação está fechada: as seis linguagens estão no método, o motor da Forja só serve Go, e a mutação da própria Forja usa o cosmic-ray e o método.
+
+O que mudou está no código e no guia: `docs/guia/gates/mutacao.md` (as seções "Que alterações a Forja faz, em Go", "Chaves" e "Linha sem teste"), `docs/guia/forja-toml.md`, o `README.md` e o texto de abertura do `scripts/mutate.py`. Esta entrada guarda o que eles não dizem.
+
+Orçamento declarado: 6 h, 8 núcleos na suíte rápida e 4 no `scripts/mutate.py` e nos testes `slow`, cerca de 3 milhões de tokens. O tempo não foi medido por relógio: as execuções longas somaram cerca de 1 h 40 (a suíte completa, 37 min; quatro suítes rápidas de 5 min; quatro rodadas de mutação; quatro de medição). Os tokens não foram medidos. Três agentes, um de cada vez no que edita: um de leitura (o mapa do que restava de não-Go, 173 mil tokens), um de busca (o blog do Google, que não veio; baixei a página e li o texto inteiro, como o artigo) e um de edição, só de testes (196 mil tokens).
+
+### Pontos para o dono
+
+**Decisões do dono, em 17/11/2026,** ponto a ponto, com as palavras dele entre aspas:
+
+- **Ponto 1: "Sem supressão".** O mutante de `sites.py:61` não entra no `mutation-suppressions.toml`. O código não mudou: quando a semente o sorteia, o script termina em 3 com ele. A leitura de que o código fica como está é minha.
+- **Ponto 2: "Sim, não usamos mais o indicador, aprendemos isto com o material lido do Google sobre mutação".** A chave `min_score` fica recusada.
+- **Pontos 3, 4 e 6: "OK".**
+- **Ponto 5: "Explique melhor".** Expliquei na conversa, com três saídas; está sem decisão. As três: deixar como está (mexer em código desses dois arquivos termina o script em 3, e quem roda lê a mensagem); o script passar a listar, sem reprovar, os arquivos que o `pyproject.toml` disser que rodam em outro processo; ou escrever testes rápidos que rodem os dois lançadores dentro do processo de teste.
+- **Ponto 7:** não foi comentado.
+- **"commit, mas novamente a branch de trabalho era o outro Worktree existente, então novamente estamos com branches divergentes".** Commitei. Conferi as branches antes: `correcoes-p0` (`ae26b21`, o checkout principal, sem nada pendente) é ancestral de `mutacao-nova-abordagem`. Não há commit lá que falte aqui; ela está atrás, e um avanço rápido (`git merge --ff-only`) a traz para cá sem conflito. Não o fiz: o plano de 16/11 deixa a ida da branch a `correcoes-p0` com o dono, e perguntei.
+
+1. **Um mutante vivo na própria Forja, que só uma pessoa pode suprimir.** `src/forja/mutation/sites.py:61`, função `_change`: `parent == "unary_expression"` por `parent >= "unary_expression"`. Em Go nenhum nó de nome posterior a `unary_expression` tem um `!` ou um `-` como filho direto, então nenhum teste distingue os dois: é um mutante equivalente. O `mutation-suppressions.toml` pede a aprovação de uma pessoa, e não escrevi a entrada. A que proponho: `file = "src/forja/mutation/sites.py"`, `function = "_change"`, `change = "== -> >="`, com esse motivo. Com a semente `65a10414` o script termina em 3 por causa dele.
+2. **A chave `thresholds.<linguagem>.min_score` deixou de ser aceita.** O diário dizia que ela saía no fecho (decisão 18 da tarefa 1, decisão 9 da tarefa 6); o guia dizia que continuava aceita, para o `forja.toml` de antes não ser recusado. Segui o diário. Um `forja.toml` que a traz em `[checks.mutation]` passa a ser recusado, com o caminho da chave na mensagem.
+3. **A regra da linha sem teste mudou de fonte em cinco linguagens** (decisões 1 a 3, abaixo). Num caso o achado muda de espécie: um arquivo que o relatório de cobertura não traz e cujos mutantes os testes matam deixa de reprovar como linha sem teste.
+4. **O `scripts/mutate.py` só muta o diff.** Não há mais como rodar todos os mutantes de um arquivo, nem a rodada "antes de uma versão" (`--mutate-all`). É o método: sete por arquivo, nas linhas da mudança. A lista "Mutações e verificações que não rodaram", de "Pendências abertas", ficou sem como ser cumprida.
+5. **Dois arquivos da Forja reprovam o script sempre que uma linha de código deles muda:** `languages/python/coverage_driver.py` e `languages/python/cosmic_ray_driver.py`. Rodam como script, em outro processo, só nos testes `slow`, e a cobertura por teste do script é a da suíte rápida. Nesta tarefa o `coverage_driver.py` mudou, e o script termina em 3 com `no test runs it, so no mutant can be judged (line(s) 36)`.
+6. **A conferência de máquina ocupada saiu do `scripts/mutate.py`.** Era do motor (decisão do dono de 14/11: o estouro de tempo só mata se a máquina não for a causa). Com o cosmic-ray o mutante que estoura o limite conta como morto, como no gate de Python. O limite continua sendo dez vezes o tempo da cópia sem alteração, vezes o número de processos dela.
+7. **A cobertura de Python deixou de anotar os testes de cada linha** (decisão 9). Era o ponto 36 da tarefa 8.
+
+### Decisões tomadas dentro da tarefa, para o dono vetar
+
+A linha sem teste, sem as regras do motor:
+
+1. **Num arquivo que o relatório de cobertura conhece, nada mudou:** a linha executável que nenhum teste executou reprova, antes de qualquer mutante.
+2. **Num arquivo que o relatório não traz, quem diz que a linha tem código é quem faz os mutantes.** Em Go, as regras do motor, como antes. Em Python, o cosmic-ray: a linha em que ele lista um mutante de uma família do método, em código árido ou não (`forja.mutation.tool.makeable`); com uma linha dessas, nenhum mutante roda. Em JavaScript, TypeScript, Java e C#, a ferramenta que já rodou: a linha em que ela fez um mutante de uma família que nenhum teste matou (`unreached`). Antes eram as regras do `unclebob/mutator` escritas para cada linguagem, que saíram.
+3. **Nessas quatro linguagens a ferramenta roda antes de a linha sem teste reprovar,** quando o arquivo está fora do relatório de cobertura. Antes reprovava sem rodar mutante.
+4. **Um mutante que um teste matou, num arquivo fora do relatório de cobertura, não é linha sem teste:** um teste chegou a ele. Antes toda linha com ponto de mutação de um arquivo desses reprovava, e nenhum teste escrito mudava isso.
+5. **Projeto de linguagem que não é Go e que nenhuma ferramenta serve deixa o gate inconclusivo** (`mutation: nothing makes the mutants of this <linguagem> project`). Antes ia para o motor, pelo caminho da nota. Só acontece onde o adaptador não nomeia ferramenta: JavaScript ou TypeScript sem Vitest nem Jest.
+
+O que saiu, conferido no código:
+
+6. **De `mutation/sites.py`:** as regras de Python, Java, C#, JavaScript e TypeScript (`and`, `or`, `not`, `===`, `!==`, `??`, `?.`, `True` e `False`, os tipos de TypeScript, os nomes de função e de classe de cada linguagem), `function_spans` e `supports`. `discover` e `productive` recusam arquivo que não é Go. `tree`, que lê a árvore de qualquer linguagem para pôr nela o mutante de uma ferramenta, ficou.
+7. **De `checks/mutation.py`:** `min_score`, os limites padrão, a função tocada inteira (`touched_functions`, `whole_functions`), `_verdict`, o ramo da nota em `protects` e o `selector` de `failed_test`, que nenhum adaptador tinha mais. `BY_THE_METHOD` virou `ON_THE_ENGINE`.
+8. **`MutationReport.score`** (`core/reports/models.py`) e **`_drop_bytecode`** (`mutation/executor.py`): apagar o bytecode de Python em volta de um mutante só servia a projeto Python no motor.
+9. **O driver de cobertura de Python não anota mais os testes de cada linha.** Só o caminho de `limits.line_tests` lia esse dado, e ele só existe em Go. O leitor do relatório continua entendendo os contextos do `coverage.py`.
+10. **Ficou, por ser de Go:** `limits.line_tests`, o histórico de quem matou cada mutante, `AdapterRunner`, `judged_first`, `Mutant.first`, a operação `TEST_LINES`. O `AdapterRunner` também mede o limite de tempo do cosmic-ray.
+11. **Ficou, sem ser do motor:** os adaptadores de Python, Java, C# e TypeScript recusam o pedido de rodar testes escolhidos (`request.tests`), e o formato `TEST_LINES_JSON` continua com leitor e sem quem o escreva em `src`. São do contrato dos adaptadores, não do motor; não mexi.
+12. **As citações ao `unclebob/mutator` saíram do guia** nos quatro lugares em que ele ainda era dado como regra ou como comparação. Em comentários de `src` que não reescrevi, continuam.
+
+O `scripts/mutate.py`:
+
+13. **Usa as peças do gate, não uma cópia delas:** `forja.mutation.tool.chosen` e `makeable`, `cosmic_ray.list_argv` e `run_argv`, o leitor do relatório do cosmic-ray, `copy_of` e `added_lines`. O que é do script: a cobertura por teste, a escolha dos testes de cada mutante, o canário e as supressões.
+14. **As linhas são as de `git diff --unified=0 <base> -- src`,** mais todas as linhas dos arquivos que o git ainda não conhece. `--base` é `HEAD` sem a opção. Arquivo dado na linha de comando só restringe.
+15. **A semente é nova a cada execução, e é impressa;** `--seed` repete. O artigo sorteia. Com semente fixa, quem matasse os sete mutantes de um arquivo nunca veria os outros.
+16. **Os testes de um mutante são os arquivos de teste que executam a linha dele,** e o cosmic-ray roda um comando de testes por execução: os mutantes julgados pelos mesmos arquivos vão juntos, uma execução por grupo, tantas ao mesmo tempo quantas `--max-workers` permite, cada uma numa cópia. É o "só os testes que cobrem a linha" do método, que o gate de Python não tem.
+17. **O mutante que sobrevive aos testes da linha é julgado de novo por todos os testes do arquivo-fonte** antes de contar como vivo. Já era assim: a cobertura pode dar a linha ao teste errado.
+18. **Saíram:** `--all`, `--mutate-all`, `--since-last-run` e o histórico em `.metrics/mutate`. O método não guarda veredito de uma execução para a seguinte.
+19. **O nome da função de um mutante, que as supressões usam, é calculado pelo script com `ast`.** Fora de função, `<module>`: o cosmic-ray faz mutante em código de módulo, e o motor não fazia. As entradas de hoje do `mutation-suppressions.toml` trazem o texto da alteração como o motor o escrevia (`1 -> 0`); as que o cosmic-ray não escreve igual (`1 -> 2`) deixam de casar. Não conferi quantas.
+20. **Um arquivo-fonte que nenhum teste rápido executa só reprova se o cosmic-ray pode fazer mutante nas linhas mexidas dele.** Antes reprovava sempre: mexer só no texto de abertura de um `__init__.py` reprovava.
+21. **A linha mexida que nenhum teste executa é listada e não reprova,** como antes; agora o script diz quais são (era um achado da tarefa 3).
+
+### O que a ferramenta mostrou, rodando
+
+- **O StrykerJS diz `survived`, e não `uncovered`, do mutante de um arquivo que nenhum teste importa.** A primeira versão da regra da linha sem teste só contava `uncovered`, e num projeto de verdade, com Vitest, a tentativa saiu como mutante vivo. O teste com a ferramenta de verdade pegou; a regra passou a contar os dois (decisão 2). Os testes com ferramenta de mentira passavam.
+- **O `coverage.py` e o Vitest deixam fora do relatório o arquivo que nenhum teste carrega.** Li nos adaptadores que nenhum dos dois é mandado incluir os arquivos não carregados; em Python e em TypeScript o teste com a ferramenta de verdade confirma o resultado.
+- **O canário do script com o cosmic-ray leva 3 s:** uma listagem e duas execuções.
+- **Vinte e dois mutantes, em doze execuções do cosmic-ray, levaram 35 s** com quatro cópias. A cobertura por teste levou 456 s e a cópia sem alteração 211 s (38 arquivos de teste): o custo de uma rodada é o de antes dos mutantes.
+
+### Medições
+
+`MutationCheck.evaluate` em segundos, quatro rodadas, uma execução de cada vez. "Antes" é `4fbf002`, numa árvore à parte; "antes" e "depois" são da mesma sessão. Nas rodadas 1 e 2 o "antes" rodou primeiro; nas 3 e 4, o "depois". Medidores: `medir.py` (Python) e `medir_go.py` (Go) em `%LOCALAPPDATA%\forja-fase4\python\tarefa9`, os das tarefas 8 e 2. Não conferi se o ProBalance estava ligado.
+
+| Projeto | Antes | Depois | Veredito |
+| --- | --- | --- | --- |
+| Python, pequeno | 8,22 / 8,51 / 8,53 / 8,28 | 8,88 / 8,83 / 8,50 / 8,30 | igual: aprovado, e rejeitado em `mod.py:6`, `- -> *` |
+| Python, gerado | 6,71 / 6,82 / 6,75 / 6,68 | 6,83 / 7,24 / 6,79 / 6,56 | igual: aprovado |
+| Go, pequeno | 6,30 / 6,51 / 6,58 / 6,35 | 6,38 / 6,65 / 6,72 / 6,40 | igual: aprovado, e rejeitado em `calc.go:8` |
+| Go, gerado | 5,40 / 5,04 / 5,24 / 5,16 | 5,13 / 5,39 / 5,21 / 5,09 | igual: rejeitado em `calc.go:54` e `calc.go:81` |
+
+Java, C#, JavaScript e TypeScript não foram medidos: o caminho deles só muda quando o arquivo está fora do relatório de cobertura.
+
+### Conclusões
+
+- **Sem perda.** Nas duas primeiras rodadas o "depois" de Python saiu de 0,1 s a 0,6 s mais lento; com a ordem invertida a diferença some (até 0,1 s para os dois lados). Era a ordem das execuções.
+- **A cobertura de Python sem os testes de cada linha não ficou mais rápida que se veja** nesses projetos.
+- **O que falhou foi o que só a ferramenta de verdade mostra.** A regra nova passou em todos os testes com ferramenta de mentira e estava errada para o StrykerJS. Em Java e em C# ela continua provada só com ferramenta de mentira.
+- **O método acha o que a rodada inteira achava, em menos mutantes, e muda com a semente.** A primeira semente matou os 22; a segunda achou dois vivos, um por falta de teste e um equivalente.
+- **A fila da mutação está fechada.** Do plano de 16/11 falta só o que é do dono: levar a branch a `correcoes-p0`.
+
+### Achados fora da tarefa, não tratados
+
+- **O formato `TEST_LINES_JSON` tem leitor e testes, e nada em `src` o escreve** (`core/reports/test_lines.py`, `readers.py`).
+- **`Site.function` e `MutantResult.function` ainda falam em nome qualificado;** em Go é só o nome da função ou do método.
+- **Comentários de `mutation/executor.py` e de `mutation/model.py` ainda citam o `unclebob/mutator`.**
+- **`MutationCheck.language` tem `"python"` como padrão,** de quando o motor era de Python.
+- Continuam, da tarefa 8: `forja doctor` não lista as quatro ferramentas de mutação; `test_the_java_project_passes_its_test`, que tinha falhado lá, não falhou na suíte completa desta sessão, com `JAVA_HOME` definido (não conferi se rodou ou foi pulado).
+
+### Verificação
+
+No worktree, um comando de cada vez.
+
+- `uv run ruff check .`, `ruff format --check src tests scripts/mutate.py` e `uv run mypy`: limpos no código final, 685 arquivos no mypy.
+- Suíte rápida, `-n 8`, no código final: 10821 aprovados e 41 pulados, em 300 s.
+- **Suíte completa com `slow`, `-n 4`,** com as ferramentas da Forja e o JDK no `PATH`: 11163 aprovados e 42 pulados, em 2209 s. Não conferi quais são os 42; a suíte rápida pula 41. **Rodou antes de três mudanças:** a regra passar a contar `survived` (`mutation/tool.py`), o script deixar de reprovar o arquivo sem teste que não tem o que mutar, e os dois testes novos com ferramenta de verdade. Depois delas rodaram a suíte rápida e os dois itens seguintes, não a completa.
+- Testes de mutação com ferramenta de verdade das cinco pilhas (`tests/languages/{typescript,python,java,csharp,go}/test_mutation.py`), `-n 4`, no código final: 37 aprovados, nenhum pulado, em 88 s. Dois são novos: o módulo de Python que nenhum teste importa, com o cosmic-ray, e o arquivo de TypeScript que nenhum teste importa, com o StrykerJS e o Vitest.
+- Os três testes `slow` do `scripts/mutate.py`, com o cosmic-ray de verdade: o canário, o comando de testes que falha sozinho (o canário reprova) e o mutante que nunca termina, morto pelo limite com o arquivo de volta ao que era.
+- Mutação da própria Forja pelo script novo, `--max-workers 4`, com limite de tempo forçado, sobre as linhas desta tarefa (11 arquivos de `src`), em quatro rodadas:
+  - Semente `fadaccdc`: 22 mutantes, todos mortos. Terminou em 3 por dois arquivos sem teste rápido, o `coverage_driver.py` e o `mutation/__init__.py`, que só teve o texto de abertura mexido; daí a decisão 20.
+  - Semente `65a10414`, com a cobertura reaproveitada: 22 mutantes, 2 julgados de novo por todos os testes, 2 vivos. `mutation/tool.py:586` (`!=` por `<`, na comparação de nomes de arquivo de `unreached`): faltava o caso do arquivo de nome anterior, e ele foi escrito, com o mesmo para `makeable`. `mutation/sites.py:61`: o ponto 1 para o dono.
+  - A mesma semente, só em `tool.py`: os 7 mortos.
+  - Semente `e1a9964f`, em `tool.py` e `checks/mutation.py`, depois da última mudança de `src`: 14 mutantes, todos mortos.
+- Trabalho do agente de edição: conferido pelo resultado (suíte, ruff e mypy) e pelo relatório dele; li por inteiro os casos novos de `tests/checks/test_mutation_method.py` que depois alterei, e não os outros arquivos que ele portou.
+- Não rodou: a suíte completa depois das três mudanças ditas acima; a medição de Java, C#, JavaScript e TypeScript; `forja` pelo executável com um `forja.toml` que traga `min_score`; execução com agente real; Linux e macOS.
+- Não provado com ferramenta de verdade: a linha sem teste em arquivo fora do relatório de cobertura em Java (PIT) e em C# (Stryker.NET), onde o JaCoCo e o coverlet trazem todas as classes; o mesmo com o Jest; o projeto sem ferramenta de mutação (decisão 5). O `scripts/mutate.py` com `--base` diferente de `HEAD`, com arquivo novo que o git não conhece e com uma supressão que case com um mutante do cosmic-ray só rodou nos testes, com o git e o cosmic-ray de mentira.
+
+### Material fora do repositório
+
+- Em `%LOCALAPPDATA%\forja-fase4\python\tarefa9`: `medir.py`, `medir_go.py`, `medir.ps1` e `resultados.jsonl` (a medição), `suite.ps1` (a suíte com as ferramentas no `PATH` e limite de tempo), `mutar.ps1`, `mutate.log` e `mutate-1.log` a `mutate-3.log` (as quatro rodadas de mutação), `completa.log`, `novos.log` e `pulados.log`, os `.err` de cada um e a árvore `antes` (o `src` e o `tests` de `4fbf002`).
+- Na pasta temporária da sessão: a página do blog do Google e os scripts que usei para ler o texto dela e para cortar e juntar arquivos. Some com a sessão.
+- Em `%TEMP%`: as pastas `forja-mutants-*`, `forja-canary-*` e `forja-fase4-*` que as rodadas tenham deixado; não conferi.
+
+### Para retomar
+
+- **Onde se trabalha:** no worktree `.claude/worktrees/mutacao-nova-abordagem`. O checkout principal está em `correcoes-p0`.
+- **A tarefa 9 está em `916c52e`,** commitada a pedido do dono em 17/11/2026. A ida da branch a `correcoes-p0` espera a resposta dele: é um avanço rápido, sem conflito.
+- **Para ver a mutação desta tarefa:** `scripts/mutate.py --base 4fbf002`.
+- **Abertos para o dono:** o ponto 5 do começo desta entrada (os dois lançadores que reprovam o script), a ida da branch a `correcoes-p0`, e os pontos 3 a 6 da entrada da tarefa 8, de que ele não falou.
+- **Seguinte, fora da fila da mutação:** a fila do suporte por linguagem (instalar dependência nova só existe para PyPI) e o que o dono decidiu em 14/11, em "Pendências abertas".
+- **Para rodar a suíte com as ferramentas da Forja:** `suite.ps1 -minutos <n> -nome <log> -pytest "<argumentos>"`, na pasta `tarefa9`. Os argumentos são separados por espaço: uma expressão de `-k` ou de `-m` com espaço não passa.
+- Nesta sessão nada foi recusado pelo classificador de permissões.
+- O resto de "Para retomar" das entradas das tarefas 4, 6, 7 e 8 continua valendo.
