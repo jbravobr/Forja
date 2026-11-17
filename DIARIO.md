@@ -93,7 +93,7 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 - Item 5: ligar `authorize()`; ligar o `SentPackageStore` (gravar o pacote enviado ao agente, ADR 0009); artefato inválido refaz a etapa sozinho.
 - Item 12: exigir a nota de mutação da função para aprovar a etapa de caracterização. Hoje a etapa é aprovada quando os testes passam.
 - Item 6, resto: lista de permissão de opções por subcomando na fachada de git e `protocol.ext.allow=never`.
-- Item 2, resto: o `pip` ainda resolve as dependências do wheel do Semgrep sem `--require-hashes`; pede um arquivo de travas com hashes por plataforma, gerado com rede.
+- Item 2, resto: o `pip` ainda resolve as dependências do wheel do Semgrep sem `--require-hashes`; pede um arquivo de travas com hashes por plataforma, gerado com rede. Desde a tarefa 8 da fila da mutação vale também para o wheel do `cosmic-ray`, que traz 27 pacotes assim.
 - Item 34: rodar a própria Forja sobre as 21 funções com CCN acima de 15 (`prepare`, CCN 48, primeiro), o que entrega também o E2E com agente real. A versão fica `0.0.0` até essa primeira execução com agente real.
 - Item 30 (CI): adiado. Até haver GitHub, a suíte completa com `slow` na ponta fecha cada leva; a última rodada inteira registrada é a do merge de `correcoes-p0` nesta branch, em 16/11 (10945 aprovados).
 
@@ -138,7 +138,7 @@ Saíram da leitura de dois artigos da Anthropic, a pedido do dono: "Claude Manag
 **Defeitos e limites conhecidos, sem correção**
 
 - `thresholds.javascript` é aceito, mas os gates que medem pelo adaptador leem `typescript`; num projeto de JavaScript o limite vale em `thresholds.typescript`.
-- O `doctor` não lista o `stryker-js`, o `pit` nem o `stryker-net`.
+- O `doctor` não lista o `stryker-js`, o `pit`, o `stryker-net` nem o `cosmic-ray`.
 - Limites do formato e do lint próprios (entrada de 16/11): um PMD 6 no `PATH` é tomado pelo da Forja e o lint fica inconclusivo; o `google-java-format` não formata o projeto inteiro quando a lista de arquivos não cabe na linha de comando e algum caminho tem espaço; o `tool_info` de Java ainda diz `spotless` e `checkstyle, pmd, spotbugs` para o projeto que não os declara.
 - O gate de escopo não procura teste pulado em TypeScript (`it.skip`), Java (`@Disabled`), C# (`Skip =`) e Python (`pytest.mark.skip`).
 - A Forja não passa nos próprios testes em Python 3.13: o teste de painéis (`tests/ui/test_panels_exact.py`).
@@ -147,7 +147,6 @@ Saíram da leitura de dois artigos da Anthropic, a pedido do dono: "Claude Manag
   - **No Python 3.14, o coverage perde testes por linha** com o núcleo padrão: uma linha executada por dois testes aparece com um só; com `COVERAGE_CORE=ctrace` aparecem os dois. Provado no Linux. Hoje só `scripts/mutate.py` escolhe testes por esse dado, e a Forja roda em 3.12.
   - **O JaCoCo do Gradle não tem versão fixada** pela Forja (veio a 0.8.15); o do Maven é 0.8.13.
   - **Com `--bail`, o Vitest escreve `not ok <arquivo>` para os arquivos que não rodaram.** Como o leitor da Forja trata essa linha não foi conferido.
-  - **Limite da linha de comando do Windows:** cerca de 1050 ids do pytest cabem em 32 767 caracteres. O pytest aceita os ids por arquivo (`@arquivo`, 5000 ids).
 - Apontado pelas leituras do suporte por linguagem (15/11), não conferido:
   - `LINT_FIX` não é oferecido em Java (`languages/java/adapter.py:223-224`); a normalização do lint é pulada.
   - A semente dos testes de propriedade só é fixada em Python e em Go.
@@ -308,7 +307,7 @@ Com isso, mais duas decisões:
 | 8 | **Python: cosmic-ray.** O paralelismo e o limite de tempo são da Forja: uma sessão por cópia. | o mesmo |
 | 9 | **Fecho:** sai do motor tudo o que não é de Go, conferido no código; a suíte completa com `slow`; a mutação da própria Forja (`scripts/mutate.py`) passa ao cosmic-ray e ao método. | a leva pronta |
 
-**Andamento da fila em 16/11/2026:** tarefas 1 e 2 fechadas, com entrada abaixo. Tarefa 3 escrita e verificada, em `bc76b50`; o dono aceitou a perda dela no projeto pequeno. Tarefa 4 escrita e verificada, em `1115a43`: a entrada dela diz o que foi medido. A medição da tarefa 4 mostrou perda no projeto pequeno e ganho no gerado, como a da tarefa 3, e o dono aceitou a perda em 16/11/2026. Tarefa 5 escrita e verificada, em `4f1597f`: a medição dela mostrou ganho nos dois projetos. Tarefa 6 escrita e verificada, em `4179f94`: ganho nos dois projetos também. Tarefa 7 escrita e verificada em 17/11/2026, em `9caffc1`: a medição dela mostrou perda no projeto pequeno e ganho no gerado, e o dono aceitou a perda em 17/11/2026 (entrada da tarefa 7). Tarefas 8 e 9 não começadas; a 8 é a próxima.
+**Andamento da fila em 16/11/2026:** tarefas 1 e 2 fechadas, com entrada abaixo. Tarefa 3 escrita e verificada, em `bc76b50`; o dono aceitou a perda dela no projeto pequeno. Tarefa 4 escrita e verificada, em `1115a43`: a entrada dela diz o que foi medido. A medição da tarefa 4 mostrou perda no projeto pequeno e ganho no gerado, como a da tarefa 3, e o dono aceitou a perda em 16/11/2026. Tarefa 5 escrita e verificada, em `4f1597f`: a medição dela mostrou ganho nos dois projetos. Tarefa 6 escrita e verificada, em `4179f94`: ganho nos dois projetos também. Tarefa 7 escrita e verificada em 17/11/2026, em `9caffc1`: a medição dela mostrou perda no projeto pequeno e ganho no gerado, e o dono aceitou a perda em 17/11/2026 (entrada da tarefa 7). Tarefa 8 escrita e verificada em 17/11/2026, em `2135d87`: a medição dela mostrou perda no projeto pequeno e, no gerado, um veredito diferente do de antes; o dono aceitou a perda e manteve o sorteio em 17/11/2026 (entrada da tarefa 8). Tarefa 9 não começada; é a próxima.
 
 A ordem: a tarefa 1 põe o método e o contrato no núcleo e os prova com Go. Depois vêm as ferramentas, da pilha mais cara para a mais barata pelas medições que há (Jest 356 s, Gradle 101 a 126 s, C# 36 s, Python 9,5 s no projeto gerado da fase 4), com as duas pilhas da mesma ferramenta em seguida.
 
@@ -1062,3 +1061,146 @@ No worktree, um comando de cada vez, com as exceções ditas acima.
 - **Para medir C#, desligar antes os servidores de build** (`dotnet build-server shutdown`): com eles vivos a primeira compilação sai mais rápida.
 - **Nesta sessão nada foi recusado pelo classificador de permissões:** o Stryker.NET recém-baixado rodou no modo em que a sessão estava.
 - O resto de "Para retomar" das entradas das tarefas 4 e 6 continua valendo.
+
+## 17/11/2026 — tarefa 8 da fila da mutação: Python pelo cosmic-ray
+
+Sessão nova, no worktree `.claude/worktrees/mutacao-nova-abordagem`, a partir de `397db1e`. Commit `2135d87`, na branch `mutacao-nova-abordagem`, só na máquina, feito quando o dono pediu. Só projeto Python mudou de comportamento. Com isso as seis linguagens estão no método.
+
+O que mudou está no código e no guia: `docs/guia/gates/mutacao.md`, seção "Python: o cosmic-ray", e `docs/guia/instalacao.md`. Esta entrada guarda o que eles não dizem.
+
+Orçamento declarado: 4 h, 8 núcleos na suíte rápida e 4 no `scripts/mutate.py`, cerca de 2 milhões de tokens. O tempo ficou dentro; os tokens não foram medidos.
+
+### Pontos para o dono: a fila parou aqui, e o dono decidiu
+
+**Decisão do dono, em 17/11/2026: "aceito a perda e mantenho o sorteio".** Responde aos pontos 1 e 2. A tarefa 9 (o fecho) pode começar. Os pontos 3 a 6 foram mostrados junto e o dono não falou deles: continuam para ele vetar, como as decisões da lista seguinte.
+
+1. **A medição mostrou perda no projeto pequeno** (8,1 s contra 5,5 s; 1,3 s por julgamento) **e ganho pequeno no gerado** (6,6 s contra 7,8 s). O plano e a decisão 5 de 16/11 dizem que, com perda, a fila para e o caso volta ao dono. A tarefa 9 não começou.
+2. **No projeto gerado o veredito mudou: antes rejeitado, depois aprovado.** Com a semente do medidor, nenhuma das sete linhas sorteadas caiu nas três funções que os testes só chamam. Contei em 400 sementes, sem rodar teste nenhum: em 362 o sorteio pega alguma linha dessas funções, em 38 (9,5%) não pega nenhuma. É a decisão 3 de 16/11: em Go e em Python um por linha e sete por arquivo valem no que roda. Nas outras quatro linguagens a ferramenta roda os mutantes de todas as linhas e a Forja mostra sete: ali uma linha fraca sempre aparece. Em Go a mesma semente tinha achado duas das três funções (tarefa 1).
+3. **O contrato ganhou um passo.** O cosmic-ray não aceita linhas, não escolhe testes e roda um mutante de cada vez; o caminho de uma execução e um relatório, das outras três ferramentas, não serve a ele. Entraram no pedido ao adaptador `mutants` (os nomes dos mutantes a rodar) e `timeout`; no mutante lido de um relatório, o nome (`id`) e o estado "ainda não rodou"; e o adaptador diz `lists_mutants`. O contrato estava congelado; não havia outro agente trabalhando nele.
+4. **As dependências do cosmic-ray não têm checksum da Forja.** Ele é um wheel, como o `mypy` e o `semgrep`: a Forja confere o pacote dele, e o `pip` resolve os outros 27 sem checksum do manifesto. Um deles (`yattag`) é construído do código-fonte na instalação. As outras três ferramentas de mutação têm tudo travado. É o "Item 2, resto" de "Pendências abertas".
+5. **Não há remoção de comando em Python.** O cosmic-ray só tem o laço `for` de zero voltas, que contei como SBR. No Google, 72% dos mutantes são dessa família.
+6. **Uma função passa a ser "fraca" com um mutante vivo, e o sorteio muda a cada execução.** O planejador pede testes antes da refatoração quando `protects` diz que a rede é fraca. Com a nota, a função `label` das amostras de aceitação (18 ramos `n == i`, testada de 0 a 19) passava; pelo método, `n == 0` por `n <= 0` vive, a etapa do autor de testes entra, e conforme a semente ela entrava ou não. As amostras passaram a conferir um valor abaixo de zero (decisão 38).
+
+### Decisões tomadas dentro da tarefa, para o dono vetar
+
+Como o cosmic-ray entra:
+
+1. **O cosmic-ray que roda é só o que a Forja instala:** a versão 8.9.0, num ambiente virtual dela. No manifesto o executável tem nome próprio (`forja-cosmic-ray`), para um `cosmic-ray` do usuário no `PATH` não contar como instalado; o adaptador acha o da Forja pela pasta de scripts cujo ambiente tem o marcador `.forja-installed`.
+2. **Tamanho e SHA-256 conferidos com o JSON do PyPI e com o arquivo baixado,** e a licença no GitHub (`sixty-north/cosmic-ray`, MIT).
+3. **Quem roda o cosmic-ray é um lançador da Forja** (`languages/python/cosmic_ray_driver.py`), executado pelo interpretador do ambiente do cosmic-ray, com `-I`. Ele só põe em ordem o que é do cosmic-ray: os comandos `init`, `exec` e `dump`, chamados pela entrada da linha de comando dele no mesmo processo, e a sessão marcada como os filtros dele marcam (`skipped`).
+4. **Dois passos.** No primeiro o cosmic-ray lista os mutantes dos arquivos mexidos; a Forja escolhe; no segundo ele roda os escolhidos. A sessão da lista fica na pasta temporária, fora das cópias, e cada cópia trabalha numa cópia dela.
+5. **O limite de tempo é medido pela Forja:** os testes rodam uma vez na cópia sem alteração, pelo mesmo comando que o motor usa, e o limite é dez vezes esse tempo, nunca menos de 2 s (as constantes do motor). Vai para o `timeout` do cosmic-ray. Não usei o `cosmic-ray baseline`.
+6. **O paralelismo é da Forja:** tantas cópias quantas `limits.workers` permite (uma por processador, sem a chave), nunca mais que os mutantes, repartidos um a um.
+7. **Um mutante mandado rodar que volta sem veredito deixa o gate inconclusivo** (pulado, `incompetent`, erro da ferramenta). Nas outras ferramentas o mutante sem veredito só fica de fora; aqui a Forja sabe quais mandou rodar.
+8. **O mutante que estoura o tempo conta como morto.** O cosmic-ray o registra como `killed` com a saída `timeout`.
+9. **O comando de testes é o do adaptador, com `-x`,** escrito com `shlex.join`: o cosmic-ray o divide como um shell POSIX.
+10. **Onde nada diz qual é a pasta do usuário, o lançador diz que é a pasta do relatório.** O `parso`, com que o cosmic-ray lê o código, pergunta por ela ao ser carregado e quebra sem resposta.
+11. **Sem linhas, sem pasta temporária ou sem limite de tempo, a mutação não é planejada.**
+
+O que roda e o que conta:
+
+12. **As trocas por família,** na tabela do guia. Um operador só é trocado por outro da mesma espécie: aritmético por aritmético, de bits por de bits, deslocamento pelo outro deslocamento, comparação por comparação, `is` por `is not`. Nunca por `**`. Uma troca de espécie costuma quebrar o tipo dos operandos ou não terminar, e aí qualquer teste que só execute a linha mata o mutante.
+13. **`NumberReplacer` conta com UOI:** é o `a` por `a++` e por `a--` do artigo, num número. **`AddNot` também,** como a condição negada do Stryker.NET.
+14. **`ZeroIterationForLoop` conta com SBR:** o corpo do laço deixa de rodar. O texto do achado é `empty the block`.
+15. **Não rodam:** `break` por `continue` e o inverso, a classe de exceção de um `except`, a remoção de decorador e os dois operadores que pedem uma variável na configuração.
+16. **Das várias trocas que o cosmic-ray lista para o mesmo operador, uma é sorteada,** com a semente e o texto da linha (`one_for_each_place`). O sorteio da linha e o das sete (`choose`) não mudaram.
+17. **É candidato o mutante que começa numa linha da tentativa.** O filtro de linhas do próprio cosmic-ray aceita o que só encosta nela.
+18. **O número que aparece no achado é calculado pela Forja** (`10 -> 11`), como o cosmic-ray o calcula. A lista dele não traz o texto do mutante.
+
+A tabela de nó árido de Python (leituras das referências):
+
+19. **As três do apêndice para Python:** `if __name__ == "__main__"`, `print` e `assert`, e o valor padrão de parâmetro.
+20. **Log pelo nome,** como nas outras: `logging`, ou variável ou atributo `log` ou `logger`, em qualquer caixa, com ou sem `_`, e o nome do método começando por um nível do `logging`.
+21. **Saída padrão:** além de `print`, `write` em `sys.stdout` e em `sys.stderr`.
+22. **Tempo: `sleep` sozinho, de `time` e de `asyncio`.**
+23. **Flag: `DEFINE_...` de `flags` (absl) e `add_argument` (argparse).** O `add_argument` vale só pelo nome do método, contra a regra das outras tabelas de não tomar um método só pelo nome.
+24. **`import` é árido,** para a regra transitiva: um `if` ou um `try` que só importa não tem a condição mutada.
+25. **Exceção: o texto é árido,** a chamada a uma classe cujo nome termina em `Error` ou em `Exception`. A condição que leva ao `raise` continua mutada.
+26. **Métodos de objeto: `__eq__`, `__hash__`, `__repr__` e `__str__`.** Em Java o apêndice fala dos que "costumam ser gerados"; em Python são escritos à mão. Segui a regra 7 e o que foi feito em C#. É a regra de que tenho menos certeza.
+27. **Consulta a cache: `if k in c: return c[k]`.** A forma com `get` e teste de `None` não entrou.
+28. **`pass` é o corpo vazio.**
+29. **`len(x)` contra `0`** nunca vira comparação sempre verdadeira ou nunca verdadeira, e o `0` não vira `-1`.
+30. **Na condição de um `while`, `<` não vira `!=`.** O apêndice fala da condição do `for`; o cosmic-ray faz essa troca, e o laço de contador de Python é o `while`.
+31. **Não há regra de reserva de memória:** não achei forma em Python.
+32. **A fronteira é a `lambda`.** A função definida com `def` dentro de código árido é árida com ele.
+
+O que saiu, e o que ficou:
+
+33. **O filtro por nome de teste saiu do adaptador de Python,** com a capacidade `TEST_FILTER_BY_TEST`. Só o motor o pedia. A chave `line_tests` não tem mais efeito em Python.
+34. **Os quatro testes `slow` do motor com um projeto Python** (`tests/checks/test_mutation.py`): três passaram a `tests/languages/python/test_mutation.py`, com o cosmic-ray; o quarto, dos testes da linha, saiu.
+35. **O caminho da nota ficou sem linguagem que o use** (`_verdict`, `min_score`, a função tocada inteira, a nota do `MutationReport`). Sai na tarefa 9, com as regras de Python do motor (`mutation/sites.py`), que ainda dizem que linha tem ponto de mutação. `thresholds.python.min_score` continua aceito, sem efeito.
+36. **O driver de cobertura de Python continua anotando os testes de cada linha.** Não conferi se alguém ainda lê esse dado fora do `scripts/mutate.py`, que tem a própria cobertura.
+37. **O projeto Python dos testes de pipeline (`Scene(real=True)`) recebe o cosmic-ray da Forja** quando ele está no `PATH`.
+38. **As amostras de `tests/acceptance/samples.py` e de `tests/cli/test_e2e.py` passaram a conferir um valor abaixo do primeiro ramo.** Com elas como estavam, cinco testes `slow` de execução inteira falhavam ou passavam conforme a semente, quando o cosmic-ray estava no `PATH`. O teste do limite da nota de `tests/checks/test_characterization.py` passou a afirmar que a nota da política não tem efeito.
+
+### O que a ferramenta mostrou, rodando
+
+- **Roda no Windows, de fora do projeto.** Nada apareceu na pasta do projeto, e o arquivo mutado voltou ao que era.
+- **Cada partida do cosmic-ray custa cerca de 0,6 s** (`init` 0,77 s, `dump` 0,62 s num arquivo de 21 linhas). Vinte e um mutantes levaram 13,8 s: 0,66 s cada, que é o `pytest`.
+- **Listar é rápido:** 0,8 s num arquivo de 70 linhas e 2,2 s num de 1200 (2057 mutantes). A documentação fala em 15 a 30 s por mil linhas.
+- **Ele lista muito:** 68 mutantes num arquivo de 21 linhas, 408 no arquivo do projeto gerado (72 linhas), 264 deles de alguma família.
+- **O limite de tempo funciona no Windows:** um laço que não termina foi morto em 3,6 s com limite de 3 s, o arquivo voltou e nenhum processo de teste sobrou. O levantamento de 16/11 apontava o `os.killpg`, que o Windows não tem.
+- **No Windows o arquivo vem com barra invertida** (`src\sample\mod.py`), e o leitor que já existia resolve.
+- **Sem `USERPROFILE` nem `LOCALAPPDATA` o `parso` não carrega** (`Could not determine home directory`). Com a pasta do relatório no lugar, alguma coisa cria `AppData` dentro dela; fica na cópia.
+- **A instalação pelo instalador da Forja levou 17 s:** 3414 arquivos, 56 MB, 28 pacotes.
+
+### Medições
+
+`MutationCheck.evaluate` em segundos, duas rodadas, uma execução de cada vez, máquina parada, com o ProBalance desligado. "Antes" é `397db1e`, numa árvore à parte; "antes" e "depois" são da mesma sessão. Medidor: `%LOCALAPPDATA%\forja-fase4\python\tarefa8\medir.py`, os projetos da fase 4 da leva de desempenho.
+
+| Projeto | Antes | Depois | Veredito |
+| --- | --- | --- | --- |
+| Pequeno (um caso aprovado, um rejeitado) | 5,43 / 5,48 | 8,10 / 8,11 | igual: aprovado, e rejeitado em `mod.py:6`; antes `- -> +` e a nota, depois `- -> *` |
+| Gerado (12 funções novas, 300 testes em 30 arquivos) | 7,77 / 7,74 | 6,66 / 6,58 | **diferente:** antes rejeitado, com 13 sobreviventes e a nota; depois aprovado |
+
+- No gerado, as sete linhas sorteadas com a semente do medidor foram 9, 26, 28, 51, 52, 56 e 63, das funções `f1`, `f4`, `f8`, `f9` e `f10`. As três só chamadas são `f3`, `f7` e `f11` (linhas 19 a 22, 43 a 46 e 67 a 70).
+- Os 13 sobreviventes de antes estavam nas linhas 2 (dois), 3 e 4 (`f0`, mutantes equivalentes), 20 a 22, 44 a 46 e 68 a 70.
+- O "antes" da fase 4, de 15/11, era 6,3 / 6,2 no pequeno e 9,5 / 9,1 no gerado, com o ProBalance ligado.
+
+### Conclusões
+
+- **Perda de 2,7 s no projeto pequeno,** 1,3 s por julgamento (de 2,7 s para 4,1 s). **Ganho de 1,2 vez no gerado** (7,8 s para 6,6 s).
+- **A perda é o custo fixo:** duas partidas do cosmic-ray (listar e rodar) e os testes na cópia sem alteração. Não medi cada parte dentro do gate.
+- **O ganho no gerado vem de rodar 7 mutantes e não 36,** e não da ferramenta: ela roda o comando inteiro para cada mutante, como o motor fazia, e paga as duas partidas a mais.
+- **Sete por arquivo esconde linha fraca, e aqui escondeu todas.** É o que o método aceita perder; em Python e em Go a perda é no que roda.
+- **As seis linguagens estão no método.** Do motor só resta, fora de Go, o que diz que linha tem ponto de mutação e o caminho da nota, que ninguém mais usa.
+
+### Achados fora da tarefa, não tratados
+
+- **`forja doctor` não lista o `cosmic-ray`,** como não lista as outras três ferramentas de mutação.
+- **O texto de `weak_nets` (`orchestrator/measurer.py`) ainda fala em nota abaixo do limite.**
+- **`tests/languages/test_templates.py::test_the_java_project_passes_its_test` falhou na rodada `slow` desta sessão.** Não defini `JAVA_HOME` no comando; não conferi se é só isso.
+
+Tratado, fora do que a tarefa pedia: o exemplo de `docs/guia/forja-toml.md` dava uma nota mínima de mutação para Go, que não tem nota desde a tarefa 1. Saiu, com a linha da tabela.
+
+### Verificação
+
+No worktree, um comando de cada vez.
+
+- `uv run ruff check .`, `ruff format --check src tests scripts/mutate.py` e `uv run mypy`: limpos, 685 arquivos no mypy.
+- Suíte rápida, `-n 8`, no código final: 11151 aprovados e 41 pulados, em 292 s.
+- Testes `slow` que julgam um projeto Python, `-n 4`, com o cosmic-ray da Forja no `PATH`, no código final: 70 aprovados, em 159 s. São `tests/languages/python`, `tests/checks/test_real_measurer.py`, `test_real_run.py`, `test_characterization.py`, `test_acceptance_3b.py`, `tests/acceptance` e `tests/cli/test_e2e.py`.
+  - Nos sete de `tests/languages/python` o cosmic-ray roda de verdade em cinco casos: aprovado com o projeto deixado como estava, rejeitado com a troca do `-`, linha de log não achada e valor devolvido achado, a lista num ambiente sem pasta do usuário, e os dois passos sem o gate (morto, vivo e morto por tempo).
+  - Os de `tests/acceptance` e `test_e2e.py` tinham rodado três vezes seguidas depois da mudança das amostras, porque o sorteio muda a cada execução: 10 aprovados em cada uma.
+- O `cosmic-ray` foi instalado pelo instalador desta branch em `%LOCALAPPDATA%\forja\tools`, com o download de verdade.
+- Mutação da própria Forja, `scripts/mutate.py --max-workers 4`, com limite de tempo forçado, em duas rodadas. A cobertura por teste levou 449 s e 445 s.
+  - Primeira, em `mutation/tool.py` (113 mutantes), `mutation/arid.py` (341), `mutation/choice.py` (4), `core/reports/mutation_readers.py` (58), `checks/mutation_tool.py` (35), `languages/python/cosmic_ray.py` (9) e `languages/python/adapter.py` (33): 16 vivos, todos em código desta tarefa, em `tool.py` (1), `arid.py` (5), `mutation_readers.py` (6) e `mutation_tool.py` (4). Em cinco a condição era redundante e saiu; para os outros faltava o caso de teste, e ele foi escrito. `choice.py`, `cosmic_ray.py` e `adapter.py` não tiveram vivo. Dois sítios de `arid.py` em linha que nenhum teste rodava, nas regras de Python; escrevi os casos.
+  - Segunda, nos quatro arquivos que tinham vivo: todos mortos, e nenhum sítio em linha sem teste.
+- Revisão independente do código novo, por um agente de leitura: um achado. Se uma das cópias do projeto não pudesse ser feita, as outras seguiam sendo copiadas enquanto a pasta temporária era apagada. Corrigido, com teste: todas terminam antes de a falha subir. O motor (`mutation/executor.py`) copia do mesmo jeito que o código corrigido copiava; não mexi nele.
+- Não rodou: a suíte completa com `slow`; os testes `slow` das outras linguagens; a mutação de `checks/mutation.py`, `core/adapters/scoped.py`, `core/reports/models.py`, `core/reports/readers.py`, `core/reports/formats.py` e `cli/session.py`; a mutação do lançador, que o `scripts/mutate.py` roda sem os testes que o exercitam (são `slow`); `forja instalar` pelo executável; execução com agente real; Linux e macOS.
+- Não provado com o cosmic-ray: projeto abaixo da raiz do repositório numa execução de verdade (só com a ferramenta de mentira); projeto sem a pasta `src`; testes que não são do `pytest`; mais de uma cópia trabalhando ao mesmo tempo numa execução de verdade com mais de sete mutantes; arquivo com fim de linha do Windows; Python do projeto diferente do 3.12.
+
+### Material fora do repositório
+
+- Em `%LOCALAPPDATA%\forja-fase4\python\tarefa8`: `prova.py` e `prova_tempo.py` (as provas, antes do código), `arvore.py` e `arvore.txt` (a gramática de Python), `escolha.py` e `taxa.py` (o sorteio no projeto gerado), `instalar.py`, `medir.py`, `mutar.ps1`, `texto_pdf.py`, `resultados.jsonl`, `erro.log`, `mutate.log`, a árvore `antes` (o `src` e o `tests` de `397db1e`) e as pastas `pacote` (o wheel e o código-fonte baixados), `fontes` (o código-fonte extraído, lido), `artigo` (o artigo do Google e o texto dele), `cr` (o ambiente da prova), `lista` e `env-prova`.
+- Em `%TEMP%`: as pastas `forja-tarefa8-*` das provas e as `forja-fase4-py-*` e `forja-mutants-*` que as medições e os testes tenham deixado; não conferi.
+
+### Para retomar
+
+- **Onde se trabalha:** no worktree `.claude/worktrees/mutacao-nova-abordagem`. O checkout principal está em `correcoes-p0`, e o `DIARIO.md` de lá só aponta para este.
+- **A tarefa 8 está em `2135d87`,** commitada a pedido do dono em 17/11/2026.
+- **A tarefa 9 da fila da mutação é a próxima:** o fecho. O dono aceitou a perda da tarefa 8 no projeto pequeno e manteve o sorteio de um por linha e sete por arquivo no que roda. Uma sessão nova serve, com o plano, esta entrada e o guia.
+- **O cosmic-ray da Forja está instalado** em `%LOCALAPPDATA%\forja\tools\cosmic-ray\8.9.0`. Os testes `slow` de Python que o usam são pulados sem `tools\cosmic-ray\8.9.0\Scripts` no `PATH`.
+- **Nesta sessão nada foi recusado pelo classificador de permissões:** o cosmic-ray recém-baixado rodou no modo em que a sessão estava.
+- **O leitor de PDF da sessão não funciona nesta máquina** (falta o `pdftoppm`). O texto do artigo do Google está em `tarefa8\artigo\4203.txt`.
+- O resto de "Para retomar" das entradas das tarefas 4, 6 e 7 continua valendo.
