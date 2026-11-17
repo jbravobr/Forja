@@ -91,20 +91,6 @@ def test_with_status_picks_one_status() -> None:
     assert [m.line for m in report.with_status(MutantStatus.SURVIVED)] == [1]
 
 
-def test_score_counts_timeouts_as_killed_and_leaves_uncovered_out() -> None:
-    report = MutationReport(
-        (
-            mutant("a.py", 1, MutantStatus.KILLED),
-            mutant("a.py", 2, MutantStatus.TIMEOUT),
-            mutant("a.py", 3, MutantStatus.SURVIVED),
-            mutant("a.py", 4, MutantStatus.UNCOVERED),
-        )
-    )
-    assert report.score == 2 / 3
-    assert MutationReport(()).score is None
-    assert MutationReport((mutant("a.py", 4, MutantStatus.UNCOVERED),)).score is None
-
-
 def test_a_mutant_of_a_tool_needs_a_place_that_holds_and_the_name_of_its_operator() -> None:
     def made(**changes: object) -> ToolMutant:
         values: dict[str, object] = {

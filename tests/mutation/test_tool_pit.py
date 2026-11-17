@@ -2,11 +2,13 @@
 so what it changed is looked for in the line; and the arid nodes of Java, where a mutant that
 lives is no finding."""
 
+import dataclasses
+
 import pytest
 
 from forja.core.reports import MutantStatus, ReportFormat, ToolMutant
 from forja.mutation.choice import PER_FILE
-from forja.mutation.tool import shown
+from forja.mutation.tool import shown, unreached
 
 PIT = ReportFormat.PIT_XML
 HEAD = "package com.acme;\n\nclass Calc {\n  int f(int a, int b, java.util.List<Integer> xs) {\n"
@@ -395,3 +397,23 @@ def test_only_a_length_against_zero_is_spared_the_change_of_its_boundary() -> No
         "this.count > 0 -> this.count >= 0"
     ]
     assert alive("    if (0 < a) { a = b; }\n", *BOUNDARY) == ["0 < a -> 0 <= a"]
+
+
+def test_unreached_lines_are_those_of_a_mutant_no_test_killed_in_any_code_and_no_other_file() -> (
+    None
+):
+    source = HEAD + "    int n = a - b;\n    log.info(a - b);\n" + TAIL
+    uncovered = pit(FIRST, *MATH, status=MutantStatus.UNCOVERED)
+    arid = pit(FIRST + 1, *MATH, status=MutantStatus.SURVIVED)
+    elsewhere = dataclasses.replace(uncovered, file="Other.java")
+
+    assert unreached([uncovered, arid, elsewhere], source, "Calc.java", PIT) == frozenset(
+        {FIRST, FIRST + 1}
+    )
+
+
+@pytest.mark.parametrize("status", [MutantStatus.KILLED, MutantStatus.TIMEOUT])
+def test_a_mutant_a_test_killed_is_no_unreached_line(status: MutantStatus) -> None:
+    source = HEAD + "    int n = a - b;\n" + TAIL
+
+    assert unreached([pit(FIRST, *MATH, status=status)], source, "Calc.java", PIT) == frozenset()

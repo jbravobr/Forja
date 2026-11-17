@@ -411,7 +411,8 @@ def test_the_sites_of_the_mutator_hold_no_statement() -> None:
     assert [site.family for site in productive(source, "p.go")] == ["SBR"]
 
 
-def test_a_language_whose_mutants_are_not_of_the_forja_gets_no_statement() -> None:
+def test_a_file_that_is_not_go_gets_no_statement_and_is_refused() -> None:
     source = "def f(a, b):\n    b += 1\n    return a - b\n"
 
-    assert [site.family for site in productive(source, "m.py")] == ["UOI", "AOR"]
+    with pytest.raises(ValueError):
+        productive(source, "m.py")

@@ -128,25 +128,14 @@ def copy_of(worktree: Path, target: Path) -> None:
     _fresh_copy(worktree, target)
 
 
-def _drop_bytecode(path: Path) -> None:
-    """Remove what Python compiled of ``path``, as the mutator does: a bytecode file of the same
-    size and second as the mutant would run the original code. No other file changes, so no other
-    bytecode is stale."""
-    for compiled in (path.parent / "__pycache__").glob(f"{path.stem}.*.pyc"):
-        with contextlib.suppress(OSError):
-            compiled.unlink()
-
-
 async def _judge(runner: TestRunner, root: Path, mutant: Mutant, timeout: float) -> MutantStatus:
     path = root / mutant.file
     original = path.read_bytes()
     try:
         path.write_bytes(mutant.mutated)
-        _drop_bytecode(path)
         verdict = await runner(root, timeout)
     finally:
         path.write_bytes(original)
-        _drop_bytecode(path)
     return {
         TestVerdict.PASSED: MutantStatus.SURVIVED,
         TestVerdict.FAILED: MutantStatus.KILLED,
@@ -196,8 +185,8 @@ async def _alone(runs: Sequence[_Run], results: dict[int, MutantStatus], root: P
     """Judge again, one at a time, the mutants that ran out of time beside the others.
 
     The timeout comes from a baseline that ran alone. With several test commands running at once
-    a mutant the tests would have passed may only be slow, and counting it as killed would raise
-    the score for no reason. Alone, it gets the conditions the baseline had; one that runs out of
+    a mutant the tests would have passed may only be slow, and counting it as killed would hide
+    a change no test notices. Alone, it gets the conditions the baseline had; one that runs out of
     time again is checked against the unchanged copy at once."""
     for index, mutant, runner, timeout in runs:
         if results[index] is MutantStatus.TIMEOUT:

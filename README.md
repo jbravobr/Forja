@@ -90,8 +90,10 @@ uv run pytest -q -m "not slow"           # suíte sem os testes lentos
 uv run pytest -q                         # suíte completa
 uv run ruff format . && uv run ruff check .
 uv run mypy                              # modo strict
-uv run python scripts/mutate.py          # gate de mutação nos arquivos alterados desde o HEAD
+uv run python scripts/mutate.py          # gate de mutação nas linhas alteradas desde o HEAD
 ```
+
+O `scripts/mutate.py` roda os mutantes com o cosmic-ray que a Forja instala (`forja instalar`); sem ele, o script termina com código 2.
 
 Os testes marcados com `slow` são execuções de ponta a ponta que iniciam muitos processos, como os de `tests/acceptance/test_resume.py` e `tests/orchestrator/test_resume_end_to_end.py`. Os marcadores `tools`, `integration` e `live` estão declarados em `pyproject.toml`.
 

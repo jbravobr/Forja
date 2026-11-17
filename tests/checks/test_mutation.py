@@ -13,7 +13,6 @@ from forja.checks.base import Undecided
 from forja.checks.changes import Changes
 from forja.checks.coverage import CoverageShare
 from forja.checks.mutation import (
-    DEFAULT_MIN_SCORE,
     AdapterRunner,
     Killer,
     MutationCheck,
@@ -25,7 +24,6 @@ from forja.checks.mutation import (
     killers_of,
     line_tests_first,
     load_killers,
-    min_score,
     mutant_id,
     of_language,
     save_killers,
@@ -59,19 +57,6 @@ pytest.importorskip("coverage")
 
 def gate_input(**values: object) -> GateInput:
     return GateInput(Path("."), "c" * 40, "t", "s", "a", values=values)  # type: ignore[arg-type]
-
-
-def test_the_default_limit_is_80_percent_70_for_python_and_go_and_the_policy_may_change_it() -> (
-    None
-):
-    assert min_score(gate_input(), "java") == DEFAULT_MIN_SCORE == 0.80
-    assert min_score(gate_input(), "python") == min_score(gate_input(), "go") == 0.70
-    assert min_score(gate_input(thresholds={"python": {"min_score": 0.9}}), "python") == 0.9
-    assert min_score(gate_input(thresholds={"python": {"min_score": 7}}), "python") == 0.70
-    assert min_score(gate_input(thresholds={"java": {"min_score": True}}), "java") == 0.80
-    # the ends of the range: all of them killed is a limit, none of them is not
-    assert min_score(gate_input(thresholds={"java": {"min_score": 1}}), "java") == 1.0
-    assert min_score(gate_input(thresholds={"java": {"min_score": 0}}), "java") == 0.80
 
 
 def test_workers_come_from_the_policy_only_when_positive() -> None:
@@ -133,58 +118,62 @@ def test_the_changed_lines_are_those_of_the_files_asked_for_and_no_other() -> No
 
 
 def test_only_the_lines_a_file_gained_are_mutated(tmp_path: Path) -> None:
-    (tmp_path / "m.py").write_text("def f(a, b):\n    x = a + b\n    return a - b\n")
-    coverage = CoverageReport({"m.py": FileCoverage(covered=frozenset({2, 3}), tests={})})
+    (tmp_path / "p.go").write_text(
+        "package p\n\nfunc f(a, b int) int {\n\tx := a + b\n\treturn a - b\n}\n"
+    )
+    coverage = CoverageReport({"p.go": FileCoverage(covered=frozenset({4, 5}), tests={})})
 
-    mutants = build_mutants(tmp_path, {"m.py": frozenset({3})}, coverage, whole_functions=False)
+    mutants = build_mutants(tmp_path, {"p.go": frozenset({5})}, coverage)
 
-    assert [(m.line, m.change) for m in mutants] == [(3, "- -> +")]
+    assert [(m.line, m.change) for m in mutants] == [(5, "- -> +")]
     assert mutants[0].covered
 
 
 def test_a_changed_line_no_test_runs_gives_an_uncovered_mutant(tmp_path: Path) -> None:
-    (tmp_path / "m.py").write_text("def f(a, b):\n    return a - b\n")
-    covered = CoverageReport({"m.py": FileCoverage(covered=frozenset({1}), tests={})})
+    (tmp_path / "p.go").write_text("package p\n\nfunc f(a, b int) int {\n\treturn a - b\n}\n")
+    covered = CoverageReport({"p.go": FileCoverage(covered=frozenset({3}), tests={})})
 
     for report in (covered, CoverageReport({})):
-        (mutant,) = build_mutants(tmp_path, {"m.py": frozenset({2})}, report)
+        (mutant,) = build_mutants(tmp_path, {"p.go": frozenset({4})}, report)
         assert not mutant.covered
 
 
 @pytest.mark.parametrize(
     ("covered", "runs"),
     [
-        ({2}, True),  # the report marks only the line the statement starts on
-        ({4}, True),  # or the line of the site itself
-        ({2, 4}, True),
-        ({1, 3, 5}, False),
+        ({4}, True),  # the report marks only the line the statement starts on
+        ({5}, True),  # or the line of the site itself
+        ({4, 5}, True),
+        ({3, 6}, False),
         (set(), False),
     ],
 )
 def test_a_site_counts_as_covered_by_its_own_line_or_the_line_its_statement_starts_on(
     tmp_path: Path, covered: set[int], runs: bool
 ) -> None:
-    (tmp_path / "m.py").write_text("def f(a, b):\n    return (\n        a\n        - b\n    )\n")
-    coverage = CoverageReport({"m.py": FileCoverage(covered=frozenset(covered), tests={})})
+    (tmp_path / "p.go").write_text(
+        "package p\n\nfunc f(a, b int) int {\n\tx := a +\n\t\tb - a\n\treturn x\n}\n"
+    )
+    coverage = CoverageReport({"p.go": FileCoverage(covered=frozenset(covered), tests={})})
 
-    (mutant,) = build_mutants(tmp_path, {"m.py": frozenset({4})}, coverage)
+    (mutant,) = build_mutants(tmp_path, {"p.go": frozenset({5})}, coverage)
 
-    assert (mutant.line, mutant.change) == (4, "- -> +")
+    assert (mutant.line, mutant.change) == (5, "- -> +")
     assert mutant.covered is runs
 
 
 def test_a_file_the_rules_cannot_read_leaves_the_measurement_undecided(tmp_path: Path) -> None:
-    (tmp_path / "m.py").write_text("def f(a, b):\n    return a - b\n")
-    (tmp_path / "broken.py").write_text("def (:\n")
+    (tmp_path / "p.go").write_text("package p\n\nfunc f(a, b int) int {\n\treturn a - b\n}\n")
+    (tmp_path / "broken.go").write_text("package p\n\nfunc (:\n")
     coverage = CoverageReport({})
 
     with pytest.raises(Undecided) as stop:
-        build_mutants(tmp_path, {"broken.py": frozenset({1}), "m.py": frozenset({2})}, coverage)
+        build_mutants(tmp_path, {"broken.go": frozenset({3}), "p.go": frozenset({4})}, coverage)
 
     result = stop.value.result
     assert isinstance(result, Inconclusive)
     assert result.reason is InconclusiveReason.UNSUPPORTED_CONSTRUCT
-    assert "broken.py" in result.detail
+    assert "broken.go" in result.detail
 
 
 def test_each_mutant_asks_for_the_tests_as_a_run_repeated_in_the_same_copy(
@@ -358,70 +347,23 @@ def test_a_language_gets_only_its_own_files_and_script_languages_share_rules() -
     assert of_language("rust", files) == ()
 
 
-SHAPES = "def f(a, b):\n    x = a + b\n    return a - b\n\n\ndef g(a, b):\n    return a * b\n"
-
-
-def test_a_function_that_holds_a_changed_line_is_mutated_whole_and_the_others_are_not(
-    tmp_path: Path,
-) -> None:
-    (tmp_path / "m.py").write_text(SHAPES)
-    coverage = CoverageReport({"m.py": FileCoverage(covered=frozenset(range(1, 8)), tests={})})
-
-    mutants = build_mutants(tmp_path, {"m.py": frozenset({3})}, coverage)
-
-    assert [(m.line, m.change) for m in mutants] == [(2, "+ -> -"), (3, "- -> +")]
-
-
-def test_a_changed_line_with_no_site_still_marks_its_function_as_changed(tmp_path: Path) -> None:
-    (tmp_path / "m.py").write_text(SHAPES)
-    coverage = CoverageReport({"m.py": FileCoverage(covered=frozenset(range(1, 8)), tests={})})
-
-    mutants = build_mutants(tmp_path, {"m.py": frozenset({1})}, coverage)
-
-    assert [m.line for m in mutants] == [2, 3]
-
-
-def test_a_method_and_the_function_in_it_are_changed_together(tmp_path: Path) -> None:
-    source = (
-        "class C:\n    def outer(self, a):\n        def inner(b):\n            return b + 1\n"
-        "        return a - 1\n\n    def other(self, a):\n        return a + 1\n"
-    )
-    (tmp_path / "m.py").write_text(source)
-    coverage = CoverageReport({"m.py": FileCoverage(covered=frozenset(range(1, 9)), tests={})})
-
-    mutants = build_mutants(tmp_path, {"m.py": frozenset({4})}, coverage)
-
-    assert sorted({m.line for m in mutants}) == [4, 5]  # not the line 8 of the other method
-
-
-def test_without_whole_functions_the_neighbours_of_a_changed_line_are_left_alone(
-    tmp_path: Path,
-) -> None:
-    (tmp_path / "m.py").write_text(SHAPES)
-    coverage = CoverageReport({"m.py": FileCoverage(covered=frozenset(range(1, 8)), tests={})})
-
-    mutants = build_mutants(tmp_path, {"m.py": frozenset({3})}, coverage, whole_functions=False)
-
-    assert [m.line for m in mutants] == [3]
-
-
 # -- the tests of its lines judge a mutant first ---------------------------------------------------
 
 
 def test_a_mutant_carries_the_id_the_mutator_gives_it_and_the_lines_that_count_for_it(
     tmp_path: Path,
 ) -> None:
-    source = "def f(a, b):\n    return (\n        a\n        - b\n    )\n"
-    (tmp_path / "m.py").write_text(source)
-    coverage = CoverageReport({"m.py": FileCoverage(covered=frozenset({2}), tests={})})
+    source = "package p\n\nfunc f(a, b int) int {\n\tx := a +\n\t\tb - a\n\treturn x\n}\n"
+    (tmp_path / "p.go").write_text(source)
+    coverage = CoverageReport({"p.go": FileCoverage(covered=frozenset({4}), tests={})})
 
-    (mutant,) = build_mutants(tmp_path, {"m.py": frozenset({4})}, coverage)
+    (mutant,) = build_mutants(tmp_path, {"p.go": frozenset({5})}, coverage)
 
-    (site,) = discover(source, "m.py")
-    assert mutant.id == mutant_id("m.py", site)
-    assert json.loads(mutant.id) == ["m.py", "f", site.start, site.end, "-", "+"]
+    (site,) = [s for s in discover(source, "p.go") if s.line == 5]
+    assert mutant.id == mutant_id("p.go", site)
+    assert json.loads(mutant.id) == ["p.go", "f", site.start, site.end, "-", "+"]
     assert " " not in mutant.id  # one form, whatever writes it
-    assert mutant.lines == (4, 2) == site.lines  # its own, and the one the statement starts on
+    assert mutant.lines == (5, 4) == site.lines  # its own, and the one the statement starts on
 
 
 def test_the_test_that_killed_last_time_runs_ahead_and_the_others_by_their_ids() -> None:
@@ -662,17 +604,6 @@ def test_output_that_cannot_be_read_names_no_test(tmp_path: Path) -> None:
 
     assert failed_test(_Reading(unreadable=True), output, ("t::a",)) is None  # type: ignore[arg-type]
     assert failed_test(_Reading(), output, ("t::a",)) is None  # type: ignore[arg-type]
-
-
-def test_an_adapter_says_which_id_asks_for_a_test_reported_by_another(tmp_path: Path) -> None:
-    class ByMethod(_Reading):
-        def selector(self, test_id: str) -> str:
-            return test_id.split("[")[0]
-
-    adapter = ByMethod(_outcome("T#sum[2]", "failed"), _outcome("T#other[1]", "passed"))
-    output = ToolOutput(1, tmp_path / "x.log", tmp_path)
-
-    assert failed_test(adapter, output, ("T#other", "T#sum")) == "T#sum"  # type: ignore[arg-type]
 
 
 def test_in_a_project_below_the_root_the_output_is_read_by_the_adapter_of_the_project(

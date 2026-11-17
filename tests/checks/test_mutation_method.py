@@ -3,21 +3,33 @@ line, no arid node, no score, and the mutant that lives handed over once. The te
 coverage are made up here; ``tests/languages/go/test_mutation.py`` runs the real ones."""
 
 import asyncio
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from forja.checks.base import Undecided
 from forja.checks.changes import Changes
 from forja.checks.coverage import CoverageShare
-from forja.checks.mutation import BY_THE_METHOD, MutationCheck, chosen_mutants
+from forja.checks.mutation import ON_THE_ENGINE, MutationCheck, chosen_mutants
 from forja.core.gates import GateInput
-from forja.core.gates.models import Approved, FindingKind, GateResult, Rejected
+from forja.core.gates.models import (
+    Approved,
+    FindingKind,
+    GateResult,
+    Inconclusive,
+    InconclusiveReason,
+    Rejected,
+)
+from forja.core.reports.formats import ReportFormat
 from forja.core.reports.models import (
     CoverageReport,
     FileCoverage,
     MutantResult,
     MutantStatus,
     MutationReport,
+    ToolMutant,
 )
 from forja.mutation.executor import Mutant
 
@@ -104,8 +116,8 @@ class Judged:
         return asyncio.run(self.check.protects(data, {"p.go": lines}))
 
 
-def test_go_is_the_language_judged_by_the_method() -> None:
-    assert frozenset({"go"}) == BY_THE_METHOD
+def test_go_is_the_language_the_engine_of_the_forja_makes_the_mutants_of() -> None:
+    assert frozenset({"go"}) == ON_THE_ENGINE
 
 
 def test_the_mutants_are_one_for_each_changed_line_a_test_runs_outside_arid_code(
@@ -203,7 +215,7 @@ def test_one_mutant_that_lives_among_many_killed_is_enough_and_the_policy_has_no
 ) -> None:
     judged = Judged(tmp_path, monkeypatch, survive=frozenset({8}))
 
-    # two of three killed: a score of 0.67 would pass a limit of 0.10
+    # two of three killed: a limit on the policy is read by no one, so it does not pass the gate
     result = judged.result(thresholds={"go": {"min_score": 0.10}})
 
     assert isinstance(result, Rejected)
@@ -252,22 +264,219 @@ def test_the_planner_is_told_the_tests_protect_lines_whose_chosen_mutants_all_di
     assert Judged(tmp_path, monkeypatch).protects(frozenset({4})) is True
 
 
-def test_the_other_languages_are_still_judged_by_the_score(
+def test_a_project_of_another_language_that_no_tool_serves_is_inconclusive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    alive = frozenset({4})
-    covered = frozenset({1, 2, 3, 4})
+    judged = Judged(tmp_path, monkeypatch, language="python")
 
-    def judged(**values: object) -> GateResult:
-        scene = Judged(tmp_path, monkeypatch, survive=alive, covered=covered, language="python")
-        return scene.result(**values)
+    result = judged.result()
 
-    low = judged(thresholds={"python": {"min_score": 0.5}})
-    default = judged()
+    assert isinstance(result, Inconclusive)
+    assert result.reason is InconclusiveReason.TOOL_FAILED
+    assert "python" in result.detail
+    with pytest.raises(Undecided):
+        judged.protects(frozenset({2}))
 
-    # one of the three mutants lives: 0.67, enough for a limit of 0.50 and not for the 0.70
-    assert low == Approved()
-    assert isinstance(default, Rejected)
-    assert default.findings[0].measured == 0.67
-    assert default.findings[0].limit == 0.70
-    assert {finding.kind for finding in default.findings} == {None}
+
+DATA = GateInput(Path("."), "c" * 40, "t", "s", "a")
+TS = "export function f(a: number, b: number): number {\n  return a - b;\n}\n"
+PY = "def f(a, b):\n    return a - b\n"
+
+
+class _Tooled:
+    """An adapter whose tool makes the mutants of its project; ``lists`` is the shape of a tool
+    that lists them and runs the ones it is told to."""
+
+    def __init__(self, lists: bool) -> None:
+        self.lists_mutants = lists
+
+    def mutation_tool(self, worktree: Path) -> str:
+        return "tool"
+
+
+def tooled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    language: str,
+    path: str,
+    source: str,
+    seen: CoverageReport,
+    charged: bool = False,
+    lists: bool = False,
+) -> MutationCheck:
+    (tmp_path / path).write_text(source, encoding="utf-8")
+
+    async def coverage(*args: object) -> CoverageReport:
+        return seen
+
+    monkeypatch.setattr("forja.checks.mutation.run_coverage", coverage)
+    return MutationCheck(
+        None,  # type: ignore[arg-type]
+        _Tooled(lists),  # type: ignore[arg-type]
+        tmp_path,
+        Changes((), 1, patch(path, 2, 1), ()),
+        (path,),
+        {},
+        language=language,
+        seed="run",
+        charged=charged,
+    )
+
+
+@pytest.mark.parametrize("charged", [False, True])
+@pytest.mark.parametrize("status", [MutantStatus.UNCOVERED, MutantStatus.SURVIVED])
+def test_a_tool_mutant_no_test_killed_in_a_file_the_coverage_never_saw_is_an_untested_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, charged: bool, status: MutantStatus
+) -> None:
+    mutant = ToolMutant("m.ts", 2, 10, 2, 15, "ArithmeticOperator", "a + b", status)
+
+    async def run_tool(*args: object) -> tuple[ReportFormat, tuple[ToolMutant, ...]]:
+        return ReportFormat.MUTATION_ELEMENTS_JSON, (mutant,)
+
+    monkeypatch.setattr("forja.checks.mutation.run_tool", run_tool)
+    check = tooled(
+        tmp_path,
+        monkeypatch,
+        language="typescript",
+        path="m.ts",
+        source=TS,
+        seen=CoverageReport({}),
+        charged=charged,
+    )
+
+    result = asyncio.run(check.evaluate(DATA))
+
+    assert isinstance(result, Rejected)
+    assert [(f.target, f.kind) for f in result.findings] == [("m.ts:2", FindingKind.UNTESTED_LINE)]
+    assert asyncio.run(check.protects(DATA, {"m.ts": frozenset({2})})) is False
+
+
+def test_a_tool_mutant_a_test_killed_in_a_file_the_coverage_never_saw_is_no_untested_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mutant = ToolMutant("m.ts", 2, 10, 2, 15, "ArithmeticOperator", "a + b", MutantStatus.KILLED)
+
+    async def run_tool(*args: object) -> tuple[ReportFormat, tuple[ToolMutant, ...]]:
+        return ReportFormat.MUTATION_ELEMENTS_JSON, (mutant,)
+
+    monkeypatch.setattr("forja.checks.mutation.run_tool", run_tool)
+    unseen = CoverageReport({})
+    check = tooled(
+        tmp_path, monkeypatch, language="typescript", path="m.ts", source=TS, seen=unseen
+    )
+
+    # a test killed it, so a test reaches the line, whatever the coverage report left out
+    assert asyncio.run(check.evaluate(DATA)) == Approved()
+
+
+def test_the_same_tool_mutant_in_a_file_the_coverage_saw_is_a_live_mutant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mutant = ToolMutant("m.ts", 2, 10, 2, 15, "ArithmeticOperator", "a + b", MutantStatus.UNCOVERED)
+
+    async def run_tool(*args: object) -> tuple[ReportFormat, tuple[ToolMutant, ...]]:
+        return ReportFormat.MUTATION_ELEMENTS_JSON, (mutant,)
+
+    monkeypatch.setattr("forja.checks.mutation.run_tool", run_tool)
+    seen = CoverageReport({"m.ts": FileCoverage(covered=frozenset({2}))})
+    check = tooled(tmp_path, monkeypatch, language="typescript", path="m.ts", source=TS, seen=seen)
+
+    result = asyncio.run(check.evaluate(DATA))
+
+    assert isinstance(result, Rejected)
+    (finding,) = result.findings
+    assert finding.target == "m.ts:2"
+    assert finding.kind is FindingKind.LIVE_MUTANT
+    assert "uncovered" in finding.message
+
+
+@pytest.mark.parametrize("charged", [False, True])
+def test_a_listed_mutant_in_a_file_the_coverage_never_saw_is_untested_and_none_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, charged: bool
+) -> None:
+    mutant = ToolMutant(
+        "m.py",
+        2,
+        12,
+        2,
+        17,
+        "core/ReplaceBinaryOperator_Add_Sub",
+        "",
+        MutantStatus.PENDING,
+        "a" * 32,
+    )
+    picked: list[Sequence[str]] = []
+
+    async def run_chosen(
+        tools: object,
+        adapter: object,
+        worktree: Path,
+        lines: object,
+        tool: str,
+        choose: Callable[[Sequence[ToolMutant]], Sequence[str]],
+        runner: object,
+        workers: int | None = None,
+    ) -> tuple[ToolMutant, ...]:
+        picked.append(choose([mutant]))
+        return ()
+
+    monkeypatch.setattr("forja.checks.mutation.run_chosen", run_chosen)
+    check = tooled(
+        tmp_path,
+        monkeypatch,
+        language="python",
+        path="m.py",
+        source=PY,
+        seen=CoverageReport({}),
+        charged=charged,
+        lists=True,
+    )
+
+    result = asyncio.run(check.evaluate(DATA))
+
+    assert picked == [[]]
+    assert isinstance(result, Rejected)
+    assert [(f.target, f.kind) for f in result.findings] == [("m.py:2", FindingKind.UNTESTED_LINE)]
+    assert asyncio.run(check.protects(DATA, {"m.py": frozenset({2})})) is False
+
+
+def test_a_listed_mutant_in_a_file_the_coverage_saw_is_chosen_and_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mutant = ToolMutant(
+        "m.py",
+        2,
+        12,
+        2,
+        17,
+        "core/ReplaceBinaryOperator_Add_Sub",
+        "",
+        MutantStatus.PENDING,
+        "a" * 32,
+    )
+
+    async def run_chosen(
+        tools: object,
+        adapter: object,
+        worktree: Path,
+        lines: object,
+        tool: str,
+        choose: Callable[[Sequence[ToolMutant]], Sequence[str]],
+        runner: object,
+        workers: int | None = None,
+    ) -> tuple[ToolMutant, ...]:
+        names = list(choose([mutant]))
+        return (replace(mutant, status=MutantStatus.SURVIVED),) if names == [mutant.id] else ()
+
+    monkeypatch.setattr("forja.checks.mutation.run_chosen", run_chosen)
+    seen = CoverageReport({"m.py": FileCoverage(covered=frozenset({2}))})
+    check = tooled(
+        tmp_path, monkeypatch, language="python", path="m.py", source=PY, seen=seen, lists=True
+    )
+
+    result = asyncio.run(check.evaluate(DATA))
+
+    assert isinstance(result, Rejected)
+    (finding,) = result.findings
+    assert (finding.target, finding.kind) == ("m.py:2", FindingKind.LIVE_MUTANT)

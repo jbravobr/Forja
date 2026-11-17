@@ -4,8 +4,7 @@ from dataclasses import dataclass
 
 # The operator families Google's mutation service uses (Petrović and Ivanković, "State of Mutation
 # Testing at Google", figure 3), by the category of a site. The fifth family, SBR, takes out a
-# whole statement, or what is in a block. A category outside the table (the optional chaining of
-# TypeScript) belongs to no family.
+# whole statement, or what is in a block. A category outside the table belongs to no family.
 FAMILIES = {
     "arithmetic": "AOR",
     "comparison": "ROR",

@@ -122,8 +122,8 @@ def test_one_change_no_test_notices_makes_a_function_weak_whatever_score_the_pol
 
     assert weak(scene, "both") == {"both"}
 
-    # there is no score any more: one mutant that lives is enough
-    loose = {"mutation": {"thresholds": {"python": {"min_score": 0.2}}}}
+    # the check declares no threshold any more: one mutant that lives is enough
+    loose = {"mutation": {"limits": {"workers": 1}}}
     scene.measurer = scene.make_measurer(values=loose)
 
     assert weak(scene, "both") == {"both"}

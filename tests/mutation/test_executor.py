@@ -49,7 +49,7 @@ async def pytest_runner(root: Path, timeout: float | None) -> TestVerdict:
         "-p",
         "no:cacheprovider",
         cwd=root,
-        env={k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"},
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -131,21 +131,6 @@ def test_failing_tests_on_the_unchanged_copy_stop_the_run(project: Path, tmp_pat
     (project / "tests" / "test_calc.py").write_bytes(TESTS + b"\n\ndef test_bad():\n    assert 0\n")
     with pytest.raises(BaselineFailed):
         run(project, tmp_path, [mutant(b"x > 0", b"x < 0")])
-
-
-def test_stale_bytecode_does_not_hide_a_change_of_the_same_size(
-    project: Path, tmp_path: Path
-) -> None:
-    # `>` and `<` have the same size. Pinning the file time makes the compiled code of the
-    # original look current, as it does when two mutants are written within the same second.
-    async def runner(root: Path, timeout: float | None) -> TestVerdict:
-        os.utime(root / "calc.py", (1_700_000_000, 1_700_000_000))
-        return await pytest_runner(root, timeout)
-
-    killer = mutant(b"x > 0", b"x < 0")
-    assert len(killer.mutated) == len(CALC)
-    report = run(project, tmp_path, [killer], runner, workers=1)
-    assert [m.status for m in report.mutants] == [MutantStatus.KILLED]
 
 
 def test_results_keep_the_order_and_text_of_the_input(project: Path, tmp_path: Path) -> None:
@@ -246,53 +231,6 @@ def test_when_the_processors_cannot_be_counted_one_worker_runs(
     monkeypatch.setattr(os, "cpu_count", lambda: None)
 
     assert len(_roots_used(project, tmp_path)) == 1
-
-
-def test_bytecode_that_cannot_be_removed_does_not_stop_the_run(
-    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    real = Path.unlink
-    refused: list[str] = []
-
-    def locked(self: Path, missing_ok: bool = False) -> None:
-        if self.suffix == ".pyc":
-            refused.append(self.name)
-            raise PermissionError("in use")
-        real(self, missing_ok=missing_ok)
-
-    monkeypatch.setattr(Path, "unlink", locked)
-
-    report = run(project, tmp_path, [mutant(b"x > 0", b"x < 0")], workers=1)
-
-    assert refused and all(name.startswith("calc.") for name in refused)
-    assert len(report.mutants) == 1
-
-
-def test_only_the_bytecode_of_the_mutated_file_is_removed(project: Path, tmp_path: Path) -> None:
-    kept: list[bool] = []
-
-    async def runner(root: Path, timeout: float | None) -> TestVerdict:
-        cache = root / "__pycache__"
-        if (root / "calc.py").read_bytes() == CALC:  # the unchanged copy: as if Python had run
-            cache.mkdir(exist_ok=True)
-            for name in (
-                "calc.cpython-312.pyc",
-                "calculus.cpython-312.pyc",
-                "other.cpython-312.pyc",
-            ):
-                (cache / name).write_bytes(b"compiled")
-            return TestVerdict.PASSED
-        kept.append((cache / "calc.cpython-312.pyc").exists())
-        kept.append((cache / "calculus.cpython-312.pyc").exists())
-        kept.append((cache / "other.cpython-312.pyc").exists())
-        (cache / "calc.cpython-312.pyc").write_bytes(b"of the mutant")
-        return TestVerdict.FAILED
-
-    run(project, tmp_path, [mutant(b"x > 0", b"x < 0")], runner, workers=1)
-
-    assert kept == [False, True, True]
-    # what the mutant compiled is removed too, or the next run would load it
-    assert not (tmp_path / "scratch" / "worker-0" / "__pycache__" / "calc.cpython-312.pyc").exists()
 
 
 def test_a_copy_leaves_out_the_reports_at_the_root_and_the_caches_everywhere(

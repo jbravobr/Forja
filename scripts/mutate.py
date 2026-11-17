@@ -1,55 +1,55 @@
-"""The mutation gate, as one command whose answer is the exit code.
+"""The mutation gate of the Forja's own source, as one command whose answer is the exit code.
 
-    scripts/mutate.py              # the source files changed since HEAD (and new ones)
-    scripts/mutate.py --all        # every source file
-    scripts/mutate.py src/forja/checks/changes.py
+    scripts/mutate.py                   # the lines changed since HEAD, and the new files
+    scripts/mutate.py --base main       # the lines changed since another commit
+    scripts/mutate.py src/forja/checks/changes.py   # of those lines, the ones of this file
     scripts/mutate.py --max-workers 4   # at most four runs at once (default: one per processor)
+    scripts/mutate.py --seed 5f2a       # the mutants a run with that seed chose
 
-It runs the Forja's own mutator (``forja.mutation``, the rules of unclebob/mutator on
-tree-sitter) on the Forja's own source, the way the mutator runs on any project: the coverage report
-decides which sites are run (a site no test reaches is reported as uncovered, not run), each mutant
-is judged by the test command, and a failing or timed-out run kills it. The choice of tests is the
-script's: only those that exercise the file, found from a coverage run that records which test ran
-each line. A surviving mutant fails the run unless ``mutation-suppressions.toml`` names it, with a
-reason a person approved.
+It judges the Forja as the Forja judges a Python project, by the method Google describes ("State
+of Mutation Testing at Google" and "Mutation Testing", Google Testing Blog): only the lines the
+change added or modified, that a test runs and that are not arid; one mutant for a line and
+seven for a file; and no score. The mutants are made and run by cosmic-ray, the one the Forja
+installs for itself (``forja instalar``), and chosen by the Forja's own code
+(``forja.mutation.tool``): cosmic-ray lists the mutants of the changed files, the method chooses
+among them, and cosmic-ray runs the chosen ones in copies of the project.
 
-What makes it faster changes no verdict. The coverage run deals the test files into several runs
-that go at the same time. As in the mutator the unchanged copy is run once for the command, not
-once for each source file: every test file of the source files that have a mutant to run has to
-pass there, over several processes, and the time that takes sets the limit of every mutant. A
-mutant is judged first by the test files that run its line; one that survives them is judged
-again by every test of the file before it counts as a survivor, so the answer is always the one
-all of them give.
+Which operator changes on a line, and which seven lines of a file get a mutant, is drawn from a
+seed. Each run draws with a new one and prints it; ``--seed`` repeats a run, which is how to see
+that a new test kills the mutant it was written for.
 
-As in the mutator, a run leaves under ``.metrics/mutate`` what became of each mutant and a hash
-of each function, and the next run is differential: a mutant killed then, in a function whose
-text is the same now, is not run again. Survivors and the mutants of a changed function are.
-Unlike the mutator, the run also keeps which test files killed each mutant and a hash of each:
-a mutant whose tests changed, or went away, is run again. ``--mutate-all`` ignores what was left
-and runs every one: the run to make before a release, because what the tests lean on outside
-``tests`` (helpers under ``src``, data files, another function) is not looked at.
+The choice of tests is the script's: cosmic-ray runs one test command for every mutant, and the
+method asks for the tests that run the mutated line. They are found from a coverage run that
+records which test ran each line, with the test files dealt into several runs that go at the
+same time. The mutants that the same test files judge run together, in one copy. A mutant is
+judged first by the test files that run its line; one that survives them is judged again by
+every test file that runs its source file before it counts as alive, because coverage may name
+the wrong test for a line.
 
-Nothing in the source can switch the gate off: a comment that does is rejected by the scope gate.
+Before any mutant, every test file that will judge one has to pass on an unchanged copy, over
+several processes; the time that takes sets the limit of each mutant, and a mutant that goes
+past it is killed. A mutant that lives fails the run unless ``mutation-suppressions.toml`` names
+it, with a reason a person approved: it is where a mutant found not useful is written down.
 
-The run goes at the lowest priority of the system, so whoever is at the machine comes first. A
-mutant that runs out of time, in one test or in all of them, is judged again alone, and is only
-killed while the unchanged copy still passes in that time: on a machine too busy for that the run
-stops without a verdict, and is to be made again.
+A changed line no test runs gets no mutant, and is listed. A changed source file no test runs at
+all fails the run, when cosmic-ray can make a mutant of the method on its changed lines: they
+have code a test should run. Nothing in the source can switch the
+gate off: a comment that does is rejected by the scope gate. The run goes at the lowest priority
+of the system, so whoever is at the machine comes first.
 
-Exit: 0 every mutant was killed or suppressed; 2 the tests fail before any mutation, or the
-machine was too busy to judge a mutant; 3 a mutant survived; 4 the canary failed. It runs wherever
-Python runs, Windows included.
+Exit: 0 every mutant was killed or suppressed; 2 the tests fail before any mutation, or
+cosmic-ray is not installed, cannot run or gives no verdict; 3 a mutant lives; 4 the canary
+failed. It runs wherever Python runs, Windows included.
 """
 
 import argparse
 import ast
 import asyncio
 import functools
-import hashlib
 import io
-import json
 import os
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -57,28 +57,31 @@ import tempfile
 import time
 import tomllib
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from pathlib import Path
-from typing import NamedTuple
+from queue import SimpleQueue
+from typing import ClassVar, NamedTuple
 
 from coverage import CoverageData
 
-from forja.core.reports.models import MutantResult, MutantStatus, MutationReport
-from forja.mutation import apply_site, discover
+from forja.checks.changes import added_lines
+from forja.core.reports import MutantStatus, ReportFormat
+from forja.core.reports.models import ToolMutant
+from forja.core.reports.readers import read_mutants
+from forja.languages.python import cosmic_ray
 from forja.mutation.executor import (
     MIN_TIMEOUT,
     TIMEOUT_FACTOR,
     BaselineFailed,
-    MachineTooBusy,
-    Mutant,
     TestsDidNotRun,
     TestVerdict,
     baseline,
-    run_mutants,
+    copy_of,
 )
-from forja.mutation.sites import function_spans
+from forja.mutation.model import Site
+from forja.mutation.tool import ALIVE, chosen, makeable, ranges
+from forja.toolchain.resolve import with_installed_tools
 
 ROOT = Path(__file__).resolve().parent.parent
 SUPPRESSIONS = ROOT / "mutation-suppressions.toml"
@@ -101,7 +104,7 @@ LOWEST_PRIORITY = 19  # elsewhere: the highest niceness there is
 def yield_the_machine() -> None:
     """Give this process the lowest priority of the system. Whatever it starts inherits it: the
     canary, the coverage runs, the unchanged copy and every mutant. A run takes every processor
-    for minutes, and whoever is at the machine comes first. The mutator does not do this."""
+    for minutes, and whoever is at the machine comes first."""
     if sys.platform == "win32":
         import ctypes  # noqa: PLC0415
 
@@ -121,15 +124,35 @@ def run(
     return subprocess.run(command, cwd=cwd, env=merged, capture_output=True, text=True)
 
 
-def changed_sources() -> list[str]:
-    tracked = run("git", "diff", "--name-only", "HEAD", "--", "src").stdout.split()
-    fresh = run("git", "ls-files", "--others", "--exclude-standard", "--", "src").stdout.split()
-    return sorted(p for p in {*tracked, *fresh} if p.endswith(".py") and (ROOT / p).is_file())
+def git(*arguments: str) -> list[str]:
+    """What a git command says, a line at a time. The text of a source file is in it, in the
+    encoding of the file and not in the one of the console."""
+    said = subprocess.run(("git", *arguments), cwd=ROOT, capture_output=True, check=False)
+    if said.returncode != 0:
+        print(said.stderr.decode("utf-8", errors="replace"), file=sys.stderr)
+        raise SystemExit(2)
+    return said.stdout.decode("utf-8", errors="replace").splitlines()
 
 
-def all_sources() -> list[str]:
-    found = (p.relative_to(ROOT).as_posix() for p in (ROOT / "src").rglob("*.py"))
-    return sorted(p for p in found if not p.endswith("__init__.py"))
+def changed_lines(base: str, only: Sequence[str] = ()) -> dict[str, frozenset[int]]:
+    """The lines of the Python files under ``src`` that were added or modified since the commit
+    ``base``, by file, with every line of the files git does not know yet. With ``only``, the
+    ones of those files and no other."""
+    patch = git("diff", "--unified=0", "--no-color", "--no-ext-diff", base, "--", "src")
+    found: dict[str, set[int]] = defaultdict(set)
+    for line in added_lines(tuple(patch)):
+        if line.path is not None and line.number is not None:
+            found[line.path].add(line.number)
+    for fresh in git("ls-files", "--others", "--exclude-standard", "--", "src"):
+        if (ROOT / fresh).is_file() and fresh.endswith(".py"):
+            text = (ROOT / fresh).read_text(encoding="utf-8")
+            found[fresh].update(range(1, len(text.splitlines()) + 1))
+    wanted = {Path(name).as_posix() for name in only}
+    return {
+        path: frozenset(numbers)
+        for path, numbers in sorted(found.items())
+        if path.endswith(".py") and (ROOT / path).is_file() and (not wanted or path in wanted)
+    }
 
 
 def settings() -> dict[str, list[str]]:
@@ -354,9 +377,10 @@ def suppressions() -> list[dict[str, str]]:
     return entries
 
 
-def covered_lines() -> dict[str, frozenset[int]]:
-    """The lines a test runs, by source file, from the coverage report of the last run."""
-    found: dict[str, frozenset[int]] = {}
+def recorded_hits() -> dict[str, dict[int, int]]:
+    """How many times each line of each source file ran, from the coverage report of the last
+    run. A line that is not there has no code of its own."""
+    found: dict[str, dict[int, int]] = {}
     for record in LCOV.read_text(encoding="utf-8").split("end_of_record" + NL):
         lines = record.splitlines()
         name = next((line[3:] for line in lines if line.startswith("SF:")), None)
@@ -367,287 +391,78 @@ def covered_lines() -> dict[str, frozenset[int]]:
             key = path.resolve().relative_to(ROOT).as_posix()
         except ValueError:
             continue
-        found[key] = frozenset(number for number, count in line_hits(lines).items() if count > 0)
+        found[key] = line_hits(lines)
     return found
 
 
-def mutants_of(file: str, root: Path, covered: frozenset[int]) -> list[Mutant]:
-    source = (root / file).read_text(encoding="utf-8")
-    return [
-        Mutant(
-            file, site.line, site.description, site.function,
-            apply_site(source, site).encode("utf-8"), any(line in covered for line in site.lines),
-        )
-        for site in discover(source, file)
-    ]  # fmt: skip
-
-
-SNAPSHOTS = ROOT / ".metrics" / "mutate"  # where the mutator keeps what a run found
-KILLED, SURVIVED = "killed", "survived"
-
-
-class History(NamedTuple):
-    """What the last run left about one source file."""
-
-    forms: Mapping[str, str]  # function -> the hash of its text
-    outcomes: Mapping[str, str]  # mutation id -> killed or survived
-    judges: Mapping[str, tuple[str, ...]]  # mutation id -> the test files that killed it
-    tests: Mapping[str, str]  # test file -> the hash of what its verdict rested on
-
-
-NO_HISTORY = History({}, {}, {}, {})
-
-
-def form_digests(source: str, file: str) -> dict[str, str]:
-    """A hash of the text of each function, whatever white space ends its lines. Functions of
-    the same name are hashed together, in the order of the file (as in the mutator)."""
-    lines = source.splitlines()
-    spans: dict[str, list[tuple[int, int]]] = defaultdict(list)
-    for name, first, last in function_spans(source, file):
-        spans[name].append((first, last))
-
-    def one(first: int, last: int) -> str:
-        chunk = NL.join(line.rstrip() for line in lines[first - 1 : last])
-        return hashlib.sha256(chunk.encode("utf-8")).hexdigest()
-
+def covered_lines() -> dict[str, frozenset[int]]:
+    """The lines a test runs, by source file, from the coverage report of the last run."""
     return {
-        name: hashlib.sha256("".join(one(*span) for span in sorted(found)).encode()).hexdigest()
-        for name, found in spans.items()
+        file: frozenset(number for number, count in hits.items() if count > 0)
+        for file, hits in recorded_hits().items()
     }
 
 
-def mutation_ids(source: str, file: str) -> list[str]:
-    """What names each mutant from one run to the next, in the order of ``mutants_of``: the
-    file, the function, where the token is and the change (the mutator's id)."""
-    return [
-        json.dumps(
-            [file, site.function, site.start, site.end, site.original, site.mutant],
-            separators=(",", ":"),
-        )
-        for site in discover(source, file)
-    ]
-
-
-def test_digests(files: Iterable[str]) -> dict[str, str]:
-    """For each test file, a hash of what a verdict it gave rests on: its content, every
-    ``conftest.py`` under ``tests`` (a fixture may come from any of them, not only from the
-    folders above the file) and the tests left out of the run. A file that is gone has a hash
-    no file has."""
-    shared = hashlib.sha256(json.dumps(deselected()).encode("utf-8"))
-    for path in sorted((ROOT / "tests").rglob("conftest.py")):
-        shared.update(path.relative_to(ROOT).as_posix().encode("utf-8"))
-        shared.update(hashlib.sha256(path.read_bytes()).digest())
-
-    def one(name: str) -> str:
-        path = ROOT / name
-        own = hashlib.sha256(path.read_bytes()).digest() if path.is_file() else b"gone"
-        return hashlib.sha256(shared.digest() + own).hexdigest()
-
-    return {name: one(name) for name in sorted(set(files))}
-
-
-def judges_of(
-    file: str, mutants: list[Mutant], tests: list[str], by_line: LinesToTests, again: list[int]
-) -> list[list[str]]:
-    """The test files that gave each of ``mutants`` its verdict in ``judge_file``: those of its
-    line, or every one of ``tests`` for a mutant in ``again``, judged a second time."""
-    return [
-        tests if place in again else tests_of_line(by_line, file, mutant.line, tests)
-        for place, mutant in enumerate(mutants)
-    ]
-
-
-def snapshot_path(file: str) -> Path:
-    return SNAPSHOTS / f"{file}.json"
-
-
-def load_history(file: str) -> History:
-    """What the last run of ``file`` left; nothing if it left nothing that can be read. What a
-    run from before the tests were kept left has no tests in it, so none of its verdicts is
-    taken."""
-    try:
-        data = json.loads(snapshot_path(file).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return NO_HISTORY
-    forms = data.get("forms") if isinstance(data, dict) else None
-    outcomes = data.get("outcomes") if isinstance(data, dict) else None
-    if not isinstance(forms, dict) or not isinstance(outcomes, dict):
-        return NO_HISTORY
-    judges, tests = data.get("judges"), data.get("tests")
-    return History(
-        {name: digest for name, digest in forms.items() if isinstance(digest, str)},
-        {key: status for key, status in outcomes.items() if status in (KILLED, SURVIVED)},
-        {
-            key: tuple(names)
-            for key, names in (judges.items() if isinstance(judges, dict) else ())
-            if isinstance(names, list) and all(isinstance(name, str) for name in names)
-        },
-        {
-            name: digest
-            for name, digest in (tests.items() if isinstance(tests, dict) else ())
-            if isinstance(digest, str)
-        },
-    )
-
-
-def carried(
-    mutants: list[Mutant],
-    ids: list[str],
-    digests: Mapping[str, str],
-    history: History,
-    tests: Mapping[str, str],
-) -> set[int]:
-    """The places in ``mutants`` of those that are not run again, as in the mutator's
-    differential run: a test runs the line, the last run killed the mutant, and the text of its
-    function is the same as then. A survivor runs again, and so does every mutant of a function
-    that changed or is new. One thing more than the mutator asks: every test file that killed
-    the mutant has in ``tests`` (the hashes of now) the hash it had then, so a mutant whose
-    tests were weakened or removed runs again."""
-    kept = set()
-    for place, (mutant, key) in enumerate(zip(mutants, ids, strict=True)):
-        before = history.forms.get(mutant.function or "")
-        unchanged = before is not None and before == digests.get(mutant.function or "")
-        judges = history.judges.get(key, ())
-        same_tests = bool(judges) and all(
-            name in history.tests and history.tests[name] == tests.get(name) for name in judges
-        )
-        if mutant.covered and unchanged and same_tests and history.outcomes.get(key) == KILLED:
-            kept.add(place)
-    return kept
-
-
-def with_carried(mutants: list[Mutant], kept: set[int], ran: MutationReport) -> MutationReport:
-    """The report of every mutant of the file, in the order of ``mutants``: those of ``kept``
-    killed as the last run found them, the others as ``ran`` (the run of the others) says."""
-    fresh = iter(ran.mutants)
-    return MutationReport(
-        tuple(
-            MutantResult(m.file, m.line, m.change, MutantStatus.KILLED, m.function)
-            if place in kept
-            else next(fresh)
-            for place, m in enumerate(mutants)
-        )
-    )
-
-
-def write_history(
-    file: str,
-    digests: Mapping[str, str],
-    ids: list[str],
-    report: MutationReport,
-    judged_by: list[list[str]],
-    tests: Mapping[str, str],
-) -> Path:
-    """Leave for the next run the hash of each function and what became of each mutant that
-    ran or was carried. A timeout is a kill here as it is in the score. Of a killed mutant the
-    test files that killed it are left too (``judged_by``, in the order of the report), with
-    the hash each has in ``tests``."""
-    outcomes, judges = {}, {}
-    for key, result, names in zip(ids, report.mutants, judged_by, strict=True):
-        if result.status in (MutantStatus.KILLED, MutantStatus.TIMEOUT):
-            outcomes[key] = KILLED
-            judges[key] = sorted(names)
-        elif result.status is MutantStatus.SURVIVED:
-            outcomes[key] = SURVIVED
-    used = {name for names in judges.values() for name in names}
-    path = snapshot_path(file)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "version": 2,
-        "source": file,
-        "forms": dict(digests),
-        "outcomes": outcomes,
-        "judges": judges,
-        "tests": {name: tests[name] for name in used},
+def missed_lines() -> dict[str, frozenset[int]]:
+    """The lines that have code and that no test runs, by source file, from the same report."""
+    return {
+        file: frozenset(number for number, count in hits.items() if count == 0)
+        for file, hits in recorded_hits().items()
     }
-    path.write_text(json.dumps(payload, indent=1, sort_keys=True) + NL, encoding="utf-8")
-    return path
-
-
-class Asked(NamedTuple):
-    """What one source file asks of the run: its mutants, and those the last run settled."""
-
-    file: str
-    tests: list[str]  # every test file that runs the source file
-    mutants: list[Mutant]
-    ids: list[str]
-    digests: dict[str, str]
-    history: History
-    hashes: dict[str, str]  # of the test files, as they are now
-    kept: set[int]  # the places of the mutants that are not run again
-
-    def to_run(self) -> list[Mutant]:
-        return [mutant for place, mutant in enumerate(self.mutants) if place not in self.kept]
-
-
-def asked_of(file: str, tests: list[str], covered: frozenset[int], mutate_all: bool) -> Asked:
-    mutants = mutants_of(file, ROOT, covered)
-    source = (ROOT / file).read_text(encoding="utf-8")
-    ids, digests = mutation_ids(source, file), form_digests(source, file)
-    history = NO_HISTORY if mutate_all else load_history(file)
-    hashes = test_digests({*tests, *history.tests})
-    kept = carried(mutants, ids, digests, history, hashes)
-    return Asked(file, tests, mutants, ids, digests, history, hashes, kept)
-
-
-def base_tests(asked: Iterable[Asked]) -> list[str]:
-    """The test files of the one run on the unchanged copy: those of every source file that has
-    a mutant to run, in the order of the names (the order pytest gives the files of a directory,
-    which some tests count on). A file whose mutants the last run settled asks for none, so a
-    run with nothing to judge runs no test."""
-    found: set[str] = set()
-    for one in asked:
-        if any(mutant.covered for mutant in one.to_run()):
-            found.update(one.tests)
-    return sorted(found)
 
 
 def stop_tree(pid: int) -> None:
-    """End a process and what it started: a mutant that loops must not leave workers behind."""
+    """End a process and what it started: a run that hangs must not leave workers behind."""
     if sys.platform == "win32":
         run("taskkill", "/F", "/T", "/PID", str(pid))
     else:
         os.killpg(pid, signal.SIGKILL)
 
 
-class PytestRunner:
-    """Runs ``tests`` in a copy of the project, as the executor asks: the tests of the line of a
-    mutant, every test of a source file, or the tests of the whole run.
+def pytest_command(tests: Sequence[str], deselect: Sequence[str], processes: int = 1) -> list[str]:
+    """What runs ``tests``, and stops at the first that fails: in one process, for a mutant, or
+    spread over ``processes``, for the unchanged copy.
 
-    A run is one process: a mutant stops at its first failure. With ``processes`` it is spread
-    over that many, for the unchanged copy of the whole run, where every test has to pass and
-    they are many.
+    ``--timeout``: a mutant that loops forever ends its test in a minute or two, instead of
+    waiting ten times the whole unchanged copy for it. The thread method, on every system: it
+    writes the same line and ends the run."""
+    return [
+        sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider",
+        f"-n{processes if processes > 1 else 0}",
+        f"--timeout={TEST_TIMEOUT}", "--timeout-method=thread",
+        "-m", "not slow", *deselect, *tests,
+    ]  # fmt: skip
+
+
+def tests_environment(root: Path) -> dict[str, str]:
+    """The environment of the tests of the copy at ``root``: its own source must be the one
+    imported, not the installed project's, and no bytecode is written, which could stand for
+    the code of a mutant."""
+    return {
+        **os.environ,
+        **TESTS_ENV,
+        "PYTHONPATH": str(root / "src"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+
+
+class PytestRunner:
+    """Runs ``tests`` in the unchanged copy of the project, spread over ``processes``: every
+    one has to pass there, and they are many.
 
     A test that goes past ``TEST_TIMEOUT`` is a run out of time, the same as a run that goes past
-    the limit of the executor, and not a failed test: the executor judges such a mutant again
-    alone, and then asks the same runner for the unchanged copy in the same limit. That copy
-    runs the tests the mutant ran out of time on, which is what tells a busy machine from a
-    mutant that never ends.
+    the limit it was given, and not a failed test.
     """
 
-    __test__ = False
+    __test__: ClassVar[bool] = False
 
     def __init__(self, tests: list[str], deselect: list[str], processes: int = 1) -> None:
         self.tests, self.deselect = tests, deselect
         self.processes = max(1, processes)
 
     async def __call__(self, root: Path, timeout: float | None) -> TestVerdict:
-        # --timeout: a mutant that loops forever ends its test in a minute or two, instead of the
-        # executor waiting ten times the whole baseline for it. The thread method, on every
-        # system: it writes the same line and ends the run.
-        command = [
-            sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider",
-            f"-n{self.processes if self.processes > 1 else 0}",
-            f"--timeout={TEST_TIMEOUT}", "--timeout-method=thread",
-            "-m", "not slow", *self.deselect, *self.tests,
-        ]  # fmt: skip
-        # the copy's own source must be the one imported, not the installed project's
-        env = {
-            **os.environ,
-            **TESTS_ENV,
-            "PYTHONPATH": str(root / "src"),
-            "PYTHONDONTWRITEBYTECODE": "1",
-        }
+        command = pytest_command(self.tests, self.deselect, self.processes)
+        env = tests_environment(root)
         with tempfile.TemporaryFile() as said:
             process = await asyncio.create_subprocess_exec(
                 *command, cwd=root, env=env, stdout=said, stderr=subprocess.DEVNULL,
@@ -674,11 +489,10 @@ def time_limit(tests: list[str], workers: int) -> float:
     """Run ``tests`` once on an unchanged copy of the project, where every one has to pass
     (``BaselineFailed``), and say how long a mutant may run.
 
-    As in the mutator this is the baseline of the command, measured once whatever the number of
-    source files, and a mutant is given ten times it. The run is spread over ``workers``
-    processes and a mutant runs in one, so a mutant is given that many times more: never less
-    than ten times the run of one process. A mutant that loops does not wait that long: the
-    limit of one test ends it.
+    The unchanged copy is run once whatever the number of source files, and a mutant is given
+    ten times what it takes. The run is spread over ``workers`` processes and a mutant runs in
+    one, so a mutant is given that many times more: never less than ten times the run of one
+    process. A mutant that loops does not wait that long: the limit of one test ends it.
     """
     processes = max(1, workers)
     with tempfile.TemporaryDirectory(prefix="forja-mutants-", ignore_cleanup_errors=True) as copies:
@@ -687,72 +501,208 @@ def time_limit(tests: list[str], workers: int) -> float:
     return max(MIN_TIMEOUT, TIMEOUT_FACTOR * processes * seconds)
 
 
-def judge(
-    mutants: list[Mutant], runner: PytestRunner, workers: int, timeout: float | None = None
-) -> tuple[MutationReport, list[int]]:
-    with tempfile.TemporaryDirectory(prefix="forja-mutants-", ignore_cleanup_errors=True) as copies:
-        return asyncio.run(
-            run_mutants(ROOT, Path(copies), mutants, runner, workers=workers, timeout=timeout)
+# -- cosmic-ray makes and runs the mutants, and the method chooses them ----------------------------
+
+
+class Broken(Exception):
+    """cosmic-ray could not run, ended in error or gave no verdict: nothing is known."""
+
+
+MODULE = "<module>"  # the name of the function of a mutant that is in none
+CANARY_TIMEOUT = 120.0
+_SCOPES = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+class Pick(NamedTuple):
+    """One mutant the method chose, and who judges it."""
+
+    name: str  # what cosmic-ray runs it by
+    file: str
+    site: Site
+    function: str  # the qualified name of the function it is in: the suppressions match on it
+    tests: tuple[str, ...]  # the test files that run its line
+    every: tuple[str, ...]  # the test files that run its source file
+
+
+def function_at(source: str, line: int) -> str:
+    """The qualified name of the innermost function that holds ``line`` of ``source``: the
+    classes and the functions around it, then itself. ``MODULE`` for a line in no function."""
+    around = sorted(
+        (
+            node
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, _SCOPES) and node.lineno <= line <= (node.end_lineno or node.lineno)
+        ),
+        key=lambda node: node.lineno,
+    )
+    if all(isinstance(node, ast.ClassDef) for node in around):
+        return MODULE
+    return ".".join(node.name for node in around)
+
+
+def _cosmic_ray(argv: Sequence[str], copy: Path) -> tuple[ToolMutant, ...]:
+    """One step of cosmic-ray in ``copy``, and the mutants of the report it left there."""
+    try:
+        ran = subprocess.run(
+            argv,
+            cwd=copy,
+            env=tests_environment(copy),
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
         )
+    except OSError as error:
+        raise Broken(f"cosmic-ray cannot run ({error})") from None
+    if ran.returncode != 0:
+        said = NL.join((ran.stdout + ran.stderr).splitlines()[-15:])
+        raise Broken(f"cosmic-ray ended with {ran.returncode}{NL}{said}")
+    try:
+        text = (copy / cosmic_ray.REPORT).read_text(encoding="utf-8")
+        return read_mutants(ReportFormat.COSMIC_RAY_JSON, text, copy)
+    except (OSError, ValueError) as error:
+        raise Broken(f"the report of cosmic-ray cannot be read ({error})") from None
 
 
-def judge_file(
-    file: str,
-    mutants: list[Mutant],
-    tests: list[str],
+def list_mutants(
+    python: Path, session: Path, copy: Path, files: Sequence[str]
+) -> tuple[ToolMutant, ...]:
+    """Every mutant cosmic-ray can make of ``files``, in the copy of the project at ``copy``.
+    None of them runs. ``session`` is where cosmic-ray keeps the list for the runs to come."""
+    return _cosmic_ray(cosmic_ray.list_argv(python, session, tuple(files)), copy)
+
+
+def run_mutants(
+    python: Path,
+    session: Path,
+    copy: Path,
+    names: Sequence[str],
+    limit: float,
+    tests: Sequence[str],
+    deselect: Sequence[str],
+) -> dict[str, MutantStatus]:
+    """What ``tests`` did about each of the mutants ``names`` of the list in ``session``, run by
+    cosmic-ray one after the other in ``copy``, each with ``limit`` seconds. Raises ``Broken``
+    when one of them comes back with no verdict."""
+    command = tuple(pytest_command(tests, deselect))
+    argv = cosmic_ray.run_argv(python, session, tuple(names), limit, command)
+    wanted = frozenset(names)
+    verdicts: dict[str, MutantStatus] = {
+        mutant.id: mutant.status
+        for mutant in _cosmic_ray(argv, copy)
+        if mutant.id in wanted and mutant.status is not MutantStatus.PENDING
+    }
+    if len(verdicts) != len(wanted):
+        missing = len(wanted) - len(verdicts)
+        raise Broken(f"cosmic-ray gave no verdict on {missing} of the {len(wanted)} mutants")
+    return verdicts
+
+
+def choose(
+    listed: Sequence[ToolMutant],
+    lines: Mapping[str, frozenset[int]],
+    covered: Mapping[str, frozenset[int]],
+    tests_of: Mapping[str, list[str]],
     by_line: LinesToTests,
-    workers: int,
-    timeout: float | None = None,
-) -> tuple[MutationReport, list[int]]:
-    """The verdict on every mutant of ``file``, and the places of those judged twice.
+    seed: str,
+) -> list[Pick]:
+    """The mutants of the method, among the ``listed``: on a changed line a test runs, of an
+    operator family of the method, in no arid node, one for a line and seven for a file, drawn
+    with ``seed``. A source file no test runs gets none."""
+    found: list[Pick] = []
+    for file, wanted in sorted(lines.items()):
+        every = tests_of.get(file)
+        if not every:
+            continue
+        reached = wanted & covered.get(file, frozenset())
+        source = (ROOT / file).read_text(encoding="utf-8")
+        of_file = [mutant for mutant in listed if mutant.file == file and mutant.line in reached]
+        for site, name in chosen(of_file, source, file, seed):
+            tests = tests_of_line(by_line, file, site.line, every)
+            found.append(
+                Pick(name, file, site, function_at(source, site.line), tuple(tests), tuple(every))
+            )
+    return found
+
+
+def _together(picks: Iterable[Pick], whole: bool) -> list[tuple[tuple[str, ...], list[str]]]:
+    """The mutants that the same test files judge, by those files: the ones of the line of each,
+    or with ``whole`` the ones of its source file. The longest lists of tests first."""
+    groups: dict[tuple[str, ...], list[str]] = defaultdict(list)
+    for pick in picks:
+        groups[pick.every if whole else pick.tests].append(pick.name)
+    return sorted(groups.items(), key=lambda group: (-len(group[0]), group[0]))
+
+
+def judge(
+    python: Path, session: Path, copies: Sequence[Path], picks: Sequence[Pick], limit: float
+) -> tuple[dict[str, MutantStatus], frozenset[str]]:
+    """The verdict on each of ``picks``, by the name of the mutant, and the names of the ones
+    judged twice.
 
     Each mutant is first judged by the test files that run its line: a test that never reaches
-    the line cannot notice the change, and ``tests`` (every test file that touches the source
-    file) is many times more than that. Killed there, it is killed by ``tests`` too, which holds
-    those files. A mutant that survives there is not yet a survivor: coverage may have named the
-    wrong test for a line (what runs while a fixture is set up is counted for the test before),
-    so it is judged again by all of ``tests``, as every mutant used to be. The verdicts are the
-    ones the whole of ``tests`` gives; only the time changes.
-
-    ``timeout`` is the limit ``time_limit`` found for the whole run. Without it each set of tests
-    is first run on the unchanged copy, as the executor does for any command.
-    """
+    the line cannot notice the change. A mutant that lives there is not yet alive: coverage may
+    have named the wrong test for a line (what runs while a fixture is set up is counted for the
+    test before), so it is judged again by every test file that runs its source file. The
+    mutants the same test files judge go to cosmic-ray together, and as many of those runs go
+    at once as there are ``copies``, each in a copy of its own."""
+    free: SimpleQueue[Path] = SimpleQueue()
+    for copy in copies:
+        free.put(copy)
     deselect = deselected()
-    of_lines: dict[tuple[str, ...], PytestRunner] = {}
 
-    def first(mutant: Mutant) -> PytestRunner | None:
-        chosen = tests_of_line(by_line, file, mutant.line, tests)
-        if chosen == tests:
-            return None
-        return of_lines.setdefault(tuple(chosen), PytestRunner(chosen, deselect))
+    def one(group: tuple[tuple[str, ...], list[str]]) -> dict[str, MutantStatus]:
+        tests, names = group
+        copy = free.get()
+        try:
+            return run_mutants(python, session, copy, names, limit, tests, deselect)
+        finally:
+            free.put(copy)
 
-    aimed = [replace(mutant, first=first(mutant)) for mutant in mutants]
-    return judge(aimed, PytestRunner(tests, deselect), workers, timeout)
+    def every(groups: list[tuple[tuple[str, ...], list[str]]]) -> dict[str, MutantStatus]:
+        with ThreadPoolExecutor(max_workers=len(copies)) as pool:
+            return {
+                name: status for found in pool.map(one, groups) for name, status in found.items()
+            }
+
+    verdicts = every(_together(picks, whole=False))
+    again = [pick for pick in picks if verdicts[pick.name] in ALIVE and pick.tests != pick.every]
+    verdicts.update(every(_together(again, whole=True)))
+    return verdicts, frozenset(pick.name for pick in again)
 
 
-def canary() -> bool:
+def canary(python: Path) -> bool:
     """Prove the harness can tell a mutant from a failed command, before trusting any verdict.
 
-    A tiny project is mutated twice with the same runner the gate uses: tests that check nothing
-    must let the mutant survive, and tests that check the sum must kill it. A command that fails
-    for its own reasons (a wrong path, a missing module) would "kill" both.
+    A tiny project is mutated twice, as the gate does it: tests that check nothing must let the
+    mutant live, and tests that check the sum must kill it. A command that fails for its own
+    reasons (a wrong path, a missing module) would "kill" both.
     """
-    with tempfile.TemporaryDirectory(prefix="forja-canary-") as name:
-        root = Path(name) / "project"
+    with tempfile.TemporaryDirectory(prefix="forja-canary-", ignore_cleanup_errors=True) as name:
+        root, session = Path(name) / "project", Path(name) / cosmic_ray.SESSION
         (root / "src").mkdir(parents=True)
         (root / "tests").mkdir()
-        (root / "src" / "canary.py").write_text("def add(a, b):\n    return a + b\n", "utf-8")
+        source = "def add(a, b):\n    return a + b\n"
+        (root / "src" / "canary.py").write_text(source, "utf-8")
         head = "from canary import add\n\n\ndef test_it():\n    assert "
         (root / "tests" / "test_loose.py").write_text(head + "add(1, 2) is not None\n", "utf-8")
         (root / "tests" / "test_tight.py").write_text(head + "add(1, 2) == 3\n", "utf-8")
-        mutants = mutants_of("src/canary.py", root, frozenset({2}))
-        survivors = {}
-        for kind in ("loose", "tight"):
-            runner = PytestRunner([f"tests/test_{kind}.py"], [])
-            with tempfile.TemporaryDirectory(prefix="forja-canary-copies-") as copies:
-                report, _ = asyncio.run(run_mutants(root, Path(copies), mutants, runner, workers=1))
-            survivors[kind] = len(report.with_status(MutantStatus.SURVIVED))
-    return bool(mutants) and survivors["loose"] >= 1 and survivors["tight"] == 0
+        try:
+            listed = list_mutants(python, session, root, ["src/canary.py"])
+            names = [name for _, name in chosen(listed, source, "src/canary.py", "canary")]
+            alive = {
+                kind: [
+                    status in ALIVE
+                    for status in run_mutants(
+                        python, session, root, names, CANARY_TIMEOUT, [f"tests/test_{kind}.py"], []
+                    ).values()
+                ]
+                for kind in ("loose", "tight")
+            }
+        except Broken as error:
+            print(error, file=sys.stderr)
+            return False
+    return bool(names) and all(alive["loose"]) and not any(alive["tight"])
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -760,35 +710,129 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
     parser.add_argument("files", nargs="*")
-    parser.add_argument("--all", action="store_true")
-    # the name the mutator gives it, and its default, one per processor: a ceiling, never more
-    # runs than there is work for
+    parser.add_argument("--base", default="HEAD")
+    # one per processor: a ceiling, never more runs than there is work for
     parser.add_argument("--max-workers", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--reuse-coverage", action="store_true")
     parser.add_argument("--skip-canary", action="store_true")
-    # the two names the mutator has for which mutants run; the second is what runs without either
-    parser.add_argument("--mutate-all", action="store_true")
-    parser.add_argument("--since-last-run", action="store_true")
-    args = parser.parse_args(argv)
-    if args.mutate_all and args.since_last_run:
-        parser.error("--mutate-all cannot be combined with --since-last-run")
-    return args
+    parser.add_argument("--seed", default="")
+    return parser.parse_args(argv)
 
 
-def report_survivors(report: MutationReport, allowed: list[dict[str, str]]) -> int:
-    """Print the survivors no suppression names; return how many there were."""
-    count = 0
-    for mutant in report.with_status(MutantStatus.SURVIVED):
-        muted = any(
-            s["file"] == mutant.file
-            and s["function"] == mutant.function
-            and s["change"] == mutant.change
-            for s in allowed
-        )
-        if not muted:
-            print(f"SURVIVED {mutant.file}:{mutant.line} {mutant.change}  [{mutant.function}]")
-            count += 1
-    return count
+def suppressed(pick: Pick, allowed: list[dict[str, str]]) -> bool:
+    return any(
+        entry["file"] == pick.file
+        and entry["function"] == pick.function
+        and entry["change"] == pick.site.description
+        for entry in allowed
+    )
+
+
+def _runs(numbers: Iterable[int]) -> str:
+    return ", ".join(
+        str(first) if first == last else f"{first}-{last}" for first, last in ranges(numbers)
+    )
+
+
+def unseen(
+    listed: Sequence[ToolMutant],
+    lines: Mapping[str, frozenset[int]],
+    tests_of: Mapping[str, list[str]],
+) -> dict[str, frozenset[int]]:
+    """Of each source file no test runs, the changed lines cosmic-ray can make a mutant of the
+    method on, as the gate asks of a file the coverage never saw: they have code a test should
+    run. A file with none (only its comments changed) is left out."""
+    found: dict[str, frozenset[int]] = {}
+    for file, wanted in sorted(lines.items()):
+        if tests_of.get(file):
+            continue
+        source = (ROOT / file).read_text(encoding="utf-8")
+        of_file = [mutant for mutant in listed if mutant.file == file and mutant.line in wanted]
+        numbers = makeable(of_file, source, file)
+        if numbers:
+            found[file] = numbers
+    return found
+
+
+def report(
+    lines: Mapping[str, frozenset[int]],
+    tests_of: Mapping[str, list[str]],
+    missed: Mapping[str, frozenset[int]],
+    blind: Mapping[str, frozenset[int]],
+    picks: Sequence[Pick],
+    verdicts: Mapping[str, MutantStatus],
+) -> tuple[int, int]:
+    """Print what became of the change, a source file at a time; return how many mutants live
+    with no suppression that names them and how many changed lines no test runs. A source file
+    no test runs counts as one mutant that lives when ``blind`` has lines of it, and stops
+    nothing otherwise."""
+    allowed = suppressions()
+    alive = untested = 0
+    for number, (file, wanted) in enumerate(sorted(lines.items()), start=1):
+        if not tests_of.get(file):
+            if file in blind:
+                where = _runs(blind[file])
+                print(f"{file}: no test runs it, so no mutant can be judged (line(s) {where})")
+                alive += 1
+            else:
+                print(f"{file}: no test runs it, and its changed lines have nothing to mutate")
+            continue
+        mine = [pick for pick in picks if pick.file == file]
+        place = f"[{number}/{len(lines)}] {file}"
+        print(f"{place}: {len(wanted)} changed line(s), {len(mine)} mutant(s)")
+        for pick in mine:
+            if verdicts[pick.name] in ALIVE and not suppressed(pick, allowed):
+                change = pick.site.description
+                print(f"SURVIVED {file}:{pick.site.line} {change}  [{pick.function}]")
+                alive += 1
+        unreached = wanted & missed.get(file, frozenset())
+        if unreached:
+            untested += len(unreached)
+            print(f"{file}: no test runs the changed line(s) {_runs(unreached)} (no mutant)")
+    return alive, untested
+
+
+def mutate(
+    python: Path,
+    lines: Mapping[str, frozenset[int]],
+    tests_of: Mapping[str, list[str]],
+    by_line: LinesToTests,
+    seed: str,
+    workers: int,
+) -> int:
+    """List, choose, run and report; the exit code of the run."""
+    with tempfile.TemporaryDirectory(prefix="forja-mutants-", ignore_cleanup_errors=True) as name:
+        base = Path(name)
+        first, session = base / "copy-0", base / cosmic_ray.SESSION
+        copy_of(ROOT, first)
+        listed = list_mutants(python, session, first, sorted(lines))
+        blind = unseen(listed, lines, tests_of)
+        picks = choose(listed, lines, covered_lines(), tests_of, by_line, seed)
+        verdicts: dict[str, MutantStatus] = {}
+        if picks:
+            of_base = sorted({test for pick in picks for test in pick.every})
+            started = time.monotonic()
+            print(f"the unchanged copy: {len(of_base)} test file(s), once for every mutant...")
+            try:
+                limit = time_limit(of_base, workers)
+            except (BaselineFailed, TestsDidNotRun) as error:
+                print(f"the tests fail before any mutation ({error})")
+                return 2
+            print(f"the unchanged copy: {time.monotonic() - started:.0f}s")
+            runs = len(_together(picks, whole=False))
+            copies = [first, *(base / f"copy-{at}" for at in range(1, min(runs, max(1, workers))))]
+            for copy in copies[1:]:
+                copy_of(ROOT, copy)
+            started = time.monotonic()
+            print(f"the mutants: {len(picks)}, in {runs} run(s) of cosmic-ray...")
+            verdicts, twice = judge(python, session, copies, picks, limit)
+            again = f", {len(twice)} judged again by every test" if twice else ""
+            print(f"the mutants: {time.monotonic() - started:.0f}s{again}")
+        alive, untested = report(lines, tests_of, missed_lines(), blind, picks, verdicts)
+    print("mutation: " + ("all mutants killed or suppressed" if not alive else f"{alive} survived"))
+    if untested:
+        print(f"{untested} changed line(s) no test runs: write a test, or the code is not needed")
+    return 3 if alive else 0
 
 
 def main() -> int:
@@ -797,12 +841,18 @@ def main() -> int:
     # a line at a time even into a pipe or a file: whoever waits an hour sees where the run is
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(line_buffering=True)
-    files = args.files or (all_sources() if args.all else changed_sources())
-    if not files:
-        print("no source file changed: nothing to mutate")
+    python = cosmic_ray.find_cosmic_ray(with_installed_tools(os.environ))
+    if python is None:
+        print("cosmic-ray is not installed (forja instalar): nothing makes the mutants")
+        return 2
+    lines = changed_lines(args.base, args.files)
+    if not lines:
+        print("no source line changed: nothing to mutate")
         return 0
+    seed = args.seed or secrets.token_hex(4)
+    print(f"seed: {seed}")
     started = time.monotonic()
-    if not args.skip_canary and not canary():
+    if not args.skip_canary and not canary(python):
         print("the canary failed: the harness cannot tell a mutant from a broken command")
         return 4
     print(f"canary: {time.monotonic() - started:.0f}s")
@@ -810,70 +860,12 @@ def main() -> int:
     if not args.reuse_coverage:
         print(f"coverage by test: the fast tests, in {args.max_workers} run(s) at once...")
     tests_of, by_line = record_coverage(args.reuse_coverage, args.max_workers)
-    covered = covered_lines()
     print(f"coverage by test: {time.monotonic() - started:.0f}s")
-    allowed = suppressions()
-    asked = {
-        file: asked_of(file, tests_of[file], covered.get(file, frozenset()), args.mutate_all)
-        for file in files
-        if tests_of.get(file)
-    }
-    limit = None
-    of_base = base_tests(asked.values())
-    if of_base:
-        started = time.monotonic()
-        print(f"the unchanged copy: {len(of_base)} test file(s), once for every source file...")
-        try:
-            limit = time_limit(of_base, args.max_workers)
-        except (BaselineFailed, TestsDidNotRun) as error:
-            print(f"the tests fail before any mutation ({error})")
-            return 2
-        print(f"the unchanged copy: {time.monotonic() - started:.0f}s")
-    survivors, unreached = 0, 0
-    for number, file in enumerate(files, start=1):
-        if file not in asked:
-            print(f"{file}: no test runs it, so no mutant can be judged")
-            survivors += 1
-            continue
-        started = time.monotonic()
-        _, tests, mutants, ids, digests, history, hashes, kept = asked[file]
-        place = f"[{number}/{len(files)}] {file}"
-        before = (
-            f", {len(kept)} killed before, the function and its tests left as they were"
-            if kept
-            else ""
-        )
-        print(f"{place}: {len(mutants)} mutant(s){before}, {len(tests)} test file(s)...")
-        to_run = asked[file].to_run()
-        try:
-            ran, twice = judge_file(file, to_run, tests, by_line, args.max_workers, limit)
-        except MachineTooBusy as error:
-            print(f"{file}: no verdict ({error})")
-            return 2
-        except (BaselineFailed, TestsDidNotRun) as error:
-            print(f"{file}: the tests fail before any mutation ({error})")
-            return 2
-        report = with_carried(mutants, kept, ran)
-        fresh = iter(judges_of(file, to_run, tests, by_line, twice))
-        judged_by = [
-            list(history.judges[key]) if at in kept else next(fresh) for at, key in enumerate(ids)
-        ]
-        write_history(file, digests, ids, report, judged_by, hashes)
-        took = time.monotonic() - started
-        again = f", {len(twice)} judged again by every test" if twice else ""
-        print(f"{place}: {len(tests)} test file(s), {took:.0f}s{again}", flush=True)
-        survivors += report_survivors(report, allowed)
-        missed = len(report.with_status(MutantStatus.UNCOVERED))
-        if missed:
-            unreached += missed
-            print(f"{file}: {missed} site(s) on lines no test runs (not run)")
-    print(
-        "mutation: "
-        + ("all mutants killed or suppressed" if not survivors else f"{survivors} survived")
-    )
-    if unreached:
-        print(f"{unreached} site(s) on lines no test runs: write a test, or the code is not needed")
-    return 3 if survivors else 0
+    try:
+        return mutate(python, lines, tests_of, by_line, seed, args.max_workers)
+    except Broken as error:
+        print(f"no verdict: {error}")
+        return 2
 
 
 if __name__ == "__main__":

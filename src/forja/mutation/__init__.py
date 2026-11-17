@@ -1,4 +1,5 @@
-"""Mutation of Python code: where a small change can be made, and the file with it made."""
+"""Mutation of Go code by the Forja itself (where a small change can be made, and the file with
+it made), and the judgment of the mutants a tool makes in the other languages."""
 
 from forja.mutation.apply import apply_site
 from forja.mutation.model import Site

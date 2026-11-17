@@ -10,7 +10,11 @@ are where the Forja makes the mutants itself.
 
 A mutant lives when every test that ran passed, and also when the tool found no test that reaches
 it: the line is one a test runs, or the attempt would have been turned back for a line with no
-test before any mutant ran, so the code is reached by the tests and the change is seen by none.
+test, so the code is reached by the tests and the change is seen by none.
+
+The tool also says which lines have code a test should run, in a file the coverage report never
+saw (no test loads it): the ones it can make a mutant on (``makeable``, for a tool that lists its
+mutants before any runs) or the ones it made a mutant on that no test killed (``unreached``).
 """
 
 import ast
@@ -549,6 +553,63 @@ def chosen(
     return [(site, names[site]) for site in choose(candidates, source, path, seed)]
 
 
+def makeable(mutants: Sequence[ToolMutant], source: str, path: str) -> frozenset[int]:
+    """The lines of the file ``path``, whose text is ``source``, that a tool that lists its
+    ``mutants`` can make one on, of a family of the method, in arid code or not: the lines that
+    have code a test should run, in a file the coverage report never saw.
+
+    Same errors as ``chosen``."""
+    _, root = tree(source, path)
+    lines, starts = source.split("\n"), _offsets(source)
+    found = set()
+    for mutant in mutants:
+        if mutant.file != path or mutant.status is not MutantStatus.PENDING:
+            continue
+        site = _cosmic_ray_site(mutant, root, source, lines, starts, None)
+        if site is not None:
+            found.add(site.line)
+    return frozenset(found)
+
+
+def unreached(
+    mutants: Sequence[ToolMutant], source: str, path: str, report_format: ReportFormat
+) -> frozenset[int]:
+    """The lines of the file ``path``, whose text is ``source``, on which a tool that ran its
+    ``mutants`` made one of a family of the method that no test killed, in arid code or not. In
+    a file the coverage report never saw, they are lines no test runs, whether the tool says the
+    mutant was reached by no test or that it survived (as StrykerJS says, in a real run, of a
+    mutant in a file no test imports).
+
+    Same errors as ``shown``."""
+    _, root = tree(source, path)
+    lines, starts = source.split("\n"), _offsets(source)
+    found = set()
+    for mutant in mutants:
+        if mutant.file != path or mutant.status not in ALIVE:
+            continue
+        site = _ran_site(mutant, root, source, lines, starts, None, report_format)
+        if site is not None:
+            found.add(site.line)
+    return frozenset(found)
+
+
+def _ran_site(
+    mutant: ToolMutant,
+    root: Node,
+    source: str,
+    lines: list[str],
+    starts: list[int],
+    arid: Arid | None,
+    report_format: ReportFormat,
+) -> Site | None:
+    """The mutant a tool made and ran as a site of the method, by the format its report came in;
+    ``None`` when it is none."""
+    category_of = CATEGORIES.get(report_format)
+    if category_of is None:  # PIT: a line and no column
+        return _pit_site(mutant, root, arid)
+    return _site(mutant, root, source, lines, starts, arid, category_of)
+
+
 def _place(mutant: ToolMutant) -> tuple[int, int, int, int, str, str]:
     return (
         mutant.line,
@@ -577,7 +638,6 @@ def shown(
     rules = RULES.get(dialect.language)
     arid = Arid(rules) if rules is not None else None
     lines, starts = source.split("\n"), _offsets(source)
-    category_of = CATEGORIES.get(report_format)
     status: dict[Site, MutantStatus] = {}
     # in an order of their own, whatever order the tool reported them in: two mutants of the same
     # piece of code are told apart by what each one makes of it, so the same line always shows
@@ -585,10 +645,7 @@ def shown(
     for mutant in sorted(mutants, key=_place):
         if mutant.file != path or mutant.status not in ALIVE:
             continue
-        if category_of is None:  # PIT: a line and no column
-            site = _pit_site(mutant, root, arid)
-        else:
-            site = _site(mutant, root, source, lines, starts, arid, category_of)
+        site = _ran_site(mutant, root, source, lines, starts, arid, report_format)
         if site is not None:
             status.setdefault(site, mutant.status)
     return [(site, status[site]) for site in choose(list(status), source, path, seed)]

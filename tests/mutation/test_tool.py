@@ -5,7 +5,7 @@ import pytest
 
 from forja.core.reports import MutantStatus, ReportFormat, ToolMutant
 from forja.mutation.choice import PER_FILE
-from forja.mutation.tool import ranges, shown
+from forja.mutation.tool import ranges, shown, unreached
 
 ELEMENTS = ReportFormat.MUTATION_ELEMENTS_JSON
 HEAD = "export function f(a: number, b: number, xs: number[], key: string): number {\n"
@@ -218,7 +218,7 @@ def test_a_mutant_in_the_last_line_of_a_file_that_ends_without_a_line_break_is_l
 def test_a_file_that_does_not_parse_or_of_no_language_is_an_error() -> None:
     with pytest.raises(SyntaxError):
         shown([], "function (", "m.ts", "seed", ELEMENTS)
-    with pytest.raises(ValueError, match="no mutation rules"):
+    with pytest.raises(ValueError, match="no grammar"):
         shown([], "x", "m.txt", "seed", ELEMENTS)
 
 
@@ -549,3 +549,32 @@ def test_a_block_inside_a_function_emptied_is_a_finding() -> None:
     body = "  for (const x of xs) {\n    a += x;\n  }\n"
 
     assert alive(body, "{\n    a += x;\n  }", "BlockStatement", "{}") == ["empty the block"]
+
+
+def test_unreached_lines_are_those_of_a_mutant_no_test_killed_in_any_code_and_no_other_file() -> (
+    None
+):
+    source = HEAD + "  const n = a - b;\n  console.log(a + b);\n" + TAIL
+    uncovered = at(source, "a - b", replacement="a + b", status=MutantStatus.UNCOVERED)
+    # what StrykerJS says of a mutant in a file no test imports
+    arid = at(source, "a + b", replacement="a - b", status=MutantStatus.SURVIVED)
+
+    assert unreached([uncovered, arid], source, "m.ts", ELEMENTS) == frozenset({2, 3})
+    # a file whose name comes after the one of the mutant, and one whose name comes before
+    assert unreached([uncovered], source, "other.ts", ELEMENTS) == frozenset()
+    assert unreached([uncovered], source, "a.ts", ELEMENTS) == frozenset()
+
+
+@pytest.mark.parametrize("status", [MutantStatus.KILLED, MutantStatus.TIMEOUT])
+def test_a_mutant_a_test_killed_is_no_unreached_line(status: MutantStatus) -> None:
+    source = HEAD + "  const n = a - b;\n" + TAIL
+    mutant = at(source, "a - b", replacement="a + b", status=status)
+
+    assert unreached([mutant], source, "m.ts", ELEMENTS) == frozenset()
+
+
+def test_a_mutant_of_no_family_is_no_unreached_line() -> None:
+    source = HEAD + "  const n = a - b;\n" + TAIL
+    mutant = at(source, "a - b", "NoSuchOperator", "a + b", status=MutantStatus.UNCOVERED)
+
+    assert unreached([mutant], source, "m.ts", ELEMENTS) == frozenset()

@@ -14,7 +14,7 @@ from forja.core.artifacts.llm_output import check_relative_path
 
 
 class ReportFormat(StrEnum):
-    COVERAGE_PY_JSON = "coverage_py_json"  # Python: coverage.py (json, with contexts)
+    COVERAGE_PY_JSON = "coverage_py_json"  # Python: coverage.py (json)
     JACOCO_XML = "jacoco_xml"  # Java: JaCoCo
     GO_COVERPROFILE = "go_coverprofile"  # Go: go test -coverprofile
     COBERTURA_XML = "cobertura_xml"  # C#: coverlet

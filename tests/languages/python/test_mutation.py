@@ -164,6 +164,24 @@ def test_a_new_line_no_test_runs_is_rejected_before_any_mutant(repo: Repo, tmp_p
 
 
 @needs_cosmic_ray
+def test_a_new_module_no_test_imports_is_rejected_for_the_lines_cosmic_ray_can_change(
+    repo: Repo, tmp_path: Path
+) -> None:
+    """The coverage report never sees the file, so it is cosmic-ray that says which of its lines
+    have code: the ones it lists a mutant on. None of them runs."""
+    module = "src/sample/other.py"
+    text = '"""Words only."""\n\n\ndef sub(a: int, b: int) -> int:\n    return a - b\n'
+
+    result = judge(repo, tmp_path, {module: text})
+
+    assert isinstance(result, Rejected)
+    assert [(f.target, f.kind) for f in result.findings] == [
+        (f"{module}:5", FindingKind.UNTESTED_LINE)
+    ]
+    assert (repo.path / module).read_text(encoding="utf-8") == text
+
+
+@needs_cosmic_ray
 def test_a_value_no_test_looks_at_is_found_and_a_line_of_a_log_is_not(
     repo: Repo, tmp_path: Path
 ) -> None:

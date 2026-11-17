@@ -8,7 +8,7 @@ import pytest
 
 from forja.core.reports import MutantStatus, ToolMutant
 from forja.mutation.choice import PER_FILE
-from forja.mutation.tool import chosen, cosmic_ray_change
+from forja.mutation.tool import chosen, cosmic_ray_change, makeable
 from tests.mutation.test_tool import at
 
 PATH = "m.py"
@@ -258,7 +258,7 @@ def test_a_line_gets_one_mutant_and_a_file_seven() -> None:
 def test_a_file_the_rules_cannot_read_is_refused_as_by_discover() -> None:
     with pytest.raises(SyntaxError):
         chosen([], "def f(:\n", PATH, "seed")
-    with pytest.raises(ValueError, match="no mutation rules"):
+    with pytest.raises(ValueError, match="no grammar"):
         chosen([], "x", "notes.txt", "seed")
 
 
@@ -516,3 +516,28 @@ def test_the_condition_of_a_while_is_not_made_not_equal() -> None:
     assert run("    if a < b:\n        a = a + 1\n", "<", f"{COMPARISON}Lt_NotEq") == ["< -> !="]
     nested = "    while key and a < b:\n        a = a + 1\n"
     assert run(nested, "<", f"{COMPARISON}Lt_NotEq") == ["< -> !="]
+
+
+def test_makeable_lines_are_a_waiting_mutant_of_a_family_in_any_code_and_no_other_file() -> None:
+    source = HEAD + "    n = a + b\n    log.info(a - b)\n" + TAIL
+    waits = can(source, "+")
+    arid = can(source, "-", f"{BINARY}Sub_Add")
+
+    assert makeable([waits, arid], source, PATH) == frozenset({2, 3})
+    # a file whose name comes after the one asked about, and one whose name comes before
+    assert makeable([dataclasses.replace(waits, file="other.py")], source, PATH) == frozenset()
+    assert makeable([dataclasses.replace(waits, file="a.py")], source, PATH) == frozenset()
+
+
+@pytest.mark.parametrize("status", [MutantStatus.SURVIVED, MutantStatus.KILLED])
+def test_a_mutant_that_already_ran_is_no_makeable_line(status: MutantStatus) -> None:
+    source = HEAD + "    n = a + b\n" + TAIL
+    ran = dataclasses.replace(can(source, "+"), status=status)
+
+    assert makeable([ran], source, PATH) == frozenset()
+
+
+def test_a_mutant_of_no_family_is_no_makeable_line() -> None:
+    source = HEAD + "    n = a + b\n" + TAIL
+
+    assert makeable([can(source, "+", "someone/Else")], source, PATH) == frozenset()

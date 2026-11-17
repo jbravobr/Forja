@@ -198,6 +198,28 @@ def test_a_new_line_no_test_runs_is_turned_back_before_any_mutant(
     ]
 
 
+def test_a_new_file_no_test_imports_is_turned_back_for_the_lines_stryker_found_no_test_for(
+    repo: Repo, tmp_path: Path, packages: Path, stryker: str
+) -> None:
+    """Whether the coverage report brings the file or not, a line of it no test runs is a line
+    with no test, and never a mutant that lives."""
+    changed = {"other.ts": SUB.lstrip("\n")}
+
+    result = judge_files(
+        repo,
+        tmp_path,
+        BASE,
+        changed,
+        ("other.ts",),
+        adapter=TypeScriptAdapter(stryker=stryker),
+        prepare=lambda root: link(packages, root),
+    )
+
+    assert isinstance(result, Rejected)
+    assert {f.kind for f in result.findings} == {FindingKind.UNTESTED_LINE}, result.findings
+    assert "other.ts:2" in {f.target for f in result.findings}  # ``return a - b``
+
+
 def test_a_mutant_in_a_line_of_log_is_no_finding(
     repo: Repo, tmp_path: Path, packages: Path, stryker: str
 ) -> None:

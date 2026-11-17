@@ -233,15 +233,15 @@ def test_a_length_compared_with_zero_is_not_changed_into_what_cannot_be(
     assert kept(f"\tif {condition} {{\n\t\treturn b\n\t}}\n") == left
 
 
-def test_every_language_of_the_engine_has_its_arid_rules() -> None:
-    source = "def f(a, b):\n    print(a + b)\n    return a - b\n"
+def test_the_arid_rules_of_go_leave_the_logging_call_out() -> None:
+    source = "package p\n\nfunc f(a, b int) int {\n\tlog.Print(a + b)\n\treturn a - b\n}\n"
 
-    assert [site.description for site in discover(source, "m.py")] == ["+ -> -", "- -> +"]
-    assert [site.description for site in productive(source, "m.py")] == ["- -> +"]
+    assert [site.description for site in discover(source, "p.go")] == ["+ -> -", "- -> +"]
+    assert [site.description for site in productive(source, "p.go")] == ["- -> +"]
 
 
 def test_a_file_that_does_not_parse_is_refused_as_by_discover() -> None:
     with pytest.raises(SyntaxError):
         productive("package p\n\nfunc (\n", "p.go")
-    with pytest.raises(ValueError, match="no mutation rules"):
+    with pytest.raises(ValueError, match="no grammar"):
         productive("x", "notes.txt")

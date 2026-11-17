@@ -1,42 +1,39 @@
 """Gate 7 (the mutation part): do the tests notice a change to the lines the attempt wrote?
 
-The lines the diff added are mutated, and so is every other place in a function that holds one
-(as in the mutator's differential run). As in unclebob/mutator, coverage only says which lines
-a test runs (a mutant on another line is not run), each mutant is judged by the test command,
-and the score is killed over killed plus survived; one below the policy's limit reproves.
-The check serves every language the mutator serves; the adapter it is given supplies the test
-command and the coverage report of its language. Where the adapter has a smaller command for the
-file of a mutant (in Go the package of the file, as in the mutator), that one judges the mutant
-first; the whole command judges whoever survives it, because the coverage that says a test runs
-the line is measured over every package.
+Every language is judged by the method Google describes ("State of Mutation Testing at Google"
+and "Mutation Testing", Google Testing Blog): only the lines the attempt added or modified, that
+a test runs and that are not arid; one mutant for a line and seven for a file; and no score. A
+mutant that lives is a finding. The attempt goes back to the test author with the findings once
+(``charged`` says it already did); what still lives after that is approved and noted for the
+summary, because a mutant no test can kill would otherwise stop the task for ever. A new line no
+test runs is another matter: it reproves every time, before any mutant counts.
 
-Unlike the mutator, which runs the whole command for every mutant, a mutant is judged first by
-the tests that run its lines, where the adapter can say which they are and can run only those:
-one at a time, the one that killed the same mutant the last time ahead of the others, stopping
-at the first that fails. Those tests have to pass by themselves on the unchanged copy before
-they judge anybody; if they do not, the whole command judges the mutant. Killed by them, the
-mutant is killed. One that survives them is judged by the whole command before it counts, so no
-verdict depends on the choice. Which test killed each mutant is kept from one attempt to the
-next, and serves that order and nothing else: every mutant is run every time.
+Who makes and runs the mutants changes with the language. In Go it is the engine of the Forja
+(``ON_THE_ENGINE``, ``forja.mutation``): coverage says which lines a test runs, and each mutant
+is judged by the test command of the adapter. Where the adapter has a smaller command for the
+file of a mutant (the package of the file), that one judges the mutant first; the whole command
+judges whoever survives it, because the coverage that says a test runs the line is measured over
+every package. Where the policy asks for it (``limits.line_tests``), a mutant is judged first by
+the tests that run its lines: one at a time, the one that killed the same mutant the last time
+ahead of the others, stopping at the first that fails. Those tests have to pass by themselves on
+the unchanged copy before they judge anybody; if they do not, the whole command judges the
+mutant. Killed by them, the mutant is killed. One that survives them is judged by the whole
+command before it counts, so no verdict depends on the choice. Which test killed each mutant is
+kept from one attempt to the next, and serves that order and nothing else: every mutant is run
+every time.
 
-Go is judged by the method Google describes ("State of Mutation Testing at Google" and "Mutation
-Testing", Google Testing Blog), on this same engine (``BY_THE_METHOD``): only the lines the
-attempt added or modified, that a test runs and that are not arid; one mutant for a line and
-seven for a file; and no score. A mutant that lives is a finding. The attempt goes back to the
-test author with the findings once (``charged`` says it already did); what still lives after
-that is approved and noted for the summary, because a mutant no test can kill would otherwise
-stop the task for ever. The other languages are judged as above until the tool of each one takes
-their mutation over.
-
-Where the language has a tool that makes and runs the mutants by itself (StrykerJS, in a project
-of JavaScript or TypeScript that runs Jest), the engine above makes none: the tool is handed the
-lines of the attempt, in a copy of the worktree, and the same method judges what it reports
-(``forja.mutation.tool``). The verdict is the one of Go. Without the tool the gate is
-inconclusive: nothing else runs those mutants.
+In every other language a tool makes and runs the mutants by itself (StrykerJS, PIT,
+Stryker.NET), and the engine makes none: the tool is handed the lines of the attempt, in a copy
+of the worktree, and the same method judges what it reports (``forja.mutation.tool``). Without
+the tool the gate is inconclusive: nothing else runs those mutants.
 
 One tool is told which mutants to run (cosmic-ray, in a Python project): it lists the ones it
 can make, the method chooses among them as it does where the Forja makes the mutants, and only
 the chosen ones run (``forja.checks.mutation_tool.run_chosen``).
+
+Which new line has code a test should run is said by the coverage report, for a file it saw. For
+a file it never saw, it is said by whoever makes the mutants: the rules of the engine, in Go, and
+the tool, in the other languages (a line it can make a mutant on, that no test kills).
 """
 
 import asyncio
@@ -87,17 +84,14 @@ from forja.mutation.executor import (
     scratch_directory,
 )
 from forja.mutation.model import Site
-from forja.mutation.sites import discover, function_spans, productive
-from forja.mutation.tool import ALIVE, chosen, shown
+from forja.mutation.sites import discover, productive
+from forja.mutation.tool import ALIVE, chosen, makeable, shown, unreached
 
-# The languages judged by Google's method on the engine of the Forja. The others keep the score
-# until the mutation tool of each one is the one that runs their mutants.
-BY_THE_METHOD = frozenset({"go"})
-DEFAULT_MIN_SCORE = 0.80
-LOWER_MIN_SCORE = 0.70  # Python and Go are slower and more fragile (Especificação)
-LOWER_LANGUAGES = frozenset({"python", "go"})
+# The languages whose mutants the engine of the Forja makes and runs. In every other one a tool
+# of the language does it.
+ON_THE_ENGINE = frozenset({"go"})
 BASELINE_TIMEOUT = 600.0
-SCRIPT = frozenset({"javascript", "typescript"})  # one family, as in the mutator
+SCRIPT = frozenset({"javascript", "typescript"})  # one family: the same tool and the same rules
 
 
 def of_language(language: str, files: tuple[str, ...]) -> tuple[str, ...]:
@@ -111,18 +105,6 @@ def of_language(language: str, files: tuple[str, ...]) -> tuple[str, ...]:
         if same:
             found.append(file)
     return tuple(found)
-
-
-def default_min_score(language: str) -> float:
-    return LOWER_MIN_SCORE if language in LOWER_LANGUAGES else DEFAULT_MIN_SCORE
-
-
-def min_score(data: GateInput, language: str) -> float:
-    thresholds = data.values.get("thresholds")
-    per_language = thresholds.get(language) if isinstance(thresholds, dict) else None
-    value = per_language.get("min_score") if isinstance(per_language, dict) else None
-    ok = isinstance(value, int | float) and not isinstance(value, bool) and 0 < value <= 1
-    return float(value) if ok and isinstance(value, int | float) else default_min_score(language)
 
 
 def worker_count(data: GateInput) -> int | None:
@@ -150,35 +132,22 @@ def changed_lines(changes: Changes, files: tuple[str, ...]) -> dict[str, frozens
     return {path: frozenset(numbers) for path, numbers in found.items()}
 
 
-def touched_functions(source: str, path: str, wanted: frozenset[int]) -> frozenset[str]:
-    """The names of the functions that hold a line of ``wanted``: their text changed."""
-    return frozenset(
-        name
-        for name, first, last in function_spans(source, path)
-        if any(first <= number <= last for number in wanted)
-    )
-
-
 def build_mutants(
-    worktree: Path,
-    lines: Mapping[str, frozenset[int]],
-    coverage: CoverageReport,
-    whole_functions: bool = True,
+    worktree: Path, lines: Mapping[str, frozenset[int]], coverage: CoverageReport
 ) -> list[Mutant]:
-    """One mutant per place on a changed line where the rules allow a change. With
-    ``whole_functions`` (the default, as in the mutator's differential run) also one per place
-    anywhere in a function that holds a changed line. A file the rules cannot read stops the
+    """One mutant per place on a changed line where the rules of the engine allow a change, arid
+    or not, each one saying whether a test runs it. It is what says which lines of a file the
+    coverage never saw have code a test should run. A file the rules cannot read stops the
     measurement (``Undecided``): no mutant of it would otherwise look like every mutant killed."""
     mutants: list[Mutant] = []
     for path, wanted in sorted(lines.items()):
         try:
             source = (worktree / path).read_text(encoding="utf-8")
             sites = discover(source, path)
-            touched = touched_functions(source, path, wanted) if whole_functions else frozenset()
         except (OSError, SyntaxError, ValueError) as error:
             raise _unreadable(path, error) from None
         for site in sites:
-            if site.line not in wanted and site.function not in touched:
+            if site.line not in wanted:
                 continue
             covered = any(coverage.is_covered(path, line) for line in site.lines)
             mutants.append(_mutant(path, source, site, covered))
@@ -235,7 +204,7 @@ def chosen_mutants(
 
 def mutant_id(path: str, site: Site) -> str:
     """What names a mutant from one attempt to the next: the file, the function, where the token
-    is and the change (the id the mutator gives it)."""
+    is and the change."""
     return json.dumps(
         [path, site.function, site.start, site.end, site.original, site.mutant],
         separators=(",", ":"),
@@ -319,16 +288,13 @@ def failed_test(adapter: LanguageAdapter, output: ToolOutput, asked: tuple[str, 
     ``None`` when it shows none of them (the code did not build, the output cannot be read).
 
     The ids the tests were asked by are those of the project, so the output is read by the
-    adapter of the project itself. Where the tool reports a test by an id it cannot be asked
-    by (a case of a parametrized test, in a tool that only runs the whole method), the adapter
-    says with ``selector`` which id asks for it."""
+    adapter of the project itself."""
     inner = adapter.inner if isinstance(adapter, ScopedAdapter) else adapter
     parsed = inner.parse(Operation.TEST, output)
     if not isinstance(parsed, Parsed):
         return None
-    selector = getattr(inner, "selector", None)
     failed = {
-        str(selector(draft.target.id)) if callable(selector) else draft.target.id
+        draft.target.id
         for draft in parsed.drafts
         if draft.measurement == "test.outcome" and draft.value in FAILED
     }
@@ -484,6 +450,22 @@ def _failed(detail: str) -> Undecided:
     return Undecided(Inconclusive(reason=InconclusiveReason.TOOL_FAILED, detail=detail))
 
 
+class Untested(Exception):
+    """New lines of a file the coverage never saw, that the tool of the language can make a mutant
+    on, and none that a test kills: no test runs them, which is not the same as a mutant that
+    lives in code the tests reach."""
+
+    def __init__(self, lines: Mapping[str, list[int]]) -> None:
+        super().__init__(f"no test runs new lines of {', '.join(sorted(lines))}")
+        self.lines = dict(lines)
+
+
+def _stop_at_untested(lines: Mapping[str, list[int]]) -> None:
+    found = {path: numbers for path, numbers in sorted(lines.items()) if numbers}
+    if found:
+        raise Untested(found)
+
+
 def _live(path: str, line: int, status: MutantStatus, change: str) -> Finding:
     """The finding of a mutant the tests let live."""
     return Finding(
@@ -509,8 +491,8 @@ class MutationCheck:
     # where the test that killed each mutant is kept from one attempt to the next; ``None`` keeps
     # none
     history: Path | None = None
-    # what the choice of the mutants is drawn from, in a language of ``BY_THE_METHOD``: the same
-    # for every judgment of a run, so the same line gets the same mutant
+    # what the choice of the mutants is drawn from: the same for every judgment of a run, so the
+    # same line gets the same mutant
     seed: str = ""
     # the mutants that live were already handed to the test author of this task once: the ones
     # that still live are noted and stop nothing
@@ -520,44 +502,43 @@ class MutationCheck:
         return await decided(self._judge(data))
 
     async def _judge(self, data: GateInput) -> GateResult:
+        """Google's method: a new line no test runs reproves; then one mutant for a line and
+        seven for a file, and each one that lives is a finding, with no score."""
         lines = changed_lines(self.changes, of_language(self.language, self.files))
         if not lines:
             return Approved()
         share = self._share()
         coverage = await run_coverage(self.tools, self.adapter, self.worktree, data, share)
-        tool = tool_of(self.adapter, self.worktree)
-        if tool is not None or self.language in BY_THE_METHOD:
-            return await self._by_the_method(data, lines, coverage, share, tool)
-        mutants = build_mutants(self.worktree, lines, coverage)
-        # a line the attempt did not write is not its to cover: its mutant is only not run
-        written = [m for m in mutants if m.line in lines.get(m.file, frozenset())]
-        untested = untested_lines(lines, written, coverage)
+        tool = self._tool()
+        untested = self._untested(lines, coverage, tool)
         if untested:
             return self._unprotected(untested)
-        if not mutants:
-            return Approved()
-        report = await self._run(data, mutants, share)
-        return self._verdict(report, min_score(data, self.language))
-
-    async def _by_the_method(
-        self,
-        data: GateInput,
-        lines: Mapping[str, frozenset[int]],
-        coverage: CoverageReport,
-        share: CoverageShare,
-        tool: str | None = None,
-    ) -> GateResult:
-        """Google's method: a new line no test runs still reproves; then one mutant for a line
-        and seven for a file, and each one that lives is a finding, with no score. With a
-        ``tool``, it is the one that makes and runs the mutants."""
-        every = build_mutants(self.worktree, lines, coverage, whole_functions=False)
-        untested = untested_lines(lines, every, coverage)
-        if untested:
-            return self._unprotected(untested)
-        alive = await self._alive(data, lines, coverage, share, tool)
+        try:
+            alive = await self._alive(data, lines, coverage, share, tool)
+        except Untested as found:
+            return self._unprotected(found.lines)
         if not alive:
             return Approved()
         return Approved(notes=tuple(alive)) if self.charged else rejected(alive)
+
+    def _tool(self) -> str | None:
+        """The tool that makes and runs the mutants of the project, or ``None`` where the engine
+        of the Forja does. A project of another language that no tool serves leaves the gate
+        inconclusive (``Undecided``): nothing makes its mutants."""
+        tool = tool_of(self.adapter, self.worktree)
+        if tool is None and self.language not in ON_THE_ENGINE:
+            raise _failed(f"mutation: nothing makes the mutants of this {self.language} project")
+        return tool
+
+    def _untested(
+        self, lines: Mapping[str, frozenset[int]], coverage: CoverageReport, tool: str | None
+    ) -> dict[str, list[int]]:
+        """The lines of ``lines`` no test runs, as far as it is known before any mutant: the ones
+        the coverage report missed and, where the engine makes the mutants, the ones of a file
+        the report never saw that the rules can change. With a ``tool``, it is the tool that
+        says it of such a file, once it ran (``Untested``)."""
+        every = [] if tool is not None else build_mutants(self.worktree, lines, coverage)
+        return untested_lines(lines, every, coverage)
 
     async def _alive(
         self,
@@ -567,11 +548,12 @@ class MutationCheck:
         share: CoverageShare,
         tool: str | None = None,
     ) -> list[Finding]:
-        """A finding for each chosen mutant of ``lines`` the tests let live."""
+        """A finding for each chosen mutant of ``lines`` the tests let live. Raises ``Untested``
+        when a tool shows that no test runs lines of a file the coverage never saw."""
         if tool is not None and lists_mutants(self.adapter):
-            return await self._alive_of_the_chosen(data, lines, tool)
+            return await self._alive_of_the_chosen(data, lines, coverage, tool)
         if tool is not None:
-            return await self._alive_by_the_tool(data, lines, tool)
+            return await self._alive_by_the_tool(data, lines, coverage, tool)
         mutants = chosen_mutants(self.worktree, lines, coverage, self.seed)
         if not mutants:
             return []
@@ -582,7 +564,11 @@ class MutationCheck:
         ]
 
     async def _alive_by_the_tool(
-        self, data: GateInput, lines: Mapping[str, frozenset[int]], tool: str
+        self,
+        data: GateInput,
+        lines: Mapping[str, frozenset[int]],
+        coverage: CoverageReport,
+        tool: str,
     ) -> list[Finding]:
         """The same, where ``tool`` makes and runs the mutants: every one it can make on ``lines``
         runs, and of the ones that live the method shows one for a line and seven for a file."""
@@ -590,34 +576,45 @@ class MutationCheck:
             self.tools, self.adapter, self.worktree, lines, tool, worker_count(data)
         )
         found: list[Finding] = []
+        blind: dict[str, list[int]] = {}
         for path, wanted in sorted(lines.items()):
             of_file = [m for m in mutants if m.file == path and m.line in wanted]
             try:
                 source = (self.worktree / path).read_text(encoding="utf-8")
+                if coverage.of(path) is None:
+                    blind[path] = sorted(unreached(of_file, source, path, report_format))
                 chosen = shown(of_file, source, path, self.seed, report_format)
             except (OSError, SyntaxError, ValueError) as error:
                 raise _unreadable(path, error) from None
             found += [_live(path, site.line, status, site.description) for site, status in chosen]
+        _stop_at_untested(blind)
         return found
 
     async def _alive_of_the_chosen(
-        self, data: GateInput, lines: Mapping[str, frozenset[int]], tool: str
+        self,
+        data: GateInput,
+        lines: Mapping[str, frozenset[int]],
+        coverage: CoverageReport,
+        tool: str,
     ) -> list[Finding]:
         """The same, where ``tool`` lists the mutants it can make and runs the ones it is told
         to: the method chooses one for a line and seven for a file among the ones listed on
-        ``lines``, and only those run."""
+        ``lines``, and only those run. None runs when the list shows a line no test runs."""
         places: dict[str, tuple[str, Site]] = {}
+        blind: dict[str, list[int]] = {}
 
         def choose(listed: Sequence[ToolMutant]) -> list[str]:
             for path, wanted in sorted(lines.items()):
                 of_file = [m for m in listed if m.file == path and m.line in wanted]
                 try:
                     source = (self.worktree / path).read_text(encoding="utf-8")
+                    if coverage.of(path) is None:
+                        blind[path] = sorted(makeable(of_file, source, path))
                     picked = chosen(of_file, source, path, self.seed)
                 except (OSError, SyntaxError, ValueError) as error:
                     raise _unreadable(path, error) from None
                 places.update({name: (path, site) for site, name in picked})
-            return list(places)
+            return [] if any(blind.values()) else list(places)
 
         judged = await run_chosen(
             self.tools,
@@ -629,6 +626,7 @@ class MutationCheck:
             lambda logs: AdapterRunner(self.adapter, self.host_env, logs),
             worker_count(data),
         )
+        _stop_at_untested(blind)
         found = []
         for mutant in judged:
             path, site = places[mutant.id]
@@ -652,21 +650,17 @@ class MutationCheck:
 
     async def protects(self, data: GateInput, lines: Mapping[str, frozenset[int]]) -> bool:
         """Whether the tests protect ``lines`` as the gate asks of the lines an attempt adds: a
-        test runs every one of them and the score of their mutants reaches the limit or, in a
-        language of ``BY_THE_METHOD``, none of their chosen mutants lives. The planner asks it of
-        code nobody changed yet. Raises ``Undecided`` where the gate is inconclusive."""
+        test runs every one of them and none of their chosen mutants lives. The planner asks it
+        of code nobody changed yet. Raises ``Undecided`` where the gate is inconclusive."""
         share = self._share()
         coverage = await run_coverage(self.tools, self.adapter, self.worktree, data, share)
-        mutants = build_mutants(self.worktree, lines, coverage, whole_functions=False)
-        if untested_lines(lines, mutants, coverage):
+        tool = self._tool()
+        if self._untested(lines, coverage, tool):
             return False
-        tool = tool_of(self.adapter, self.worktree)
-        if tool is not None or self.language in BY_THE_METHOD:
+        try:
             return not await self._alive(data, lines, coverage, share, tool)
-        if not mutants:
-            return True
-        score = (await self._run(data, mutants, share)).score
-        return score is None or score >= min_score(data, self.language)
+        except Untested:
+            return False
 
     async def _run(
         self, data: GateInput, mutants: list[Mutant], share: CoverageShare
@@ -707,25 +701,3 @@ class MutationCheck:
                 for number in numbers
             ]
         )
-
-    def _verdict(self, report: MutationReport, limit: float) -> GateResult:
-        score = report.score
-        if score is None or score >= limit:
-            return Approved()
-        bad = report.with_status(MutantStatus.SURVIVED)
-        findings = [
-            Finding(
-                message="the tests do not notice enough changes to the new code",
-                target="mutation",
-                measured=round(score, 2),
-                limit=limit,
-            )
-        ]
-        findings += [
-            Finding(
-                message=f"change not noticed ({m.status.value}): {m.change}",
-                target=f"{m.file}:{m.line}",
-            )
-            for m in bad
-        ]
-        return rejected(findings)

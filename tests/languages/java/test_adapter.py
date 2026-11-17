@@ -172,7 +172,6 @@ def test_maven_is_asked_for_no_tests_by_id_no_stop_and_no_lines(project: Path) -
     assert chosen == NotSupported("test", "filtering the tests is not offered")
     assert isinstance(plan(Operation.TEST_LINES, project), NotSupported)
     assert isinstance(ADAPTER.report(Operation.TEST_LINES), NotSupported)
-    assert not hasattr(ADAPTER, "selector")
 
 
 def test_coverage_names_the_jacoco_goals_in_full_so_the_pom_needs_nothing(project: Path) -> None:

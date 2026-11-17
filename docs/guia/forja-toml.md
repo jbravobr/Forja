@@ -136,7 +136,7 @@ Páginas: `gates\seguranca-e-dependencias.md` (gate 2), `gates\tipos.md` (`types
 | `e2e` | 6 | `observation` | `block` | os testes de ponta a ponta passam e nenhum tentou alcançar a rede | |
 | `test_data` | 6 | `observation` | `premise` | os arquivos de teste não ganharam dados pessoais | |
 | `properties` | 6 | `observation` | `premise` | código de produção alterado vem com teste de propriedades | |
-| `mutation` | 7 | `observation` | `premise` | os testes percebem mudanças nas funções que a tentativa tocou | `thresholds.min_score`, `limits.workers`, `limits.line_tests` |
+| `mutation` | 7 | `observation` | `premise` | os testes percebem mudanças nas linhas que a tentativa acrescentou ou modificou | `limits.workers`, `limits.line_tests` |
 | `complexity` | 8 | `blocking` | `premise` | nenhuma função nova ou piorada acima do limite de complexidade | `thresholds.max_ccn` |
 | `crap` | 8 | `observation` | `premise` | função complexa e pouco coberta pelos testes | `thresholds.max_crap` |
 | `pass_through` | 8 | `observation` | `premise` | função nova que só repassa os próprios argumentos | |
@@ -182,7 +182,6 @@ Um limiar vale para uma linguagem. A tabela abaixo traz, por verificação, o no
 | --- | --- | --- | --- | --- |
 | `complexity` | `max_ccn` | `15` | maior que zero; a parte decimal é descartada | complexidade ciclomática máxima de uma função. Reprova só função nova ou que piorou; o passivo antigo não reprova. |
 | `crap` | `max_crap` | `30.0` | maior que zero | índice CRAP máximo de uma função, que é a complexidade ao quadrado vezes (1 - cobertura) ao cubo, mais a complexidade. Reprova só função nova ou que piorou. |
-| `mutation` | `min_score` | nenhum | maior que zero e no máximo `1` | sem efeito: nenhuma linguagem tem nota de mutação, e um mutante vivo basta (veja `gates\mutacao.md`). A chave continua aceita, para o `forja.toml` de antes não ser recusado. |
 | `module_depth` | `max_interface_ratio` | `1.0` | maior que zero | razão máxima entre a superfície pública (um por nome público, mais um por parâmetro) e as instruções do módulo. Acima dela o módulo é raso. Reprova só módulo novo ou que ficou mais raso. |
 | `module_depth` | `min_statements` | `10` | maior que zero | módulo com menos instruções que isso é deixado em paz. |
 | `package_metrics` | `max_distance` | `0.8` | maior que zero | distância máxima de um diretório à sequência principal. Reprova só diretório tocado pela tentativa, acima do limite e que se afastou ou é novo. |
