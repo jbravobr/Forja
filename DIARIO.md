@@ -116,7 +116,7 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 - Mutação do que o pull request 1 mudou em `src`.
 - Mutações antigas, da lista de 14/11: os `parsers.py` de C# e Java, `cli/session.py`, `cli/detect.py`, `testing/workspace.py`, `testing/repo.py`, e `languages/java/adapter.py` depois de `17d06c6`. `core/adapters/common.py` e `checks/mutation.py`, da mesma lista, rodaram sem sobrevivente na fase 1 da leva de desempenho.
 - Mutação do que a tarefa 5 da fila da mutação mudou e não rodou: `cli/install.py`, `cli/session.py`, `core/reports/formats.py`, `core/reports/readers.py`, `core/reports/models.py`, `toolchain/manifest.py` e `languages/java/selection.py`.
-- Um mutante vivo em `languages/java/adapter.py:215` (`_left_to_the_forja`, `False -> True`), do formato e do lint próprios; o arquivo rodou inteiro na tarefa 5.
+- Um mutante vivo em `languages/java/adapter.py`, em `_left_to_the_forja` (`False -> True`, linha 210 depois da tarefa 6), do formato e do lint próprios; o arquivo rodou inteiro nas tarefas 5 e 6.
 - Mutação do formato e do lint próprios (entrada de 16/11): `languages/java/parsers.py`, `checks/layout.py`, `cli/doctor.py`, `cli/install.py` e `cli/session.py`. Os dois `own.py`, `toolchain/install.py` e `languages/typescript/adapter.py` rodaram.
 - Os testes de C# com os testes por linha, numa máquina com o `dotnet-coverage`.
 - O efeito do defeito do Gradle (o projeto recebia uma instância do adaptador que não tinha visto o manifesto) nos gates de uma execução real, e um teste do pipeline que registre os adaptadores com fábrica, como a sessão faz.
@@ -124,7 +124,7 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 **Defeitos e limites conhecidos, sem correção**
 
 - `thresholds.javascript` é aceito, mas os gates que medem pelo adaptador leem `typescript`; num projeto de JavaScript o limite vale em `thresholds.typescript`.
-- Achados da revisão dos adaptadores na fase 4, que só valem com `line_tests` ligado: em Maven de vários módulos a pasta dos dados por teste é relativa ao módulo, e pode ficar lixo fora da raiz; em C#, id com `\\` não casa no filtro, e o índice dos snapshots não foi provado com mais de um projeto de teste; a pasta raiz do cache do lançador de Java só é restringida quando é criada.
+- Achados da revisão dos adaptadores na fase 4, que só valem com `line_tests` ligado: em C#, id com `\\` não casa no filtro, e o índice dos snapshots não foi provado com mais de um projeto de teste. Os de Java saíram com a sonda, na tarefa 6 da fila da mutação.
 - O `doctor` não lista o `dotnet-coverage`.
 - Limites do formato e do lint próprios (entrada de 16/11): um PMD 6 no `PATH` é tomado pelo da Forja e o lint fica inconclusivo; o `google-java-format` não formata o projeto inteiro quando a lista de arquivos não cabe na linha de comando e algum caminho tem espaço; o `tool_info` de Java ainda diz `spotless` e `checkstyle, pmd, spotbugs` para o projeto que não os declara.
 - O gate de escopo não procura teste pulado em TypeScript (`it.skip`), Java (`@Disabled`), C# (`Skip =`) e Python (`pytest.mark.skip`).
@@ -133,7 +133,6 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 - Achados da fase 3 da leva de desempenho fora das três perguntas, registrados e não tratados:
   - **No Python 3.14, o coverage perde testes por linha** com o núcleo padrão: uma linha executada por dois testes aparece com um só; com `COVERAGE_CORE=ctrace` aparecem os dois. Provado no Linux. Hoje só `scripts/mutate.py` escolhe testes por esse dado, e a Forja roda em 3.12.
   - **O JaCoCo do Gradle não tem versão fixada** pela Forja (veio a 0.8.15); o do Maven é 0.8.13.
-  - **A documentação do Surefire diz que `skipAfterFailureCount` vale para o JUnit 5.** Na versão 3.2.5 não valeu.
   - **Com `--bail`, o Vitest escreve `not ok <arquivo>` para os arquivos que não rodaram.** Como o leitor da Forja trata essa linha não foi conferido.
   - **Limite da linha de comando do Windows:** cerca de 1050 ids do pytest e 700 do `dotnet test` cabem em 32 767 caracteres. O pytest aceita os ids por arquivo (`@arquivo`, 5000 ids).
 - Apontado pelas leituras do suporte por linguagem (15/11), não conferido:
@@ -296,7 +295,7 @@ Com isso, mais duas decisões:
 | 8 | **Python: cosmic-ray.** O paralelismo e o limite de tempo são da Forja: uma sessão por cópia. | o mesmo |
 | 9 | **Fecho:** sai do motor tudo o que não é de Go, conferido no código; a suíte completa com `slow`; a mutação da própria Forja (`scripts/mutate.py`) passa ao cosmic-ray e ao método. | a leva pronta |
 
-**Andamento da fila em 16/11/2026:** tarefas 1 e 2 fechadas, com entrada abaixo. Tarefa 3 escrita e verificada, em `bc76b50`; o dono aceitou a perda dela no projeto pequeno. Tarefa 4 escrita e verificada, em `1115a43`: a entrada dela diz o que foi medido. A medição da tarefa 4 mostrou perda no projeto pequeno e ganho no gerado, como a da tarefa 3, e o dono aceitou a perda em 16/11/2026. Tarefa 5 escrita e verificada, em `4f1597f`: a medição dela mostrou ganho nos dois projetos, e **a tarefa 6 é a próxima.** Tarefas 6 a 9 não começadas.
+**Andamento da fila em 16/11/2026:** tarefas 1 e 2 fechadas, com entrada abaixo. Tarefa 3 escrita e verificada, em `bc76b50`; o dono aceitou a perda dela no projeto pequeno. Tarefa 4 escrita e verificada, em `1115a43`: a entrada dela diz o que foi medido. A medição da tarefa 4 mostrou perda no projeto pequeno e ganho no gerado, como a da tarefa 3, e o dono aceitou a perda em 16/11/2026. Tarefa 5 escrita e verificada, em `4f1597f`: a medição dela mostrou ganho nos dois projetos. Tarefa 6 escrita e verificada, em `4179f94`: ganho nos dois projetos também, e **a tarefa 7 é a próxima.** Tarefas 7 a 9 não começadas.
 
 A ordem: a tarefa 1 põe o método e o contrato no núcleo e os prova com Go. Depois vêm as ferramentas, da pilha mais cara para a mais barata pelas medições que há (Jest 356 s, Gradle 101 a 126 s, C# 36 s, Python 9,5 s no projeto gerado da fase 4), com as duas pilhas da mesma ferramenta em seguida.
 
@@ -800,7 +799,7 @@ O que saiu:
 
 ### Achados fora da tarefa, não tratados
 
-- **Esta sessão rodou como administrador, e por isso quatro testes `slow` de Maven falham nesta máquina:** os dois de `tests/languages/java/test_mutation.py` e os dois de Maven de `test_agent_facade.py`. A sonda de Java recusa o cache (`the probe's cache is not this user's`): a pasta `%LOCALAPPDATA%\forja\java-probe` foi criada por uma sessão comum e é de `jbrav`, e arquivo novo de sessão elevada nasce com dono `BUILTIN\Administrators`. Falham igual em `c8e25a7`. Os testes que dão à sonda uma pasta própria passam.
+- **Esta sessão rodou como administrador, e por isso quatro testes `slow` de Maven falham nesta máquina:** os dois de `tests/languages/java/test_mutation.py` e os dois de Maven de `test_agent_facade.py`. A sonda de Java recusa o cache (`the probe's cache is not this user's`): a pasta `%LOCALAPPDATA%\forja\java-probe` foi criada por uma sessão comum e é de `jbrav`, e arquivo novo de sessão elevada nasce com dono `BUILTIN\Administrators`. Falham igual em `c8e25a7`. Os testes que dão à sonda uma pasta própria passam. A tarefa 6 tirou a sonda, e os quatro passaram a passar.
 - **Pelo mesmo motivo, o que esta sessão criou tem dono `BUILTIN\Administrators`:** os arquivos novos do worktree, `%LOCALAPPDATA%\forja\tools\pit` e a pasta `tarefa5`.
 - **A linha `class` de uma classe nova que nenhum teste instancia reprova como linha sem teste.** O JaCoCo põe ali o construtor implícito. Apareceu num teste meu com uma classe só de método estático.
 - **`forja doctor` não lista o `pit`,** como não lista o `stryker-js`.
@@ -831,9 +830,89 @@ No worktree, um comando de cada vez, com a exceção dita em "Medições".
 ### Para retomar
 
 - **Onde se trabalha:** no worktree `.claude/worktrees/mutacao-nova-abordagem`. O checkout principal está em `correcoes-p0`, e o `DIARIO.md` de lá só aponta para este.
-- **A tarefa 6 é a próxima:** Java com Maven, pelo PIT. O que já serve a ela: o `pit` instalado, o leitor do `mutations.xml`, a localização pela linha e a tabela de nó árido de Java. Falta como iniciar o PIT num projeto de Maven sem alterar o `pom.xml` (o classpath dos testes tem de vir do Maven) e tirar do motor o que só serve ao Maven, que é a sonda inteira.
-- **Abrir a sessão seguinte sem privilégio de administrador,** ou os testes `slow` de Maven falham pelo cache da sonda.
+- A tarefa 6 foi feita na mesma sessão: a entrada seguinte.
 - **O PIT da Forja está instalado** em `%LOCALAPPDATA%\forja\tools\pit\1.30.2`. Os testes `slow` que o usam (`tests/languages/java/test_pit_runs.py` e o caso de Gradle de `tests/checks/test_real_languages.py`) são pulados sem essa pasta no `PATH`.
 - **Para medir Gradle, conferir antes que não há daemon vivo** (`Get-Process java`): com um vivo o tempo cai para menos da metade.
 - **Prova de ferramenta nova pede o modo manual:** o classificador do modo automático recusou executar o PIT recém-baixado, e o dono liberou.
+- O resto de "Para retomar" da entrada da tarefa 4 continua valendo.
+
+## 17/11/2026 — tarefa 6 da fila da mutação: Java com Maven pelo PIT
+
+Mesma sessão da tarefa 5, a pedido do dono ("commite e siga para a próxima tarefa"), a partir de `1823a32`. Commit `4179f94`, na branch `mutacao-nova-abordagem`, só na máquina, feito quando o dono pediu. O projeto Java que o Maven constrói passou ao PIT; com isso Java inteiro saiu do motor da Forja. O contrato não mudou.
+
+O que mudou está no código e no guia: `docs/guia/gates/mutacao.md`, seção "Java: o PIT". Esta entrada guarda o que eles não dizem.
+
+Orçamento declarado: 4 h, 8 núcleos na suíte rápida e 4 no `scripts/mutate.py`, cerca de 2 milhões de tokens. O tempo ficou dentro; os tokens não foram medidos. A sessão já vinha longa da tarefa 5, contra o "uma tarefa por sessão" do plano: foi ordem do dono.
+
+### A medição não mostrou perda
+
+Ganho nos dois projetos (tabela abaixo). A fila segue, e a tarefa 7 (C#, Stryker.NET) é a próxima.
+
+### Decisões tomadas dentro da tarefa, para o dono vetar
+
+1. **Ao lado do Maven o PIT é iniciado por um lançador da Forja,** `languages/java/PitMaven.java`: um arquivo só, que o `java` executa direto, sem compilar antes. Ele manda o Maven compilar (`test-compile`) e escrever o classpath das dependências de teste, e depois inicia a linha de comando do PIT com os jars que a Forja instalou. O `pom.xml` não é tocado.
+2. **Não usei o `pitest-maven`.** Ele baixaria o PIT pelo Maven, sem o checksum da Forja, e o plugin do JUnit 5 teria de ser declarado no `pom.xml`. É a decisão 1 da tarefa 5, no Maven.
+3. **O classpath vem do `maven-dependency-plugin` 3.8.1, chamado pelo nome completo,** como o JaCoCo. A versão é escolha minha. O Maven o baixa do Central na primeira vez, sem checksum da Forja, como baixa todo plugin dele.
+4. **O lançador da JUnit Platform é procurado no repositório local do Maven,** ao lado do `junit-platform-engine` do projeto e na mesma versão. No Maven ele não é dependência do projeto: é o Surefire que o traz. Se não está lá, o lançador da Forja pede ao Maven que o baixe (`dependency:get`). Só o primeiro caminho foi provado: a cobertura roda antes e o Surefire já o deixou lá.
+5. **As pastas são as do padrão do Maven:** `target/classes`, `target/test-classes` e `src/main/java`. Num projeto que as troca no `pom.xml` o PIT não acha as classes, não faz mutante, e o gate aprova. A cobertura da Forja já supõe as mesmas pastas.
+6. **Quais mutadores e quais métodos ficam de fora está num lugar só,** `languages/java/pit.py`, para o Maven e para o Gradle. O script do Gradle passou a recebê-los pela linha de comando.
+7. **A sonda de Java saiu inteira:** a pasta `languages/java/probe` (o lançador, o ouvinte, o leitor das linhas, os dois ordenadores e a parada), `probe.py` e `selection.py`. No adaptador saíram o filtro por teste, a parada no primeiro teste que falha, os testes de cada linha, o `selector` e as capacidades `TEST_FILTER_BY_TEST` e `TEST_LINES`. A chave `line_tests` não tem mais efeito em Java.
+8. **A pasta `java-probe` continua, com o nome que tinha:** é onde ficam as listas de arquivos que o formato e o lint próprios escrevem.
+9. **`thresholds.java.min_score` continua aceito na política,** sem efeito. Sai no fecho da leva.
+10. **As regras de Java do motor (`mutation/sites.py`) ficam até a tarefa 9,** para a regra da linha sem teste.
+
+### O que a ferramenta mostrou, rodando
+
+- **Roda no Windows ao lado do Maven, com JUnit 5 e com JUnit 4:** 6,0 s no projeto de prova. Na pasta do projeto só apareceu `.forja-mutation`, que na Forja fica na cópia.
+- **O `java` executa o lançador de um arquivo só e o lançador executa o `mvn.cmd`** sem nada no meio.
+- **Com a sonda fora, os quatro testes `slow` de Maven que falhavam na sessão de administrador passam.**
+
+### Medições
+
+`MutationCheck.evaluate` em segundos, duas rodadas, uma execução de cada vez, máquina parada, com o ProBalance desligado. "Antes" é `1823a32`, numa árvore à parte, com uma pasta própria para o cache da sonda (a da Forja é recusada em sessão de administrador); "antes" e "depois" são da mesma sessão. Medidor: `%LOCALAPPDATA%\forja-fase4\java\tarefa6\medir.py`, os projetos da fase 4 da leva de desempenho. A fase 4 não tinha medido Maven.
+
+| Projeto | Antes | Depois | Veredito |
+| --- | --- | --- | --- |
+| Pequeno (um caso aprovado, um rejeitado) | 23,12 / 22,31 | 18,07 / 19,03 | igual: aprovado, e rejeitado em `Calc.java:11` |
+| Gerado (12 funções novas, 300 testes em 30 arquivos) | 59,51 / 57,63 | 12,79 / 12,96 | rejeitado nos dois; antes 13 sobreviventes e a nota, depois 7 achados |
+
+- Os 7 achados de depois no gerado são os mesmos da tarefa 5, linha a linha e texto a texto: o PIT e a semente são os mesmos, só muda quem o inicia.
+
+### Conclusões
+
+- **Ganho de 4,5 vezes no projeto gerado** (59 s para 13 s) **e de 1,2 vez no pequeno** (23 s para 19 s).
+- **O Maven sai mais barato que o Gradle com o mesmo PIT:** 9 s por julgamento contra 15 s no pequeno. O Maven não tem daemon para subir.
+- **Java está inteiro no método, com as duas ferramentas de build.** Do motor só restam para ele as regras que dizem onde há ponto de mutação.
+- **Das seis linguagens, quatro estão no método:** Go, JavaScript, TypeScript e Java. Faltam C# e Python.
+- **O dono confirmou em 17/11/2026 quem roda os mutantes:** a ferramenta indicada para cada linguagem, com o método do Google em volta, e Go no motor da Forja, como decidido em 16/11. O lançador do Maven só dá a partida no PIT.
+
+### Achados fora da tarefa, não tratados
+
+- **O `PitMaven.java` não entra na mutação da própria Forja:** o `scripts/mutate.py` só lê Python. O que ele faz é coberto pelos testes `slow` com o PIT de verdade.
+- **O nome `java-probe` da pasta de listas ficou sem a sonda que lhe deu o nome.**
+
+### Verificação
+
+No worktree, um comando de cada vez.
+
+- `uv run ruff check .`, `ruff format --check src tests scripts/mutate.py` e `uv run mypy`: limpos, 676 arquivos no mypy.
+- Suíte rápida, `-n 8`: 10690 aprovados e 41 pulados, em 332 s.
+- Testes `slow` de `tests/languages/java`, `-n 4`, com o JDK 21 e o PIT, o `google-java-format` e o PMD da Forja no `PATH`: 31 aprovados, nenhum reprovado, em 78 s. Neles o PIT roda de verdade com Maven e com Gradle nos cinco casos de `test_pit_runs.py` (aprovado com o projeto intacto, rejeitado, comando removido e valor devolvido achados e linha de log não, classe sem mutante, JUnit 4) e nos três de `test_mutation.py`.
+- `tests/checks/test_real_languages.py`, os casos de Java com Maven e com Gradle, `-n 4`, os dois com o PIT da Forja: 8 aprovados e 2 pulados, em 303 s.
+- Mutação da própria Forja, `scripts/mutate.py --max-workers 4`: `languages/java/adapter.py` (53 mutantes), `languages/java/pit.py` (4), `languages/java/gradle.py` (8), `languages/java/own.py` (13) e `mutation/tool.py` (85). Um vivo, o de `_left_to_the_forja`, anterior à fila da mutação e já em "Pendências abertas". A cobertura por teste levou 392 s. Dois sítios de `adapter.py` em linha que nenhum teste roda, em código anterior.
+- Não rodou: a suíte completa com `slow`; os testes `slow` das outras linguagens; `forja instalar` pelo executável; execução com agente real; Linux e macOS.
+- Não provado com o PIT no Maven: projeto de vários módulos; pastas fora do padrão; o `dependency:get` do lançador da JUnit Platform; repositório local do Maven fora de `~/.m2`.
+
+### Material fora do repositório
+
+- Em `%LOCALAPPDATA%\forja-fase4\java\tarefa6`: `prova.py` e `PitMaven.java` (a prova, antes do código), `medir.py`, `rodar.ps1`, `resultados.jsonl`, `erro.log`, `mutate.log`, a pasta `cache` (a sonda do "antes") e a árvore `antes` (o `src` e o `tests` de `1823a32`).
+- Em `%TEMP%`: duas pastas `forja-tarefa6-*` da prova e as `forja-fase4-java-*` e `forja-mutants-*` que as medições e os testes tenham deixado; não conferi.
+
+### Para retomar
+
+- **Onde se trabalha:** no worktree `.claude/worktrees/mutacao-nova-abordagem`. O checkout principal está em `correcoes-p0`, e o `DIARIO.md` de lá só aponta para este.
+- **A tarefa 7 é a próxima:** C#, pelo Stryker.NET. O plano diz que o runtime do .NET 10 entra no manifesto de ferramentas. O relatório do Stryker.NET é o mesmo JSON do StrykerJS, e o leitor dele já existe (`read_mutation_elements_json`). Falta provar no Windows: que roda sem alterar o projeto, como restringir às linhas (`mutate` por trecho) e a tabela de nó árido de C#.
+- **Prova de ferramenta nova pede o modo manual:** o classificador do modo automático recusou executar o PIT recém-baixado na tarefa 5.
+- **O PIT da Forja está instalado** em `%LOCALAPPDATA%\forja\tools\pit\1.30.2`. Os testes `slow` de Java que o usam são pulados sem essa pasta no `PATH`.
+- **Para medir Gradle, conferir antes que não há daemon vivo** (`Get-Process java`).
 - O resto de "Para retomar" da entrada da tarefa 4 continua valendo.
