@@ -102,10 +102,24 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 - A CLI do agente não recebe o ambiente das ferramentas (`JAVA_HOME`, `GOPATH`, `GOROOT`, `DOTNET_ROOT`, `NUGET_PACKAGES`, `MAVEN_HOME` e as demais que os adaptadores pedem para os gates). Sugestão, não implementada: a Forja acrescentar ao ambiente da CLI, para todas as CLIs, as variáveis que os adaptadores das linguagens do repositório declaram.
 - `FORJA_AGENT_PYTHON` só passa pelo Claude Code. A sugestão acima resolve os dois.
 - Projeto dentro de projeto da mesma linguagem roda mais de uma vez, nos gates e na fachada: a `.sln` e cada `.csproj`, os módulos do Maven e a raiz de um monorepo de JavaScript.
+- **C#: os quatro frameworks de teste entram no requisito básico** (xUnit, NUnit, MSTest e TUnit). Decisão do dono em 17/11/2026, na conversa depois da tarefa 7 da fila da mutação; a resposta foi "sim" a uma pergunta de duas opções, e a leitura de que vale a primeira (os quatro) é minha. Nada foi implementado. O que o código mostra hoje:
+  - Servem a qualquer framework que rode sobre o VSTest, em tese: `dotnet test`, a cobertura por `--collect:XPlat Code Coverage` e a leitura do resultado pelo `--logger console` (`languages/csharp/adapter.py`).
+  - São só do xUnit: a parada no primeiro teste que falha (`injection/forja.targets` grava `xunit.runner.json`), o modelo de projeto novo (`languages/csharp/template.py`) e a instrução de teste de propriedades (`FsCheck.Xunit`).
+  - Provado em execução de verdade: só xUnit v2.
+  - Não conferido na documentação de cada um: o TUnit roda só sobre a Microsoft.Testing.Platform e não usa o pacote `Microsoft.NET.Test.Sdk`; o xUnit v3 e o MSTest podem rodar sobre ela. Se for assim, as três peças do VSTest acima não servem ao TUnit, e falta provar se o Stryker.NET 5.1.0 roda um projeto desses.
+- **C#: achar o projeto de teste.** Proposta levada ao dono em 17/11/2026, sem decisão e sem implementação. Conferido no código: `find_projects` cria um projeto por pasta com `.sln` ou `.csproj`, e `owner_of` entrega o arquivo ao mais fundo, então `src/Calc/Calc.cs` fica com o `.csproj` da biblioteca. A proposta: (1) a solução manda, e os `.csproj` que ela lista deixam de ser projetos próprios; (2) sem solução, projeto de teste é o que declara o pacote de um dos quatro frameworks, `Microsoft.NET.Test.Sdk`, `Sdk="MSTest.Sdk"` ou `<IsTestProject>true</IsTestProject>`, e o dono de um arquivo de produção é o projeto de teste que referencia a biblioteca dele por `ProjectReference`; (3) de reserva, `dotnet msbuild X.csproj -getProperty:IsTestProject`, que só responde certo depois do `restore`. É o lado de C# do item "projeto dentro de projeto", acima.
 - O `build` de JavaScript pelo `node --check`, com o limite do JSX em arquivo `.js`.
 - A regra do executor de testes: projeto de JavaScript com outro executor (mocha, `node:test`) continua recusado.
 - `forja criar` não tem modelo de JavaScript.
 - Os sete pontos da entrada de 16/11 sobre o formato e o lint em Java e em TypeScript e JavaScript: o primeiro commit `style:` reescreve o projeto inteiro, as regras padrão de cada linter, a falta da ferramenta como inconclusivo, o `prettier` e o `eslint` globais que não contam, o tamanho do PMD, a fachada e as rodadas com oito workers.
+
+**Para discutir com o dono, depois de fechadas as demandas deste diário** (pedido do dono em 17/11/2026)
+
+Saíram da leitura de dois artigos da Anthropic, a pedido do dono: "Claude Managed Agents" e "Building verification loops in Claude Code with skills". Os artigos foram lidos por agentes de leitura, e o mapa de como a Forja instrui e confere os agentes também; nada disso foi conferido por mim no código. Nenhuma mudança foi feita.
+
+1. **Fechar o laço que a Forja já tem.** Dois defeitos registrados na entrada da tarefa 1 da fila da mutação, sem correção: em `observation` o achado de um gate não chega a ninguém (e a mutação nasce em observação), e a etapa extra do autor de testes recebe a instrução de que todo teste declarado tem de falhar, quando ali ele tem de passar.
+2. **O agente rodar, antes de entregar, o que o gate vai rodar.** A fachada (`forja agente testar|lint|medir`) não tem a cobertura das linhas novas nem a mutação. Hoje o agente só sabe da linha sem teste ou do mutante vivo quando perde uma das três tentativas.
+3. **Um avaliador independente com rubrica, em observação.** Outro agente, sem o contexto de quem escreveu, lê o diff, os critérios e as alegações: alegação que a evidência citada não sustenta, teste que não confere o critério que diz conferir, mudança além do pedido dentro dos arquivos permitidos. Seria o primeiro gate com modelo: custa tokens e não é determinístico.
 
 **Mutações e verificações que não rodaram**
 
@@ -118,14 +132,13 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 - Mutação do que a tarefa 5 da fila da mutação mudou e não rodou: `cli/install.py`, `cli/session.py`, `core/reports/formats.py`, `core/reports/readers.py`, `core/reports/models.py`, `toolchain/manifest.py` e `languages/java/selection.py`.
 - Um mutante vivo em `languages/java/adapter.py`, em `_left_to_the_forja` (`False -> True`, linha 210 depois da tarefa 6), do formato e do lint próprios; o arquivo rodou inteiro nas tarefas 5 e 6.
 - Mutação do formato e do lint próprios (entrada de 16/11): `languages/java/parsers.py`, `checks/layout.py`, `cli/doctor.py`, `cli/install.py` e `cli/session.py`. Os dois `own.py`, `toolchain/install.py` e `languages/typescript/adapter.py` rodaram.
-- Os testes de C# com os testes por linha, numa máquina com o `dotnet-coverage`.
+- Mutação do que a tarefa 7 da fila da mutação mudou e não rodou: `cli/install.py` e `cli/session.py`.
 - O efeito do defeito do Gradle (o projeto recebia uma instância do adaptador que não tinha visto o manifesto) nos gates de uma execução real, e um teste do pipeline que registre os adaptadores com fábrica, como a sessão faz.
 
 **Defeitos e limites conhecidos, sem correção**
 
 - `thresholds.javascript` é aceito, mas os gates que medem pelo adaptador leem `typescript`; num projeto de JavaScript o limite vale em `thresholds.typescript`.
-- Achados da revisão dos adaptadores na fase 4, que só valem com `line_tests` ligado: em C#, id com `\\` não casa no filtro, e o índice dos snapshots não foi provado com mais de um projeto de teste. Os de Java saíram com a sonda, na tarefa 6 da fila da mutação.
-- O `doctor` não lista o `dotnet-coverage`.
+- O `doctor` não lista o `stryker-js`, o `pit` nem o `stryker-net`.
 - Limites do formato e do lint próprios (entrada de 16/11): um PMD 6 no `PATH` é tomado pelo da Forja e o lint fica inconclusivo; o `google-java-format` não formata o projeto inteiro quando a lista de arquivos não cabe na linha de comando e algum caminho tem espaço; o `tool_info` de Java ainda diz `spotless` e `checkstyle, pmd, spotbugs` para o projeto que não os declara.
 - O gate de escopo não procura teste pulado em TypeScript (`it.skip`), Java (`@Disabled`), C# (`Skip =`) e Python (`pytest.mark.skip`).
 - A Forja não passa nos próprios testes em Python 3.13: o teste de painéis (`tests/ui/test_panels_exact.py`).
@@ -134,10 +147,11 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
   - **No Python 3.14, o coverage perde testes por linha** com o núcleo padrão: uma linha executada por dois testes aparece com um só; com `COVERAGE_CORE=ctrace` aparecem os dois. Provado no Linux. Hoje só `scripts/mutate.py` escolhe testes por esse dado, e a Forja roda em 3.12.
   - **O JaCoCo do Gradle não tem versão fixada** pela Forja (veio a 0.8.15); o do Maven é 0.8.13.
   - **Com `--bail`, o Vitest escreve `not ok <arquivo>` para os arquivos que não rodaram.** Como o leitor da Forja trata essa linha não foi conferido.
-  - **Limite da linha de comando do Windows:** cerca de 1050 ids do pytest e 700 do `dotnet test` cabem em 32 767 caracteres. O pytest aceita os ids por arquivo (`@arquivo`, 5000 ids).
+  - **Limite da linha de comando do Windows:** cerca de 1050 ids do pytest cabem em 32 767 caracteres. O pytest aceita os ids por arquivo (`@arquivo`, 5000 ids).
 - Apontado pelas leituras do suporte por linguagem (15/11), não conferido:
   - `LINT_FIX` não é oferecido em Java (`languages/java/adapter.py:223-224`); a normalização do lint é pulada.
   - A semente dos testes de propriedade só é fixada em Python e em Go.
+  - A instrução de teste de propriedades para TypeScript e JavaScript só cita o `@fast-check/vitest` (`orchestrator/properties_brief.py`); um projeto com Jest não tem instrução própria. Lido em 17/11/2026.
   - `doc_drift` só confere comandos de `make` e de `npm`, `yarn`, `pnpm` e `bun` (`checks/doc_drift.py:24`).
   - A auditoria de dependências não lê `go.sum`, `build.gradle` nem `.csproj` (`checks/dependency_audit.py:33-41`).
   - `new_dependency` fica inconclusivo em Go (o registro não dá idade nem uso) e não tem downloads em Maven.
@@ -180,7 +194,6 @@ A lista junta o que estava aberto nas entradas de 11/11 a 15/11/2026. Cada item 
 - Item 14: `EvidenceStore` e `GateDecisionStore` existem em `core` e nada os usa. O merge da tarefa não é validado (`merge` não está entre os tipos de commit). Queda entre o commit e a nota deixa o commit sem nota, e a reconciliação dá a etapa por feita. Com mais de uma tarefa ao mesmo tempo, um agente que escrevesse em `refs/notes/commits` não seria notado. As notas não acompanham o `git push` da branch; o guia diz como publicá-las.
 - Pull request 1: o texto do pedido continua repetido em seis lugares (`GENERIC_PROBE` e os cinco adaptadores), com `.forja-agent` escrito à mão em vez de `AGENT_DIR`. A contagem de linhas do `editToolCall` é aproximada: `streamContent` é contado inteiro como linhas adicionadas, zero removidas.
 - Com 24 processos, teste de tempo deixa de ser estável. Os dois que derrubaram a base na fase 1 da leva de desempenho dependiam de quanto tempo um processo leva para começar. Outros podem aparecer.
-- `dotnet-coverage`: o GitHub dá o repositório que o pacote indica (`microsoft/codecoverage`) como MIT, e por isso ele entrou. O pacote NuGet traz um `License.txt` próprio (Microsoft Software License Terms) e pede aceite de licença.
 - Na fachada do agente, o caminho dado restringe os testes só em Python. Os outros adaptadores recusam filtro por arquivo, e a fachada roda o projeto inteiro.
 - A regra do projeto só de JavaScript não é igual à do TypeScript: com `tsconfig.json` o projeto é achado mesmo sem executor de testes, e então a base é recusada.
 - Não rodou: o lint com o ESLint, o Checkstyle, o PMD e o SpotBugs que o projeto declara, pela fachada do agente (o PMD e o ESLint da Forja rodaram por ela em 16/11, e os dois e o Prettier rodaram num projeto de JavaScript). A escolha dos testes da linha (`line_tests`) deixou de existir em JavaScript e TypeScript nas tarefas 3 e 4 da fila da mutação.
@@ -295,7 +308,7 @@ Com isso, mais duas decisões:
 | 8 | **Python: cosmic-ray.** O paralelismo e o limite de tempo são da Forja: uma sessão por cópia. | o mesmo |
 | 9 | **Fecho:** sai do motor tudo o que não é de Go, conferido no código; a suíte completa com `slow`; a mutação da própria Forja (`scripts/mutate.py`) passa ao cosmic-ray e ao método. | a leva pronta |
 
-**Andamento da fila em 16/11/2026:** tarefas 1 e 2 fechadas, com entrada abaixo. Tarefa 3 escrita e verificada, em `bc76b50`; o dono aceitou a perda dela no projeto pequeno. Tarefa 4 escrita e verificada, em `1115a43`: a entrada dela diz o que foi medido. A medição da tarefa 4 mostrou perda no projeto pequeno e ganho no gerado, como a da tarefa 3, e o dono aceitou a perda em 16/11/2026. Tarefa 5 escrita e verificada, em `4f1597f`: a medição dela mostrou ganho nos dois projetos. Tarefa 6 escrita e verificada, em `4179f94`: ganho nos dois projetos também, e **a tarefa 7 é a próxima.** Tarefas 7 a 9 não começadas.
+**Andamento da fila em 16/11/2026:** tarefas 1 e 2 fechadas, com entrada abaixo. Tarefa 3 escrita e verificada, em `bc76b50`; o dono aceitou a perda dela no projeto pequeno. Tarefa 4 escrita e verificada, em `1115a43`: a entrada dela diz o que foi medido. A medição da tarefa 4 mostrou perda no projeto pequeno e ganho no gerado, como a da tarefa 3, e o dono aceitou a perda em 16/11/2026. Tarefa 5 escrita e verificada, em `4f1597f`: a medição dela mostrou ganho nos dois projetos. Tarefa 6 escrita e verificada, em `4179f94`: ganho nos dois projetos também. Tarefa 7 escrita e verificada em 17/11/2026, em `9caffc1`: a medição dela mostrou perda no projeto pequeno e ganho no gerado, e o dono aceitou a perda em 17/11/2026 (entrada da tarefa 7). Tarefas 8 e 9 não começadas; a 8 é a próxima.
 
 A ordem: a tarefa 1 põe o método e o contrato no núcleo e os prova com Go. Depois vêm as ferramentas, da pilha mais cara para a mais barata pelas medições que há (Jest 356 s, Gradle 101 a 126 s, C# 36 s, Python 9,5 s no projeto gerado da fase 4), com as duas pilhas da mesma ferramenta em seguida.
 
@@ -911,8 +924,141 @@ No worktree, um comando de cada vez.
 ### Para retomar
 
 - **Onde se trabalha:** no worktree `.claude/worktrees/mutacao-nova-abordagem`. O checkout principal está em `correcoes-p0`, e o `DIARIO.md` de lá só aponta para este.
-- **A tarefa 7 é a próxima:** C#, pelo Stryker.NET. O plano diz que o runtime do .NET 10 entra no manifesto de ferramentas. O relatório do Stryker.NET é o mesmo JSON do StrykerJS, e o leitor dele já existe (`read_mutation_elements_json`). Falta provar no Windows: que roda sem alterar o projeto, como restringir às linhas (`mutate` por trecho) e a tabela de nó árido de C#.
-- **Prova de ferramenta nova pede o modo manual:** o classificador do modo automático recusou executar o PIT recém-baixado na tarefa 5.
+- A tarefa 7 foi feita em 17/11/2026: a entrada seguinte.
 - **O PIT da Forja está instalado** em `%LOCALAPPDATA%\forja\tools\pit\1.30.2`. Os testes `slow` de Java que o usam são pulados sem essa pasta no `PATH`.
 - **Para medir Gradle, conferir antes que não há daemon vivo** (`Get-Process java`).
 - O resto de "Para retomar" da entrada da tarefa 4 continua valendo.
+
+## 17/11/2026 — tarefa 7 da fila da mutação: C# pelo Stryker.NET
+
+Sessão nova, aberta no checkout principal e levada ao worktree `.claude/worktrees/mutacao-nova-abordagem` a pedido do dono, a partir de `43ab21e`. **Sem commit: o dono não pediu.** As mudanças estão na árvore do worktree. Só projeto C# mudou de comportamento. O contrato não mudou.
+
+O que mudou está no código e no guia: `docs/guia/gates/mutacao.md`, seção "C#: o Stryker.NET", e `docs/guia/instalacao.md`. Esta entrada guarda o que eles não dizem.
+
+Orçamento declarado: 4 h, 8 núcleos na suíte rápida e 4 no `scripts/mutate.py`, cerca de 2 milhões de tokens. O tempo ficou dentro; os tokens não foram medidos.
+
+### Ponto para o dono: a medição mostrou perda no projeto pequeno
+
+**Perda no projeto pequeno** (32 s contra 20 s, 6 s por julgamento) **e ganho no projeto gerado** (21,7 s contra 26,2 s). É o desenho das tarefas 3 e 4. O plano diz que medição com perda para a fila e volta ao dono, e as decisões de 16/11 mantiveram a regra. A fila ficou parada até a decisão do dono.
+
+**Decisão do dono, em 17/11/2026: aceitar a perda.** A tarefa 8 (Python, cosmic-ray) pode começar. A regra do plano não mudou: a medição de cada tarefa seguinte que mostrar perda para a fila e volta ao dono.
+
+A perda é o custo fixo de partida do Stryker.NET: ele analisa os projetos, compila a solução e roda os testes uma vez antes do primeiro mutante. Não achei configuração que o baixe (abaixo, em "O que a ferramenta mostrou").
+
+### Outros pontos para o dono
+
+1. **Com um `dotnet` do usuário sem o runtime do .NET 10, o Stryker.NET não inicia,** e o gate de mutação fica inconclusivo em C#. A Forja não instala o SDK dela quando já há um `dotnet` no `PATH`. O plano dizia "o runtime do .NET 10 entra no manifesto de ferramentas": ele já estava lá, dentro do `dotnet-sdk` 10.0.403, desde 02/11. Não acrescentei um runtime à parte, nem conferência no `doctor`. Está dito no guia de instalação. Não provei o caso: esta máquina tem o runtime 10.0.15.
+2. **O `dotnet-coverage` saiu do manifesto de ferramentas.** Só servia aos testes de cada linha, que o motor pedia. Quem já o instalou fica com a pasta em `tools`, sem uso.
+3. **O `timeout-ratio` do Stryker.NET ficou em 10,** como o `timeoutFactor` do StrykerJS (o padrão dele é 1,5). No PIT ficou o padrão da ferramenta. A regra não é a mesma nas três.
+
+### Decisões tomadas dentro da tarefa, para o dono vetar
+
+Como o Stryker.NET entra:
+
+1. **O Stryker.NET que roda é só o que a Forja instala:** a versão 5.1.0, o pacote `dotnet-stryker` do NuGet, que o `dotnet` executa (`Stryker.CLI.dll`). Um `dotnet-stryker` do usuário não é procurado. Sem o da Forja, o gate fica inconclusivo.
+2. **Tamanho e SHA-512 conferidos com o catálogo do NuGet,** e a licença no GitHub (`stryker-mutator/stryker-net`, Apache-2.0).
+3. **Um comando no `PATH` não vale por um pacote de ferramenta do .NET** (`cli/install.py`): o adaptador só acha o assembly. É a regra que já valia para os pacotes npm e para os jars.
+4. **A configuração é um arquivo da Forja** (`languages/csharp/stryker_forja.json`), dado por `--config-file`. As linhas vão por `--mutate`, na linha de comando: um padrão por arquivo, com as faixas de caracteres.
+5. **A faixa de uma linha vai do primeiro caractere dela ao fim dela,** contada como o compilador conta: em unidades de UTF-16 e sem a marca de codificação do começo do arquivo. Um arquivo que não é UTF-8 deixa o gate inconclusivo.
+6. **O padrão começa por `**/`,** porque o Stryker.NET o casa contra o caminho completo do arquivo. Outro arquivo da solução com o mesmo final de caminho ganharia mutantes nas mesmas faixas; custa tempo, e a Forja só lê os do arquivo e das linhas da tentativa.
+7. **Com solução na raiz, ela é dada por `--solution`. Com um projeto só, o Stryker.NET roda a partir dele,** e ele tem de ser o projeto de testes.
+8. **O que a compilação do Stryker.NET grava vai para a pasta temporária da execução,** e some com ela. Os outros comandos do adaptador continuam gravando em `%LOCALAPPDATA%\forja\dotnet`.
+9. **`break-on-initial-test-failure` ligado.** Sem ele o Stryker.NET segue adiante quando menos da metade dos testes falha sem mutante.
+10. **`PROCESSOR_ARCHITECTURE` passou a entrar no ambiente de todo comando do adaptador de C#.** Sem ela o `dotnet --info` quebra, e é ali que o Stryker.NET lê onde está o SDK.
+11. **Sem linhas, a mutação não é planejada,** como no PIT. O adaptador não dá a versão da ferramenta de mutação: no Stryker.NET `--version` é a versão do projeto para o painel dele.
+
+O que roda e o que conta:
+
+12. **As mutações por família,** na tabela do guia. Três leituras: `Bitwise` conta com AOR, como o `MATH` do PIT; `Conditional` (a condição de `x ? a : b`) conta com ROR, como o `ConditionalExpression` do StrykerJS; `NullCoalescing` e `??=` contam com LCR, como o `??` no StrykerJS.
+13. **A condição negada (`Negate expression`) e `!a` por `a` contam com UOI.** É o grupo em que o próprio Stryker.NET as põe (`Boolean`).
+14. **Desligados:** `String`, `StringMethod`, `Regex`, `Linq`, `Math`, `Initializer`, `CollectionExpression` e `Checked`. O nível de mutação ficou o padrão (`Standard`).
+15. **O mutante que nenhum teste executa (`NoCoverage`) conta como vivo,** como nas outras ferramentas. `CompileError` e `Ignored` ficam fora.
+16. **O relatório dá o nome da mudança, não o do mutador** (`Arithmetic mutation`, `AddAssignmentExpression to SubtractAssignmentExpression mutation`). A tabela de `forja.mutation.tool` foi tirada do código-fonte do Stryker.NET 5.1.0, mutador por mutador.
+
+A tabela de nó árido de C# (o artigo não traz regras para C#):
+
+17. **Log pelo nome,** como nas outras: variável ou campo `log` ou `logger`, em qualquer caixa, com ou sem `_`, e o nome do método começando por `Log`, `Trace`, `Debug`, `Info`, `Warn`, `Error`, `Fatal` ou `Verbose` (ILogger, Serilog, NLog, log4net). Vale com `?.` e com `!.`.
+18. **`Console.Write*` é o `print` de Python.** `Debug` e `Trace`, de `System.Diagnostics`, são áridos em qualquer chamada: `Debug.Assert` é o `assert` de C#.
+19. **Tempo: `Thread.Sleep` e `Task.Delay`.** `TimeSpan` e prazos de bibliotecas não entraram, como em Java.
+20. **Reserva de memória: os argumentos de `new` de oito classes de coleção e de texto** (lista no guia).
+21. **Exceção: o texto é árido, o `throw` não.** O Stryker.NET remove o `throw`, e isso é achado.
+22. **Métodos de `Object`: `Equals`, `GetHashCode` e `ToString`.**
+23. **O equivalente do módulo do Guice: o corpo de `Load` numa classe que estende `Module` (Autofac) ou `NinjectModule` (Ninject).** O registro de serviços do .NET (`ConfigureServices`) não entrou: não é uma classe de módulo, é um método com qualquer nome.
+24. **Consulta a cache, nas duas formas de C#:** `TryGetValue` com `out` e `ContainsKey` com o índice.
+25. **O corpo de um método, construtor, acessor, função local ou função anônima não é esvaziado,** como em Go e em JavaScript.
+26. **Não há regra para o valor padrão de parâmetro:** o Stryker.NET não faz mutante em valor que tem de ser constante. Provado com `const`, `enum` e valor padrão.
+
+O que saiu:
+
+27. **O filtro por teste, a ordem dos testes e os testes de cada linha saíram do adaptador de C#,** com `ForjaOrder.cs`, `ForjaSnap.cs`, `runner-serial.json`, `runner-serial-stop.json`, `find_dotnet_coverage` e as capacidades `TEST_FILTER_BY_TEST` e `TEST_LINES`. Só o motor os pedia. A chave `line_tests` não tem mais efeito em C#.
+28. **A parada no primeiro teste que falha ficou** (`runner-stop.json`): a fachada do agente a pede.
+29. **As regras de C# do motor (`mutation/sites.py`) ficam até a tarefa 9,** para a regra da linha sem teste. `thresholds.csharp.min_score` continua aceito, sem efeito.
+30. **O projeto de C# de `tests/checks/test_real_languages.py` recebe o Stryker.NET da Forja.**
+
+### O que a ferramenta mostrou, rodando
+
+- **Roda no Windows, de fora do projeto:** 11 a 14 s no projeto de prova. No projeto só apareceram `bin` e `obj`; com o ambiente da Forja, nem isso. Nenhum arquivo do projeto mudou.
+- **As fases, no projeto de prova:** análise dos projetos 2 a 4 s, compilação 5 a 6 s, testes sem mutante 2 s, um mutante 2 s. Com 1 e com 5 sessões de teste o total foi 14,0 s e 11,4 s, e a diferença estava na análise (a primeira rodada vinha depois de desligar os servidores de build). As duas saíram de um comando só, contra a regra de um passo por comando. Não é medição.
+- **O `mutate` com caminho a partir da raiz da solução não casa com nada:** todos os mutantes saem como `Ignored`, o código de saída é 0 e o relatório é escrito. O caminho é casado contra o completo ou contra o relativo ao projeto mutado.
+- **No relatório o nome do arquivo é o caminho completo,** e o leitor que já existia o resolve.
+- **Um bloco só é esvaziado quando não há outro mutante dentro dele** (`Removed by block already covered filter`).
+- **Com mais da metade dos testes falhando sem mutante, sai com código 1 e não escreve relatório.** O mesmo quando o projeto não compila.
+- **Deixa vivos um nó do MSBuild e o servidor do compilador** (`dotnet.exe` com `MSBuild.dll /nodeReuse:true` e com `VBCSCompiler.dll`), como todo `dotnet build`. Saem sozinhos depois de um tempo parados; `dotnet build-server shutdown` os encerra.
+- **A troca da condição de `x ? a : b` vem com parênteses e espaços da ferramenta:** `(true?a + b :a - Step)`. O achado mostra o texto como ele vem.
+
+### Medições
+
+`MutationCheck.evaluate` em segundos, duas rodadas, uma execução de cada vez, máquina parada, com o ProBalance desligado e os servidores de build do `dotnet` desligados antes de cada execução (`dotnet build-server shutdown`). "Antes" é `43ab21e`, numa árvore à parte; "antes" e "depois" são da mesma sessão. Medidor: `%LOCALAPPDATA%\forja-fase4\csharp\tarefa7\medir.py`, os projetos da fase 4 da leva de desempenho.
+
+| Projeto | Antes | Depois | Veredito |
+| --- | --- | --- | --- |
+| Pequeno (um caso aprovado, um rejeitado) | 21,38 / 18,97 | 32,89 / 31,47 | igual: aprovado, e rejeitado em `Calc.cs:12` |
+| Gerado (12 funções novas, 300 testes em 30 arquivos) | 26,77 / 25,54 | 21,94 / 21,42 | rejeitado nos dois; antes 13 sobreviventes e a nota, depois 7 achados |
+
+- No gerado, os 7 achados de depois são as linhas 7 e 9 de `Funcs.cs` (a função `F0`, em que somar ou subtrair zero dá o mesmo: mutantes equivalentes), 34 e 38 (`F3`), 70 e 72 (`F7`) e 106 (`F11`). Antes, os 13 sobreviventes estavam nessas linhas e em mais cinco: 11, 36, 74, 108 e 110; a linha 7 tinha dois.
+- O "antes" da fase 4, de 15/11, era 25,2 / 24,3 no pequeno e 36,0 / 38,2 no gerado, com o ProBalance ligado e sem desligar os servidores de build.
+
+### Conclusões
+
+- **Perda de 12 s no projeto pequeno,** 6 s por julgamento (de 10 s para 16 s). **Ganho de 1,2 vez no gerado** (26,2 s para 21,7 s). É o menor ganho da fila: o "antes" de C# já era a segunda pilha mais barata.
+- **A perda no pequeno é o custo fixo do Stryker.NET:** análise, compilação e os testes sem mutante levaram de 9 a 11 s no projeto de prova, antes do primeiro mutante. Quanto do tempo do gerado é custo fixo não foi medido.
+- **Sete por arquivo esconde linha fraca, como nas outras pilhas.** No gerado, das 9 linhas das três funções só chamadas aparecem 5.
+- **A remoção de comando do Stryker.NET é a mais larga das ferramentas da fila:** tira chamada, `x++`, `throw`, `break`, `continue` e `yield`. Só não tira atribuição, declaração e `return` com valor.
+- **Das seis linguagens, cinco estão no método:** Go, JavaScript, TypeScript, Java e C#. Falta Python.
+
+### Achados fora da tarefa, não tratados
+
+- **`%LOCALAPPDATA%\forja\dotnet` tinha 960 pastas e 3,1 GB:** uma pasta de `obj` e `bin` por cópia de trabalho e por cópia de mutante, que nada apaga. O Stryker.NET não acrescenta a ela (decisão 8); a cobertura, o build e os testes continuam acrescentando.
+- **`forja doctor` não lista o `stryker-net`,** como não lista o `stryker-js` nem o `pit`.
+- **Não conferido: numa solução com a biblioteca e os testes em pastas próprias, o dono de `src/Calc/Calc.cs` para os gates é o projeto mais fundo,** o `.csproj` da biblioteca (`core/adapters/projects.py`, `owner_of`), e não a solução da raiz. Ali não há teste, e a cobertura, que roda antes da mutação, não teria relatório. É o item "projeto dentro de projeto" de "Pendências abertas", visto pelo lado da mutação. Os testes desta tarefa dão ao gate o adaptador da raiz.
+
+### Verificação
+
+No worktree, um comando de cada vez, com as exceções ditas acima.
+
+- `uv run ruff check .`, `ruff format --check src tests scripts/mutate.py` e `uv run mypy`: limpos, 677 arquivos no mypy.
+- Suíte rápida, `-n 8`, no código final: 10843 aprovados e 41 pulados, em 273 s.
+- Testes `slow` de `tests/languages/csharp`, `-n 4`, com o Stryker.NET da Forja no `PATH`, no código final: 12 aprovados, em 46 s. Neles o Stryker.NET roda de verdade em cinco casos: aprovado com o projeto deixado como estava, rejeitado com `a - b -> a + b`, comando removido achado e linha do console não, arquivo cujo único mutante é o corpo de um método esvaziado, e o projeto do modelo `my-tool`.
+- `tests/checks/test_real_languages.py`, os casos de C#, `-n 4`: 4 aprovados, em 195 s. Rodou antes das correções que a mutação pediu em `mutation/arid.py`; não repeti.
+- O `stryker-net` foi instalado pelo instalador desta branch em `%LOCALAPPDATA%\forja\tools`, com o download de verdade: 228 arquivos, 90 MB, 1,7 s.
+- Mutação da própria Forja, `scripts/mutate.py --max-workers 4`, com limite de tempo forçado, em três rodadas. A cobertura por teste levou 426 s, 411 s e 401 s.
+  - Primeira rodada, em `languages/csharp/adapter.py` (26 mutantes), `languages/csharp/stryker.py` (16), `mutation/tool.py` (90) e `mutation/arid.py` (260): 7 vivos, todos nas regras de C# de `arid.py`. Em três a condição era redundante e saiu; para os outros quatro faltava o caso de teste, e ele foi escrito. Os outros três arquivos não tiveram vivo.
+  - Segunda, em `arid.py` (253 mutantes): todos mortos. Um sítio em linha que nenhum teste rodava, o corpo do `finally` de C#; escrevi os dois casos de teste dele.
+  - Terceira, em `arid.py`: todos mortos, e nenhum sítio em linha sem teste.
+- Não rodou: a suíte completa com `slow`; os testes `slow` das outras linguagens; a mutação de `cli/install.py` e de `cli/session.py`; `forja instalar` pelo executável; execução com agente real; Linux e macOS.
+- Não provado com o Stryker.NET: solução com mais de um projeto de teste ou mais de um projeto mutado; solução `.slnx`; NUnit e MSTest (só xUnit); projeto de .NET Framework; um `dotnet` sem o runtime do .NET 10; arquivo com fim de linha do Windows ou com marca de codificação numa execução de verdade (só nos testes do plano).
+
+### Material fora do repositório
+
+- Em `%LOCALAPPDATA%\forja-fase4\csharp\tarefa7`: `prova.py` e `forja-stryker.json` (a prova, antes do código), `arvore.py`, `arvore2.py` e `arvore.txt` (a gramática de C#), `instalar.py`, `medir.py`, `rodar.ps1`, `mutar.ps1`, `resultados.jsonl`, `erro.log`, `mutate.log`, a árvore `antes` (o `src` e o `tests` de `43ab21e`) e as pastas `docs` e `fontes` (a documentação e os fontes do Stryker.NET 5.1.0 lidos), `pacote` e `stryker` (o pacote baixado e extraído).
+- Em `%TEMP%`: cerca de quinze pastas `forja-tarefa7-*` das provas, e as `forja-fase4-cs-*` e `forja-mutants-*` que as medições e os testes tenham deixado; não conferi.
+
+### Para retomar
+
+- **Onde se trabalha:** no worktree `.claude/worktrees/mutacao-nova-abordagem`. O checkout principal está em `correcoes-p0`, e o `DIARIO.md` de lá só aponta para este.
+- **A tarefa 7 está em `9caffc1`,** commitada a pedido do dono em 17/11/2026.
+- **A tarefa 8 da fila da mutação é a próxima:** Python, pelo cosmic-ray. O dono aceitou a perda da tarefa 7 no projeto pequeno. Uma sessão nova serve, com o plano, esta entrada e o guia. O contrato continua congelado.
+- **O Stryker.NET da Forja está instalado** em `%LOCALAPPDATA%\forja\tools\stryker-net\5.1.0`. Os testes `slow` de C# que o usam são pulados sem `tools\stryker-net\5.1.0\tools\net10.0\any` no `PATH`.
+- **Para medir C#, desligar antes os servidores de build** (`dotnet build-server shutdown`): com eles vivos a primeira compilação sai mais rápida.
+- **Nesta sessão nada foi recusado pelo classificador de permissões:** o Stryker.NET recém-baixado rodou no modo em que a sessão estava.
+- O resto de "Para retomar" das entradas das tarefas 4 e 6 continua valendo.
