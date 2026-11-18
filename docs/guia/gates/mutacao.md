@@ -1,11 +1,12 @@
 # Gates 7 e 8: mutação e métricas
 
-Esta página descreve os dois gates que medem a qualidade do código que a tentativa escreveu: o gate 7 (`mutation`) e o gate 8 (`complexity`, `crap`, `pass_through`, `module_depth` e `duplication`). Para o índice dos gates, veja `README.md`. Para o formato do `forja.toml`, veja `..\forja-toml.md`. Na barra de gates da tela, o gate 7 aparece como `mutacao` e o gate 8 como `metricas` (veja `..\ambiente.md`).
+Esta página descreve os dois gates que medem a qualidade do código que a tentativa escreveu: o gate 7 (`coverage` e `mutation`) e o gate 8 (`complexity`, `crap`, `pass_through`, `module_depth` e `duplication`). Para o índice dos gates, veja `README.md`. Para o formato do `forja.toml`, veja `..\forja-toml.md`. Na barra de gates da tela, o gate 7 aparece como `mutacao` e o gate 8 como `metricas` (veja `..\ambiente.md`).
 
 ## Resumo
 
 | `<id>` | Gate | `mode` padrão | `on_inconclusive` padrão | O que mede | Chaves |
 | --- | --- | --- | --- | --- | --- |
+| `coverage` | 7 | `blocking` | `premise` | algum teste executa cada linha que a tentativa acrescentou | nenhuma |
 | `mutation` | 7 | `observation` | `premise` | os testes percebem mudanças no código que a tentativa escreveu ou tocou | `limits.workers`, `limits.line_tests` |
 | `complexity` | 8 | `blocking` | `premise` | nenhuma função nova ou piorada passa do limite de complexidade | `thresholds.max_ccn` |
 | `crap` | 8 | `observation` | `premise` | função complexa e pouco coberta pelos testes | `thresholds.max_crap` |
@@ -13,7 +14,7 @@ Esta página descreve os dois gates que medem a qualidade do código que a tenta
 | `module_depth` | 8 | `observation` | `premise` | módulo raso: mostra tanto quanto esconde | `thresholds.max_interface_ratio`, `thresholds.min_statements` |
 | `duplication` | 8 | `observation` | `premise` | código duplicado novo | `limits.min_tokens`, `limits.min_lines` (veja `duplicacao.md`) |
 
-`complexity` é a única verificação desses gates que bloqueia por padrão. As demais medem e reportam. Um gate falha se qualquer verificação dele falha.
+`coverage` e `complexity` são as verificações desses gates que bloqueiam por padrão. As demais medem e reportam. Um gate falha se qualquer verificação dele falha.
 
 ### Como o modo decide o que acontece
 
@@ -27,7 +28,67 @@ Promover uma verificação de `observation` a `blocking` exige a decisão regist
 
 ### O que é "código da tentativa"
 
-Todas as verificações olham só arquivos de produção. Arquivos de teste, fixtures e arquivos de configuração das ferramentas ficam de fora. Quem decide o que é produção é o adaptador de cada linguagem (por exemplo, em Python, `test_*.py`, `*_test.py`, `conftest.py` e pastas de teste são testes). Em repositório com mais de um projeto (várias linguagens ou várias pastas com manifesto), `mutation`, `complexity` e `crap` rodam uma vez por projeto, com os limites da linguagem dele, e o resultado é o conjunto delas.
+Todas as verificações olham só arquivos de produção. Arquivos de teste, fixtures e arquivos de configuração das ferramentas ficam de fora. Quem decide o que é produção é o adaptador de cada linguagem (por exemplo, em Python, `test_*.py`, `*_test.py`, `conftest.py` e pastas de teste são testes). Em repositório com mais de um projeto (várias linguagens ou várias pastas com manifesto), `coverage`, `mutation`, `complexity` e `crap` rodam uma vez por projeto, com os limites da linguagem dele, e o resultado é o conjunto delas.
+
+## `coverage` (gate 7)
+
+### O que mede
+
+Se algum teste executa cada linha de código que a tentativa acrescentou ou modificou. É a parte do método do Google que vem antes dos mutantes: só ganha mutante a linha que tem teste, e a linha sem teste é assunto da cobertura, não da mutação.
+
+A regra é linha a linha. Não há percentual de cobertura, nem do projeto nem da mudança: uma linha executável acrescentada que nenhum teste executa basta para reprovar. Vale também para linha de código árido (um log, por exemplo).
+
+Quem diz que a linha é executável e que nenhum teste a executou é o relatório da ferramenta de cobertura da linguagem, o mesmo que `mutation` e `crap` usam. Linha em branco, comentário e assinatura não são executáveis e não contam.
+
+### Quando roda
+
+Em toda tentativa que acrescentou linhas em arquivo de produção de Python, Go, Java, C#, JavaScript ou TypeScript, antes de `mutation`. Sem linha acrescentada, o resultado é aprovado e a cobertura não é medida. A cobertura é medida uma vez por tentativa, e a mesma medição serve a `coverage`, a `mutation` e a `crap`.
+
+### Ao falhar
+
+Um achado por linha, com o arquivo e o número da linha:
+
+```text
+no test runs this new line; a test for it is needed
+```
+
+Em bloqueio, que é o padrão, a tentativa do agente de código volta ao autor de testes, que escreve os testes que faltam numa etapa extra (veja `e2e-e-dados-de-teste.md`), e `mutation` não chega a rodar nessa tentativa. A regra não é cobrada uma vez só, como o mutante vivo: reprova toda vez.
+
+Em observação, o achado só aparece no relatório, e `mutation` roda sem as linhas que a cobertura acusou: nenhum mutante é feito em linha sem teste.
+
+### O arquivo que o relatório não traz
+
+O relatório de cobertura pode deixar um arquivo de fora quando nenhum teste o carrega: é o caso do módulo novo de Python numa pasta sem `__init__.py`, do script que o projeto tira da cobertura e do arquivo de Go que uma restrição de build tira da compilação. De um arquivo assim o relatório não diz quais linhas têm código, e `coverage` não o julga. Quem trava a linha nova desse arquivo ainda é `mutation` (veja "Linha sem teste em arquivo que a cobertura não viu"). O JaCoCo e o coverlet trazem todas as classes compiladas, então em Java e em C# o caso quase não aparece.
+
+Em Python o relatório traz o módulo que nenhum teste importa, com todas as linhas de código como não executadas, e `coverage` reprova cada uma delas, inclusive a linha do `def` e a do `import`. A Forja diz ao `coverage.py` de onde os módulos do projeto são importados: a pasta do projeto e o que o `PYTHONPATH` aponta dentro dela (a pasta `src`, quando existe). Essas pastas são somadas ao `source` que o projeto declara na configuração do `coverage.py`, que continua valendo, como o `omit`. O `coverage.py` só procura o arquivo que pode ser importado: o que está no topo de uma dessas pastas ou numa pasta com `__init__.py`. O arquivo novo que nenhum teste carrega e que está numa pasta sem `__init__.py` continua fora do relatório.
+
+Em JavaScript e em TypeScript com Vitest o relatório traz o arquivo que nenhum teste importa, com o código dele como não executado, e `coverage` reprova cada linha. A Forja pede ao Vitest todos os scripts do projeto (`--coverage.include`, com as extensões `ts`, `tsx`, `mts`, `cts`, `js`, `jsx`, `mjs` e `cjs`). Na medição da Forja esse pedido toma o lugar do `coverage.include` do `vitest.config`; o `coverage.exclude` do projeto continua valendo, e um arquivo que ele exclui fica fora do relatório.
+
+Com o Jest é igual: a Forja pede todos os scripts do projeto (`--collectCoverageFrom`, com as mesmas extensões), menos os arquivos de configuração das ferramentas (`*.config.*`), que não são código de produção. O pedido toma o lugar do `collectCoverageFrom` do `jest.config`. O `coveragePathIgnorePatterns` do projeto continua valendo, e um arquivo que ele tira fica fora do relatório, como o que está fora das pastas de `roots`. No arquivo que nenhum teste importa, o Jest conta como código também a linha do `export`, e o Vitest só os comandos de dentro das funções: com o Jest há um achado a mais por função exportada.
+
+Em Go o relatório já traz o arquivo que nenhum teste executa, com os comandos dele como não executados, e `coverage` reprova cada linha. A Forja mede a cobertura sobre todos os pacotes do módulo (`go test -coverpkg=./... -coverprofile`), e o `go test` compila o pacote inteiro: entram o arquivo novo de um pacote que tem testes, o pacote sem arquivo de teste, o `main` e o módulo sem teste nenhum. O perfil conta a chave que fecha a função no mesmo bloco do corpo, então uma função sem teste dá um achado na linha do corpo e outro na da chave; a linha do `func` não reprova. Fica fora do relatório o arquivo que o `go test` não compila nesta máquina: o que tem o sistema ou a arquitetura no nome (`_linux.go`, `_arm64.go`) e o que uma linha `//go:build` tira. O arquivo só de declarações (`const`, `var`, `type`) também não aparece, porque não tem comando.
+
+### Quando fica inconclusivo
+
+| Situação | Resultado |
+| --- | --- |
+| a ferramenta de cobertura não executa, termina com erro ou não escreve o relatório | inconclusivo, com `coverage: ...` |
+| a linguagem não tem cobertura disponível | não aplicável |
+
+O padrão de `on_inconclusive` é `premise`: a tarefa segue e a lacuna é declarada. Quando a cobertura não pôde ser medida, `mutation` e `crap` recebem a mesma resposta, sem medir de novo.
+
+### Chaves
+
+| Chave | Tipo | Padrão | Efeito |
+| --- | --- | --- | --- |
+| `mode` | `blocking` ou `observation` | `blocking` | `observation` só reporta. Como `coverage` já bloqueia por padrão, voltar a observação não precisa de `promotion` |
+| `on_inconclusive` | `block` ou `premise` | `premise` | o que fazer quando a cobertura não pôde ser medida |
+
+```toml
+# Só reporta a linha sem teste, sem reprovar a tentativa.
+[checks.coverage]
+mode = "observation"
+```
 
 ## `mutation` (gate 7)
 
@@ -72,8 +133,8 @@ Regras gerais:
 
 A verificação só age se a tentativa acrescentou linhas em arquivo de produção de Python, Go, Java, C#, JavaScript ou TypeScript. JavaScript e TypeScript são tratados como uma família só. Sem linha acrescentada, o resultado é aprovado. O fluxo:
 
-1. A Forja roda a cobertura de testes da linguagem, para saber quais linhas algum teste executa.
-2. Se alguma linha acrescentada não tem cobertura, o gate reprova nesse ponto, sem rodar mutantes (veja "Linha sem teste").
+1. A Forja usa a cobertura de testes da linguagem, a mesma que `coverage` mediu, para saber quais linhas algum teste executa.
+2. A linha acrescentada que o relatório de cobertura diz que nenhum teste executou fica de fora: não ganha mutante e não é achado desta verificação, é de `coverage`. Para o arquivo que o relatório não traz, veja "Linha sem teste em arquivo que a cobertura não viu".
 3. Os mutantes das linhas da tentativa rodam em cópia descartável, pela ferramenta da linguagem ou, em Go, pela Forja. O repositório e a cópia de trabalho da tentativa nunca são alterados.
 
 O resto desta seção vale para Go, onde a Forja roda os mutantes. Como cada ferramenta roda está na seção dela.
@@ -193,7 +254,7 @@ O que não é árido:
 
 As regras são por nome, sem resolver tipos nem importações: uma variável chamada `logger` que não seja um registrador perde os mutantes das chamadas `Info`, `Error` e semelhantes.
 
-**O veredito.** A linha acrescentada que nenhum teste executa continua reprovando, árida ou não (veja "Linha sem teste"). Depois disso, cada mutante vivo é um achado `change not noticed (survived): <alteração>`, com arquivo e linha. A alteração é `<original> -> <mutante>` para a troca de um operador, `delete <comando>` para um comando removido (de um comando de várias linhas aparece a primeira, com `...`) e `empty the block` para um bloco esvaziado. Não há nota: um mutante vivo basta.
+**O veredito.** A linha acrescentada que nenhum teste executa não ganha mutante: é de `coverage`. Cada mutante vivo é um achado `change not noticed (survived): <alteração>`, com arquivo e linha. A alteração é `<original> -> <mutante>` para a troca de um operador, `delete <comando>` para um comando removido (de um comando de várias linhas aparece a primeira, com `...`) e `empty the block` para um bloco esvaziado. Não há nota: um mutante vivo basta.
 
 | Modo | O que acontece com um mutante vivo |
 | --- | --- |
@@ -219,7 +280,7 @@ O método e o veredito são os de Go: só as linhas da tentativa, nenhum achado 
 
 **Como roda.**
 
-1. A Forja mede a cobertura e aplica a regra da linha sem teste, como nas outras linguagens.
+1. A Forja usa a cobertura da tentativa e deixa de fora as linhas sem teste, que são de `coverage`, como nas outras linguagens.
 2. A Forja faz uma cópia da cópia de trabalho da tentativa numa pasta temporária, com os pacotes instalados ligados nela, e roda o StrykerJS dentro dessa cópia. A configuração é a da Forja (`stryker_forja.config.mjs`, que fica dentro da Forja), e as linhas da tentativa vão como faixas `arquivo:primeira-última`, uma por sequência de linhas seguidas.
 3. O StrykerJS roda os testes uma vez sem mutante, anotando que testes executam cada mutante, e depois roda cada mutante só com os testes dele. Todos os mutantes entram no código de uma vez e um é ligado por execução, sem compilar de novo.
 4. A Forja lê o relatório do StrykerJS e apaga a cópia.
@@ -228,7 +289,7 @@ O StrykerJS altera os arquivos da cópia e os restaura ao fim. A cópia de traba
 
 **Quais mutantes rodam e quais aparecem.** O StrykerJS faz todo mutante que cabe inteiro numa faixa de linhas da tentativa, e pode fazer vários na mesma linha. A Forja não escolhe o que roda; escolhe o que mostra. Dos mutantes vivos, tirados os de código árido, aparecem um por linha e sete por arquivo, pelo mesmo sorteio de Go.
 
-Conta como vivo o mutante com que todos os testes passaram (`survived`) e o mutante que nenhum teste executa (`uncovered`). Num arquivo que o relatório de cobertura conhece, o segundo caso só acontece em linha que algum teste executa, porque a linha sem teste já reprovou antes: é, por exemplo, o lado direito de um `a || b` que nunca chega a ser avaliado. Num arquivo que o relatório não traz, o mutante que nenhum teste matou é linha sem teste, e não mutante vivo (veja "Linha sem teste"). Num arquivo que nenhum teste importa, o StrykerJS diz `survived` do mutante, e não `uncovered`: os dois contam.
+Conta como vivo o mutante com que todos os testes passaram (`survived`) e o mutante que nenhum teste executa (`uncovered`). Num arquivo que o relatório de cobertura conhece, o segundo caso só acontece em linha que algum teste executa, porque a linha sem teste fica de fora dos mutantes (é de `coverage`): é, por exemplo, o lado direito de um `a || b` que nunca chega a ser avaliado. Num arquivo que o relatório não traz, o mutante que nenhum teste matou é linha sem teste, e não mutante vivo (veja "Linha sem teste em arquivo que a cobertura não viu"). Num arquivo que nenhum teste importa, o StrykerJS diz `survived` do mutante, e não `uncovered`: os dois contam.
 
 As famílias são as cinco do Google. O que o StrykerJS tem além delas fica desligado.
 
@@ -294,7 +355,7 @@ O método e o veredito são os de Go: só as linhas da tentativa, nenhum achado 
 
 **Como roda.**
 
-1. A Forja mede a cobertura e aplica a regra da linha sem teste, como nas outras linguagens.
+1. A Forja usa a cobertura da tentativa e deixa de fora as linhas sem teste, que são de `coverage`, como nas outras linguagens.
 2. A Forja faz uma cópia da cópia de trabalho da tentativa numa pasta temporária e inicia o PIT nela, a partir do build do projeto, que é quem sabe compilar e qual é o classpath dos testes.
    - Com Gradle: roda o Gradle do projeto com um script de inicialização dela (`-I`). O script acrescenta ao build a tarefa `forjaMutation`, que compila o projeto e os testes e inicia o PIT.
    - Com Maven: roda um lançador dela (`PitMaven.java`, um arquivo que o `java` executa direto). O lançador manda o Maven compilar (`test-compile`) e escrever o classpath das dependências de teste (`maven-dependency-plugin:build-classpath`, chamado pelo nome completo), e depois inicia o PIT. O `pom.xml` não precisa de nada.
@@ -370,7 +431,7 @@ O método e o veredito são os de Go: só as linhas da tentativa, nenhum achado 
 
 **Como roda.**
 
-1. A Forja mede a cobertura e aplica a regra da linha sem teste, como nas outras linguagens.
+1. A Forja usa a cobertura da tentativa e deixa de fora as linhas sem teste, que são de `coverage`, como nas outras linguagens.
 2. A Forja faz uma cópia da cópia de trabalho da tentativa numa pasta temporária e roda o Stryker.NET dentro dela: na solução da raiz ou, quando a raiz tem um projeto só e nenhuma solução, a partir desse projeto, que tem de ser o de testes. A configuração é a da Forja (`stryker_forja.json`, que fica dentro da Forja), e as linhas da tentativa vão pela opção `--mutate`, um padrão por arquivo com as faixas de caracteres das linhas.
 3. O Stryker.NET compila o projeto uma vez, com todos os mutantes dentro e nenhum ligado. Roda os testes uma vez assim, anotando que testes executam cada mutante, e depois liga um mutante por execução, só com os testes dele. Mutantes que nenhum teste em comum executa rodam na mesma sessão de testes.
 4. A Forja lê o relatório do Stryker.NET e apaga a cópia. O que a compilação dele grava (`obj` e `bin`) fica numa pasta temporária fora da cópia, apagada junto.
@@ -443,7 +504,7 @@ O método e o veredito são os de Go: só as linhas da tentativa, nenhum mutante
 
 **Como roda.** O cosmic-ray não escolhe os testes de um mutante, roda um mutante de cada vez e não aceita linhas: ele lista todo mutante que sabe fazer num arquivo e roda os que ficam na sessão dele. Por isso a Forja dá dois passos com ele.
 
-1. A Forja mede a cobertura e aplica a regra da linha sem teste, como nas outras linguagens.
+1. A Forja usa a cobertura da tentativa e deixa de fora as linhas sem teste, que são de `coverage`, como nas outras linguagens.
 2. A Forja faz uma cópia da cópia de trabalho da tentativa numa pasta temporária. Nela o cosmic-ray lista os mutantes dos arquivos que a tentativa mexeu (`cosmic-ray init`). Nenhum teste roda neste passo.
 3. A Forja escolhe, entre os listados, os que vão rodar (veja "Quais mutantes rodam"). Se nenhum sobra, o gate aprova e nada mais roda.
 4. A Forja roda os testes do projeto uma vez na cópia sem alteração. Eles têm de passar; se falham, o resultado é inconclusivo. O limite de cada mutante é dez vezes o tempo dessa execução, nunca menos de 2 segundos.
@@ -541,26 +602,23 @@ O exemplo faz duas coisas independentes, e cada bloco pode ser usado sozinho. Se
 
 Não há mais nota de mutação em nenhuma linguagem, e a chave `thresholds.<linguagem>.min_score` deixou de existir: um `forja.toml` que ainda a traz em `[checks.mutation]` é recusado, com o caminho da chave na mensagem. Apague a chave.
 
-### Linha sem teste
+### Linha sem teste em arquivo que a cobertura não viu
 
-Se a tentativa acrescenta uma linha de código que nenhum teste executa, não há contra o que mutar. O resultado é reprovado, com um achado por linha, que traz o arquivo e o número da linha:
+A linha sem teste é de `coverage`, e `mutation` só faz mutante em linha que tem teste. Um caso ainda fica aqui: o arquivo que o relatório de cobertura não traz, porque nenhum teste o carrega. `coverage` não tem como julgá-lo, e quem diz que uma linha nova dele tem código e não tem teste é quem faz os mutantes. O resultado é reprovado, com um achado por linha, que traz o arquivo e o número da linha:
 
 ```text
 no test runs this new line; a test for it is needed before mutation
 ```
 
-Em observação, o achado só aparece no relatório. Em bloqueio, a tentativa volta ao agente com a lista de linhas. A regra é a mesma nas seis linguagens, vale também para linha de código árido, e não é cobrada uma vez só, como o mutante vivo: reprova toda vez.
+Em observação, o achado só aparece no relatório. Em bloqueio, a tentativa volta ao agente com a lista de linhas. Como `mutation` nasce em observação, esse caso só trava a tentativa se a mutação foi promovida a bloqueio. Vale também para linha de código árido, e não é cobrada uma vez só, como o mutante vivo: reprova toda vez.
 
-Quem diz que uma linha nova tem código e não tem teste:
+Quem diz que uma linha nova desse arquivo tem código e não tem teste:
 
-| Arquivo | Quem diz | Quando |
+| Linguagem | Quem diz | Quando |
 | --- | --- | --- |
-| que o relatório de cobertura conhece | o relatório de cobertura: a linha executável que nenhum teste executou | antes de qualquer mutante |
-| que o relatório de cobertura não traz (nenhum teste carrega o arquivo), em Go | a Forja: a linha em que as alterações da tabela de Go cabem | antes de qualquer mutante |
-| que o relatório de cobertura não traz, em Python | o cosmic-ray: a linha em que ele lista um mutante de uma das cinco famílias | depois de listar, antes de rodar qualquer mutante |
-| que o relatório de cobertura não traz, em JavaScript, TypeScript, Java e C# | o StrykerJS, o PIT ou o Stryker.NET: a linha em que ele fez um mutante de uma das famílias e nenhum teste o matou (`uncovered` ou `survived`) | depois que a ferramenta rodou |
-
-O relatório de cobertura deixa um arquivo de fora quando nenhum teste o carrega: é o caso do módulo novo de Python ou de JavaScript que nenhum teste importa. O JaCoCo e o coverlet trazem todas as classes compiladas, então em Java e em C# quase sempre vale a primeira linha da tabela.
+| Go, só no arquivo que uma restrição de build tira da compilação | a Forja: a linha em que as alterações da tabela de Go cabem | antes de qualquer mutante |
+| Python, só no arquivo em pasta sem `__init__.py` | o cosmic-ray: a linha em que ele lista um mutante de uma das cinco famílias | depois de listar, antes de rodar qualquer mutante |
+| JavaScript e TypeScript, só no arquivo que o projeto tira da cobertura; Java e C# | o StrykerJS, o PIT ou o Stryker.NET: a linha em que ele fez um mutante de uma das famílias e nenhum teste o matou (`uncovered` ou `survived`) | depois que a ferramenta rodou |
 
 ### Quando um mutante vive
 
@@ -674,7 +732,7 @@ Com o limite padrão `30,0`, uma função de CCN 10 precisa de cerca de 42% de c
 
 ### Quando roda
 
-Como `complexity`: em toda tentativa que alterou arquivo de produção, e só reprova função nova ou que ficou mais complexa que antes. O passivo antigo não reprova. A cobertura é cara, então a Forja só a mede se alguma função alterada passaria do limite mesmo sem nenhuma cobertura. Quando mede, é a mesma cobertura que a mutação usa, medida uma vez por tentativa.
+Como `complexity`: em toda tentativa que alterou arquivo de produção, e só reprova função nova ou que ficou mais complexa que antes. O passivo antigo não reprova. A cobertura é cara, então a Forja só a mede se alguma função alterada passaria do limite mesmo sem nenhuma cobertura. Quando mede, é a mesma cobertura que `coverage` e a mutação usam, medida uma vez por tentativa.
 
 ### Chaves
 

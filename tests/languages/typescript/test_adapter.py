@@ -246,6 +246,8 @@ def test_vitest_prints_tap_and_writes_an_istanbul_report_for_coverage(project: P
     assert argv(Operation.COVERAGE, project) == (
         *run, "--coverage.enabled", "--coverage.reporter=json",
         f"--coverage.reportsDirectory={COVERAGE_DIRECTORY}",
+        # every script of the project, so the report brings also the ones no test loads
+        "--coverage.include=**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
     )  # fmt: skip
     assert ADAPTER.report(Operation.COVERAGE) == ReportSpec(
         ReportFormat.ISTANBUL_JSON, COVERAGE_REPORT
@@ -262,6 +264,9 @@ def test_jest_prints_tap_through_forjas_reporter_and_writes_an_istanbul_report(
     assert argv(Operation.COVERAGE, jest_project) == (
         *run, "--coverage", "--coverageReporters=json",
         f"--coverageDirectory={COVERAGE_DIRECTORY}",
+        # every script of the project, so the report brings also the ones no test loads
+        "--collectCoverageFrom=**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "--collectCoverageFrom=!**/*.config.*",  # but not the tools' own settings
     )  # fmt: skip
 
 

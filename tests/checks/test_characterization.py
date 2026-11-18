@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from forja.checks.coverage_gate import CoverageCheck
 from forja.checks.mutation import MutationCheck
 from forja.core.artifacts.models import Producer
 from forja.core.gates import Approved, GateInput, Verdict
@@ -129,9 +130,17 @@ def test_one_change_no_test_notices_makes_a_function_weak_whatever_score_the_pol
     assert weak(scene, "both") == {"both"}
 
 
-def answers(monkeypatch: pytest.MonkeyPatch, protected: bool) -> list[Mapping[str, frozenset[int]]]:
-    """Stands in for the measure of one function; keeps the lines it was asked about."""
+def answers(
+    monkeypatch: pytest.MonkeyPatch, protected: bool, covered: bool = True
+) -> list[Mapping[str, frozenset[int]]]:
+    """Stands in for the measure of one function, by the coverage check (``covered``) and by the
+    mutation check (``protected``); keeps the lines the mutation check was asked about."""
     asked: list[Mapping[str, frozenset[int]]] = []
+
+    async def runs(
+        self: CoverageCheck, data: GateInput, lines: Mapping[str, frozenset[int]]
+    ) -> bool:
+        return covered
 
     async def protects(
         self: MutationCheck, data: GateInput, lines: Mapping[str, frozenset[int]]
@@ -139,8 +148,18 @@ def answers(monkeypatch: pytest.MonkeyPatch, protected: bool) -> list[Mapping[st
         asked.append(lines)
         return protected
 
+    monkeypatch.setattr(CoverageCheck, "protects", runs)
     monkeypatch.setattr(MutationCheck, "protects", protects)
     return asked
+
+
+def test_a_function_with_a_line_no_test_runs_is_weak_and_its_mutants_are_not_asked_for(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = answers(monkeypatch, protected=True, covered=False)
+
+    assert weak(scene, "add") == {"add"}
+    assert asked == []
 
 
 def test_a_function_is_measured_over_its_own_lines_and_weak_when_they_are_not_protected(
@@ -165,6 +184,7 @@ def test_the_measure_of_a_function_and_the_gate_keep_the_tests_that_killed_in_th
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     kept = []
+    answers(monkeypatch, protected=True)
 
     async def protects(
         self: MutationCheck, data: GateInput, lines: Mapping[str, frozenset[int]]

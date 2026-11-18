@@ -65,12 +65,13 @@ class Judged:
         covered: frozenset[int] = ALL,
         charged: bool = False,
         language: str = "go",
+        unseen: bool = False,
     ) -> None:
         self.ran: list[Mutant] = []
         path = "p.go" if language == "go" else "m.py"
         (tmp_path / path).write_text(GO if language == "go" else PYTHON, encoding="utf-8")
         seen = FileCoverage(covered=covered, missed=ALL - covered)
-        report = CoverageReport({path: seen})
+        report = CoverageReport({} if unseen else {path: seen})
 
         async def coverage(*args: object) -> CoverageReport:
             return report
@@ -234,21 +235,38 @@ def test_once_the_mutants_were_handed_over_the_ones_that_live_are_noted_and_stop
     ]
 
 
-def test_a_changed_line_no_test_runs_still_reproves_before_any_mutant_runs(
+def test_a_changed_line_the_coverage_says_no_test_runs_gets_no_mutant_and_no_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The line with no test is of the coverage check, which comes before this one: only what
+    has a test is mutated."""
+    judged = Judged(tmp_path, monkeypatch, covered=frozenset({5, 6}))
+
+    assert judged.result() == Approved()
+    assert [m.line for m in judged.ran] == [5, 6]
+
+    nothing = Judged(tmp_path, monkeypatch, covered=frozenset())
+
+    assert nothing.result() == Approved()
+    assert nothing.ran == []
+
+
+def test_a_changed_line_of_a_file_the_coverage_never_saw_still_reproves_before_any_mutant_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Also when the line is arid, and also after the mutants were handed over: a line with no
     test is not a mutant that lives."""
     for charged in (False, True):
-        judged = Judged(tmp_path, monkeypatch, covered=frozenset({5, 6, 8}), charged=charged)
+        judged = Judged(tmp_path, monkeypatch, unseen=True, charged=charged)
 
         result = judged.result()
 
         assert isinstance(result, Rejected)
         assert [(f.target, f.kind) for f in result.findings] == [
-            ("p.go:4", FindingKind.UNTESTED_LINE)
+            (f"p.go:{line}", FindingKind.UNTESTED_LINE) for line in (4, 5, 6, 8)
         ]
         assert judged.ran == []
+        assert judged.protects(frozenset({5})) is False
 
 
 def test_the_planner_is_told_the_tests_protect_lines_whose_chosen_mutants_all_die(
@@ -259,7 +277,9 @@ def test_the_planner_is_told_the_tests_protect_lines_whose_chosen_mutants_all_di
     assert Judged(tmp_path, monkeypatch).protects(lines) is True
     assert Judged(tmp_path, monkeypatch, survive=frozenset({6})).protects(lines) is False
     assert Judged(tmp_path, monkeypatch, survive=frozenset({8})).protects(lines) is True
-    assert Judged(tmp_path, monkeypatch, covered=frozenset({5})).protects(lines) is False
+    # line 6 has no test: the coverage check says it, and here the mutant of line 5 is killed
+    assert Judged(tmp_path, monkeypatch, covered=frozenset({5})).protects(lines) is True
+    assert Judged(tmp_path, monkeypatch, covered=frozenset()).protects(lines) is True
     # only arid code: nothing to change, and nothing left unprotected
     assert Judged(tmp_path, monkeypatch).protects(frozenset({4})) is True
 

@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from forja.checks.changes import read_changes
+from forja.checks.coverage_gate import CoverageCheck
 from forja.checks.mutation import MutationCheck
 from forja.checks.tooling import Tools
 from forja.core.adapters import CommandPlan, NotSupported, Operation, OperationRequest
@@ -54,10 +55,11 @@ def write(repo: Repo, files: dict[str, str]) -> None:
         (repo.path / name).write_text(text, encoding="utf-8", newline="\n")
 
 
-def judge(repo: Repo, tmp_path: Path, test_text: str) -> GateResult:
+def judge(repo: Repo, tmp_path: Path, test_text: str, coverage: bool = False) -> GateResult:
     """Commit the base module, then add ``Sub`` with the given test file and judge the change."""
     change = {"calc.go": WITH_SUB, "calc_test.go": test_text}
-    return judge_change(repo, tmp_path, BASE, change, "calc.go", GoAdapter())
+    adapter = GoAdapter()
+    return judge_change(repo, tmp_path, BASE, change, "calc.go", adapter, coverage=coverage)
 
 
 def judge_change(
@@ -69,11 +71,12 @@ def judge_change(
     adapter: GoAdapter,
     line_tests: bool = False,
     charged: bool = False,
+    coverage: bool = False,
 ) -> GateResult:
     """Commit ``base``, then write ``change`` over it and judge the lines ``changed`` gained: by
     the package of the file first, or with ``line_tests`` by the tests of the lines first, as the
     policy may ask. ``charged`` says the mutants that live were already handed to the test
-    author."""
+    author. With ``coverage`` it is the coverage check that judges them, not the mutation."""
     write(repo, base)
     repo.sh("add", "-A")
     repo.sh("commit", "-m", "module")
@@ -92,6 +95,9 @@ def judge_change(
         host_env=host_env,
     )
     changes = asyncio.run(read_changes(repo.git.at(repo.path)))
+    if coverage:
+        held = CoverageCheck(tools, adapter, repo.path, changes, (changed,), "go")
+        return asyncio.run(held.evaluate(GateInput(Path("."), "c" * 40, "t", "s", "a")))
     check = MutationCheck(
         tools,
         adapter,
@@ -112,22 +118,34 @@ def test_a_new_function_the_tests_check_is_approved(repo: Repo, tmp_path: Path) 
     assert isinstance(judge(repo, tmp_path, TEST_THAT_CHECKS), Approved)
 
 
-@pytest.mark.parametrize("test_text", [TEST_THAT_ONLY_CALLS, TEST_THAT_IS_EMPTY])
-def test_a_test_that_checks_nothing_is_rejected(repo: Repo, tmp_path: Path, test_text: str) -> None:
-    result = judge(repo, tmp_path, test_text)
+def test_a_test_that_only_calls_is_rejected_with_the_change_no_test_noticed(
+    repo: Repo, tmp_path: Path
+) -> None:
+    result = judge(repo, tmp_path, TEST_THAT_ONLY_CALLS)
 
     assert isinstance(result, Rejected)
-    if test_text is TEST_THAT_ONLY_CALLS:  # the line runs, and no change to it is noticed
-        (finding,) = result.findings  # the mutant that lives, and no score
-        assert finding.target == "calc.go:8"
-        assert finding.message == "change not noticed (survived): - -> +"
-        assert finding.kind is FindingKind.LIVE_MUTANT
-        assert finding.measured is None
-    else:  # no test runs the new line at all
-        # the body and the closing brace the profile counts in the same block
-        assert {f.target for f in result.findings} == {"calc.go:8", "calc.go:9"}
-        assert "no test runs this new line" in result.findings[0].message
-        assert {f.kind for f in result.findings} == {FindingKind.UNTESTED_LINE}
+    (finding,) = result.findings  # the mutant that lives, and no score
+    assert finding.target == "calc.go:8"
+    assert finding.message == "change not noticed (survived): - -> +"
+    assert finding.kind is FindingKind.LIVE_MUTANT
+    assert finding.measured is None
+
+
+def test_a_new_line_no_test_runs_is_rejected_by_the_coverage_check(
+    repo: Repo, tmp_path: Path
+) -> None:
+    result = judge(repo, tmp_path, TEST_THAT_IS_EMPTY, coverage=True)
+
+    assert isinstance(result, Rejected)
+    # the body and the closing brace the profile counts in the same block
+    assert {f.target for f in result.findings} == {"calc.go:8", "calc.go:9"}
+    assert "no test runs this new line" in result.findings[0].message
+    assert {f.kind for f in result.findings} == {FindingKind.UNTESTED_LINE}
+
+
+def test_a_new_line_no_test_runs_gets_no_mutant(repo: Repo, tmp_path: Path) -> None:
+    # it is of the coverage check: only what has a test is mutated
+    assert judge(repo, tmp_path, TEST_THAT_IS_EMPTY) == Approved()
 
 
 def test_the_mutant_that_still_lives_after_the_test_author_was_told_is_noted_and_approved(
@@ -310,3 +328,87 @@ def test_a_line_its_own_package_checks_never_waits_for_the_other_packages(
     # every test of the package
     own = (("example.com/calc/calc/TestSub",), "./calc") if line_tests else PACKAGE
     assert adapter.runs == [own, own]
+
+
+# -- the file no test runs: the profile brings every file the module compiles ----------------------
+
+SUB = "func Sub(a, b int) int {\n\treturn a - b\n}\n"  # the body is line 4 of each file below
+# a new file of a package that has tests, and a new package with no test file
+UNRUN = {"other.go": "package calc\n\n" + SUB, "lone/lone.go": "package lone\n\n" + SUB}
+EACH_UNRUN = pytest.mark.parametrize("name", list(UNRUN))
+WITH_NO_TEST = {name: text for name, text in BASE.items() if not name.endswith("_test.go")}
+# a new file the build leaves out on every machine these tests run on: by a constraint, and by
+# the system in its name
+LEFT_OUT = {
+    "tagged.go": "//go:build integration\n\npackage calc\n\n" + SUB,
+    "calc_plan9.go": "package calc\n\n" + SUB,
+}
+
+
+def unrun(name: str) -> list[tuple[str, FindingKind]]:
+    # the body and the closing brace the profile counts in the same block
+    return [(f"{name}:4", FindingKind.UNTESTED_LINE), (f"{name}:5", FindingKind.UNTESTED_LINE)]
+
+
+@EACH_UNRUN
+def test_a_new_file_no_test_runs_is_rejected_by_the_coverage_check(
+    repo: Repo, tmp_path: Path, name: str
+) -> None:
+    """The coverage is measured over every package of the module (``-coverpkg=./...``), so the
+    profile brings the file no test runs, with its statements as not run: in a package that has
+    tests, and in one with no test file."""
+    change = {name: UNRUN[name]}
+
+    result = judge_change(repo, tmp_path, BASE, change, name, GoAdapter(), coverage=True)
+
+    assert isinstance(result, Rejected)
+    assert [(f.target, f.kind) for f in result.findings] == unrun(name)
+
+
+def test_a_new_file_is_rejected_by_the_coverage_check_in_a_module_with_no_test_at_all(
+    repo: Repo, tmp_path: Path
+) -> None:
+    name = "lone/lone.go"
+    change = {name: UNRUN[name]}
+
+    result = judge_change(repo, tmp_path, WITH_NO_TEST, change, name, GoAdapter(), coverage=True)
+
+    assert isinstance(result, Rejected)
+    assert [(f.target, f.kind) for f in result.findings] == unrun(name)
+
+
+@EACH_UNRUN
+def test_a_new_file_no_test_runs_gets_no_mutant(repo: Repo, tmp_path: Path, name: str) -> None:
+    # its lines are of the coverage check: only what has a test is mutated
+    change = {name: UNRUN[name]}
+
+    assert judge_change(repo, tmp_path, BASE, change, name, GoAdapter()) == Approved()
+
+
+@pytest.mark.parametrize("name", list(LEFT_OUT))
+def test_a_new_file_the_build_leaves_out_is_not_judged_by_the_coverage_check(
+    repo: Repo, tmp_path: Path, name: str
+) -> None:
+    """``go test`` only measures what it compiles. Of a file a build constraint leaves out the
+    profile says nothing, and the coverage check has no line of it to judge."""
+    change = {name: LEFT_OUT[name]}
+
+    result = judge_change(repo, tmp_path, BASE, change, name, GoAdapter(), coverage=True)
+
+    assert result == Approved()
+
+
+def test_a_new_file_the_build_leaves_out_is_still_held_by_the_mutation_check(
+    repo: Repo, tmp_path: Path
+) -> None:
+    # the rules of the engine say which of its lines can change, and no test runs them
+    name = "tagged.go"
+    change = {name: LEFT_OUT[name]}
+
+    result = judge_change(repo, tmp_path, BASE, change, name, GoAdapter())
+
+    assert isinstance(result, Rejected)
+    assert [(f.target, f.kind) for f in result.findings] == [
+        (f"{name}:6", FindingKind.UNTESTED_LINE)
+    ]
+    assert result.findings[0].message.endswith("before mutation")

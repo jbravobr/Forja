@@ -6,7 +6,8 @@ a test runs and that are not arid; one mutant for a line and seven for a file; a
 mutant that lives is a finding. The attempt goes back to the test author with the findings once
 (``charged`` says it already did); what still lives after that is approved and noted for the
 summary, because a mutant no test can kill would otherwise stop the task for ever. A new line no
-test runs is another matter: it reproves every time, before any mutant counts.
+test runs is another matter, and not of this check: the coverage check holds it, before this one
+(``forja.checks.coverage_gate``), and no mutant is made on it. Only what has a test is mutated.
 
 Who makes and runs the mutants changes with the language. In Go it is the engine of the Forja
 (``ON_THE_ENGINE``, ``forja.mutation``): coverage says which lines a test runs, and each mutant
@@ -31,9 +32,12 @@ One tool is told which mutants to run (cosmic-ray, in a Python project): it list
 can make, the method chooses among them as it does where the Forja makes the mutants, and only
 the chosen ones run (``forja.checks.mutation_tool.run_chosen``).
 
-Which new line has code a test should run is said by the coverage report, for a file it saw. For
-a file it never saw, it is said by whoever makes the mutants: the rules of the engine, in Go, and
-the tool, in the other languages (a line it can make a mutant on, that no test kills).
+One case of the line with no test is still judged here, until the coverage report of each
+language brings every production file: the file the report never saw (no test loads it), of which
+the coverage check can say nothing. Which new line of it has code a test should run is said by
+whoever makes the mutants: the rules of the engine, in Go, and the tool, in the other languages
+(a line it can make a mutant on, that no test kills). Such a line reproves every time, before any
+mutant counts.
 """
 
 import asyncio
@@ -242,19 +246,29 @@ def save_killers(path: Path | None, killers: Mapping[str, str]) -> None:
         atomic_write_bytes(path, json.dumps(document, indent=1).encode("utf-8"))
 
 
-def untested_lines(
-    lines: Mapping[str, frozenset[int]], mutants: list[Mutant], coverage: CoverageReport
-) -> dict[str, list[int]]:
-    """Added lines no test runs: the tool's missed lines, and mutable lines of unseen files."""
-    found: dict[str, set[int]] = {}
+def with_a_test(
+    lines: Mapping[str, frozenset[int]], coverage: CoverageReport
+) -> dict[str, frozenset[int]]:
+    """``lines`` without the ones the coverage report says no test ran: only what has a test is
+    mutated, and those are of the coverage check. A file the report never saw keeps its lines:
+    whoever makes the mutants says which of them a test reaches."""
+    found: dict[str, frozenset[int]] = {}
     for path, wanted in lines.items():
         seen = coverage.of(path)
-        if seen is not None:
-            found.setdefault(path, set()).update(wanted & seen.missed)
+        left = wanted if seen is None else wanted - seen.missed
+        if left:
+            found[path] = left
+    return found
+
+
+def untested_lines(mutants: list[Mutant], coverage: CoverageReport) -> dict[str, list[int]]:
+    """Added lines no test runs, of the files the coverage report never saw: the ones the rules
+    of the engine can change."""
+    found: dict[str, set[int]] = {}
     for mutant in mutants:
-        if not mutant.covered:
+        if not mutant.covered and coverage.of(mutant.file) is None:
             found.setdefault(mutant.file, set()).add(mutant.line)
-    return {path: sorted(numbers) for path, numbers in sorted(found.items()) if numbers}
+    return {path: sorted(numbers) for path, numbers in sorted(found.items())}
 
 
 class _Quiet:
@@ -502,13 +516,17 @@ class MutationCheck:
         return await decided(self._judge(data))
 
     async def _judge(self, data: GateInput) -> GateResult:
-        """Google's method: a new line no test runs reproves; then one mutant for a line and
-        seven for a file, and each one that lives is a finding, with no score."""
+        """Google's method: of the new lines a test runs, one mutant for a line and seven for a
+        file, and each one that lives is a finding, with no score. A new line no test runs, in a
+        file the coverage report never saw, reproves before that."""
         lines = changed_lines(self.changes, of_language(self.language, self.files))
         if not lines:
             return Approved()
         share = self._share()
         coverage = await run_coverage(self.tools, self.adapter, self.worktree, data, share)
+        lines = with_a_test(lines, coverage)
+        if not lines:
+            return Approved()
         tool = self._tool()
         untested = self._untested(lines, coverage, tool)
         if untested:
@@ -533,12 +551,14 @@ class MutationCheck:
     def _untested(
         self, lines: Mapping[str, frozenset[int]], coverage: CoverageReport, tool: str | None
     ) -> dict[str, list[int]]:
-        """The lines of ``lines`` no test runs, as far as it is known before any mutant: the ones
-        the coverage report missed and, where the engine makes the mutants, the ones of a file
-        the report never saw that the rules can change. With a ``tool``, it is the tool that
-        says it of such a file, once it ran (``Untested``)."""
-        every = [] if tool is not None else build_mutants(self.worktree, lines, coverage)
-        return untested_lines(lines, every, coverage)
+        """The lines of ``lines`` no test runs, in the files the coverage report never saw, as
+        far as it is known before any mutant: where the engine makes the mutants, the ones the
+        rules can change. With a ``tool``, it is the tool that says it of such a file, once it
+        ran (``Untested``)."""
+        if tool is not None:
+            return {}
+        unseen = {path: wanted for path, wanted in lines.items() if coverage.of(path) is None}
+        return untested_lines(build_mutants(self.worktree, unseen, coverage), coverage)
 
     async def _alive(
         self,
@@ -649,11 +669,16 @@ class MutationCheck:
         return await run_line_tests(self.tools, self.adapter, self.worktree, data, share)
 
     async def protects(self, data: GateInput, lines: Mapping[str, frozenset[int]]) -> bool:
-        """Whether the tests protect ``lines`` as the gate asks of the lines an attempt adds: a
-        test runs every one of them and none of their chosen mutants lives. The planner asks it
-        of code nobody changed yet. Raises ``Undecided`` where the gate is inconclusive."""
+        """Whether the tests protect ``lines`` as the gate asks of the lines an attempt adds:
+        none of the chosen mutants of the ones a test runs lives and, in a file the coverage
+        report never saw, a test reaches every one of them. The planner asks it of code nobody
+        changed yet, together with the coverage check. Raises ``Undecided`` where the gate is
+        inconclusive."""
         share = self._share()
         coverage = await run_coverage(self.tools, self.adapter, self.worktree, data, share)
+        lines = with_a_test(lines, coverage)
+        if not lines:
+            return True
         tool = self._tool()
         if self._untested(lines, coverage, tool):
             return False

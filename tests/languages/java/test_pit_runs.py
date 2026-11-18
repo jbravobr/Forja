@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from forja.checks.changes import read_changes
+from forja.checks.coverage_gate import CoverageCheck
 from forja.checks.mutation import MutationCheck
 from forja.checks.tooling import Tools
 from forja.core.events import EventLog
@@ -131,9 +132,16 @@ def tool(request: pytest.FixtureRequest) -> str:
 
 
 def judge(
-    repo: Repo, tmp_path: Path, change: dict[str, str], tool: str, *, junit: int = 5
+    repo: Repo,
+    tmp_path: Path,
+    change: dict[str, str],
+    tool: str,
+    *,
+    junit: int = 5,
+    coverage: bool = False,
 ) -> GateResult:
-    """Commit the project, then write ``change`` over it and judge the files it has."""
+    """Commit the project, then write ``change`` over it and judge the files it has: by the
+    mutation check or, with ``coverage``, by the coverage check."""
     base = {
         **BUILDS[tool, junit],
         ".gitignore": "build/\n.gradle/\ntarget/\n",
@@ -163,10 +171,13 @@ def judge(
     adapter = JavaAdapter(pit=PIT)
     adapter.detect(repo.path)
     production = tuple(name for name in change if "/main/" in name)
+    data = GateInput(Path("."), "c" * 40, "t", "s", "a", values={})
+    if coverage:
+        held = CoverageCheck(tools, adapter, repo.path, changes, production, "java")
+        return asyncio.run(held.evaluate(data))
     check = MutationCheck(
         tools, adapter, repo.path, changes, production, host_env, language="java", seed="run"
     )
-    data = GateInput(Path("."), "c" * 40, "t", "s", "a", values={})
     return asyncio.run(check.evaluate(data))
 
 
@@ -200,6 +211,17 @@ def test_a_test_that_only_calls_is_rejected_with_the_change_no_test_noticed(
     result = judge(repo, tmp_path, {PRODUCTION: WITH_SUB, TESTS: calls}, tool)
 
     only_on_the_subtraction(result)
+
+
+def test_a_new_line_no_test_runs_is_rejected_by_the_coverage_check(
+    repo: Repo, tmp_path: Path, tool: str
+) -> None:
+    result = judge(repo, tmp_path, {PRODUCTION: WITH_SUB}, tool, coverage=True)
+
+    assert isinstance(result, Rejected), result
+    assert [(f.target, f.kind) for f in result.findings] == [
+        (f"{PRODUCTION}:{SUB_LINE}", FindingKind.UNTESTED_LINE)
+    ]
 
 
 def only_on_the_subtraction(result: GateResult) -> None:

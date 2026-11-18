@@ -39,6 +39,7 @@ from forja.checks.complexity import (
     parse_spans,
 )
 from forja.checks.coverage import CoverageShare
+from forja.checks.coverage_gate import CoverageCheck
 from forja.checks.crap import CrapCheck
 from forja.checks.dependency_audit import DependencyAuditCheck, is_artifact
 from forja.checks.dependency_cycles import DependencyCyclesCheck
@@ -703,7 +704,8 @@ class PipelineMeasurer:
         self, worktree: Path, sinks: SinkFactory, functions: Sequence[tuple[str, str]]
     ) -> frozenset[tuple[str, str]]:
         """The functions of ``functions`` (file, name) the tests do not protect as gate 7 asks of
-        new code: a line no test runs, or a chosen mutant that lives. For the planner.
+        new code: a line no test runs (the coverage check), or a chosen mutant that lives (the
+        mutation check). For the planner.
 
         A function that cannot be measured (no coverage tool, a file the mutation rules cannot
         read, tests that do not run) is not called weak: nothing was seen of it."""
@@ -718,13 +720,18 @@ class PipelineMeasurer:
         active = self._active(worktree, files)
         shares = {id(adapter): CoverageShare() for adapter in active}
         head = (await self._git.at(worktree).lines("rev-parse", "HEAD"))[0]
-        values = self._values.get("mutation", {})
-        data = GateInput(worktree, head, PLANNING, PLANNING, PLANNING, values=values)
+        asked = GateInput(worktree, head, PLANNING, PLANNING, PLANNING)
+        data = replace(asked, values=self._values.get("mutation", {}))
+        covered = replace(asked, values=self._values.get("coverage", {}))
         weak: set[tuple[str, str]] = set()
         for file, name in functions:
             adapter, span = owner_of(active, file), spans.get((file, name))
             if adapter is None or span is None:
                 continue
+            share = shares[id(adapter)]
+            coverage = CoverageCheck(
+                tools, adapter, worktree, NO_CHANGES, (file,), adapter.language, share=share
+            )
             check = MutationCheck(
                 tools,
                 adapter,
@@ -733,13 +740,15 @@ class PipelineMeasurer:
                 (file,),
                 self._env,
                 adapter.language,
-                share=shares[id(adapter)],
+                share=share,
                 history=self._workdir / MUTATION_HISTORY_FILE,
                 seed=self._run_id,
             )
             try:
                 lines = {file: frozenset(range(span.first, span.last + 1))}
-                if not await check.protects(data, lines):
+                if not await coverage.protects(covered, lines) or not await check.protects(
+                    data, lines
+                ):
                     weak.add((file, name))
             except Undecided:
                 continue
@@ -879,6 +888,18 @@ class PipelineMeasurer:
         tools, active, worktree = read.tools, read.active, read.ctx.worktree
         code, production = read.code, read.production
         shares = {id(a): CoverageShare() for a in active}
+        coverage = self._each(
+            active,
+            lambda a: CoverageCheck(
+                tools,
+                a,
+                worktree,
+                code,
+                self._files_of(active, a, production),
+                a.language,
+                share=shares[id(a)],
+            ),
+        )
         mutation = self._each(
             active,
             lambda a: MutationCheck(
@@ -923,6 +944,7 @@ class PipelineMeasurer:
         )
         changed_tests = read.changes.current(self.is_test)
         return [
+            coverage,
             mutation,
             complexity,
             crap,

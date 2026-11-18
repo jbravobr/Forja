@@ -37,6 +37,7 @@ def extra_stage(scene: Scene) -> list[str]:
         settings={name: BLOCKING for name in names}
         | {
             "complexity": PREMISE,
+            "coverage": OBSERVATION,
             "mutation": OBSERVATION,
             "crap": OBSERVATION,
             "pass_through": OBSERVATION,

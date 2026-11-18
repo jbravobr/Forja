@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from forja.checks.changes import read_changes
+from forja.checks.coverage_gate import CoverageCheck
 from forja.checks.mutation import MutationCheck
 from forja.checks.tooling import Tools
 from forja.core.events import EventLog
@@ -65,6 +66,9 @@ BASE = {
     PRODUCTION: MOD,
     TEST_FILE: TEST_ADD,
 }
+# a module no test imports
+UNLOADED = "src/sample/other.py"
+UNLOADED_TEXT = '"""Words only."""\n\n\ndef sub(a: int, b: int) -> int:\n    return a - b\n'
 # a loop that never ends when the step of its counter is made zero
 COUNT = "def count(n: int) -> int:\n    i = 0\n    while i < n:\n        i += 1\n    return i\n"
 TEST_COUNT = (
@@ -79,10 +83,15 @@ def write(root: Path, name: str, text: str) -> None:
 
 
 def judge(
-    repo: Repo, tmp_path: Path, change: dict[str, str] | str, adapter: PythonAdapter | None = None
+    repo: Repo,
+    tmp_path: Path,
+    change: dict[str, str] | str,
+    adapter: PythonAdapter | None = None,
+    coverage: bool = False,
 ) -> GateResult:
     """Commit the base project, then write ``change`` over it and judge the production files it
-    has. A text alone is the test file that goes with ``sub`` added to the module."""
+    has: by the mutation check or, with ``coverage``, by the coverage check. A text alone is the
+    test file that goes with ``sub`` added to the module."""
     if isinstance(change, str):
         change = {PRODUCTION: WITH_SUB, TEST_FILE: change}
     for name, text in BASE.items():
@@ -105,16 +114,20 @@ def judge(
     )
     changes = asyncio.run(read_changes(repo.git.at(repo.path)))
     production = tuple(name for name in change if name.startswith("src/"))
+    data = GateInput(Path("."), "c" * 40, "t", "s", "a", values={})
+    adapter = adapter or PythonAdapter(cache_dir=tmp_path / "pycache", cosmic_ray=COSMIC_RAY)
+    if coverage:
+        held = CoverageCheck(tools, adapter, repo.path, changes, production, "python")
+        return asyncio.run(held.evaluate(data))
     check = MutationCheck(
         tools,
-        adapter or PythonAdapter(cache_dir=tmp_path / "pycache", cosmic_ray=COSMIC_RAY),
+        adapter,
         repo.path,
         changes,
         production,
         host_env,
         seed="run",
     )
-    data = GateInput(Path("."), "c" * 40, "t", "s", "a", values={})
     return asyncio.run(check.evaluate(data))
 
 
@@ -153,8 +166,10 @@ def test_a_test_that_only_calls_is_rejected_with_the_change_no_test_noticed(
     assert change in {"+", "*", "/", "//", "%"}
 
 
-def test_a_new_line_no_test_runs_is_rejected_before_any_mutant(repo: Repo, tmp_path: Path) -> None:
-    result = judge(repo, tmp_path, TEST_ADD)
+def test_a_new_line_no_test_runs_is_rejected_by_the_coverage_check(
+    repo: Repo, tmp_path: Path
+) -> None:
+    result = judge(repo, tmp_path, TEST_ADD, coverage=True)
 
     assert isinstance(result, Rejected)
     assert [(f.target, f.kind) for f in result.findings] == [
@@ -163,22 +178,28 @@ def test_a_new_line_no_test_runs_is_rejected_before_any_mutant(repo: Repo, tmp_p
     assert "no test runs this new line" in result.findings[0].message
 
 
-@needs_cosmic_ray
-def test_a_new_module_no_test_imports_is_rejected_for_the_lines_cosmic_ray_can_change(
+def test_a_new_module_no_test_imports_is_rejected_by_the_coverage_check(
     repo: Repo, tmp_path: Path
 ) -> None:
-    """The coverage report never sees the file, so it is cosmic-ray that says which of its lines
-    have code: the ones it lists a mutant on. None of them runs."""
-    module = "src/sample/other.py"
-    text = '"""Words only."""\n\n\ndef sub(a: int, b: int) -> int:\n    return a - b\n'
-
-    result = judge(repo, tmp_path, {module: text})
+    """coverage.py is told where the modules of the project are imported from, so its report
+    brings the file no test loads, with every line of code in it as not run."""
+    result = judge(repo, tmp_path, {UNLOADED: UNLOADED_TEXT}, coverage=True)
 
     assert isinstance(result, Rejected)
     assert [(f.target, f.kind) for f in result.findings] == [
-        (f"{module}:5", FindingKind.UNTESTED_LINE)
+        (f"{UNLOADED}:4", FindingKind.UNTESTED_LINE),  # the ``def``, which only an import runs
+        (f"{UNLOADED}:5", FindingKind.UNTESTED_LINE),
     ]
-    assert (repo.path / module).read_text(encoding="utf-8") == text
+
+
+@needs_cosmic_ray
+def test_a_new_module_no_test_imports_gets_no_mutant(repo: Repo, tmp_path: Path) -> None:
+    """Its lines of code are of the coverage check: none of them has a test, and the mutation
+    check makes a mutant on none."""
+    result = judge(repo, tmp_path, {UNLOADED: UNLOADED_TEXT})
+
+    assert isinstance(result, Approved)
+    assert (repo.path / UNLOADED).read_text(encoding="utf-8") == UNLOADED_TEXT
 
 
 @needs_cosmic_ray

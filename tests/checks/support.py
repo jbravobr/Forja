@@ -180,6 +180,7 @@ class Scene:
             name: BLOCKING for name in ("scope", "secrets", "format", "lint", "build", "tests")
         } | {
             "complexity": PREMISE,
+            "coverage": OBSERVATION,
             "mutation": OBSERVATION,
             "crap": OBSERVATION,
             "pass_through": OBSERVATION,

@@ -28,6 +28,7 @@ from forja.checks.mutation import (
     of_language,
     save_killers,
     untested_lines,
+    with_a_test,
     worker_count,
 )
 from forja.core.adapters import (
@@ -324,15 +325,30 @@ def test_a_test_command_that_cannot_start_means_the_tests_did_not_run(tmp_path: 
         asyncio.run(runner(tmp_path, 20.0))
 
 
-def test_untested_lines_are_missed_lines_and_mutable_lines_of_files_the_tool_never_saw() -> None:
+def test_untested_lines_are_the_mutable_lines_of_the_files_the_coverage_never_saw() -> None:
     report = CoverageReport(
         {"a.py": FileCoverage(covered=frozenset({1}), missed=frozenset({2, 9}))}
     )
-    lines = {"a.py": frozenset({1, 2, 3}), "b.py": frozenset({4})}
-    mutants = [Mutant("b.py", 4, "- -> +", "f", b"", covered=False)]
+    mutants = [
+        Mutant("a.py", 2, "- -> +", "f", b"", covered=False),  # of the coverage check
+        Mutant("b.py", 4, "- -> +", "f", b"", covered=False),
+    ]
 
-    assert untested_lines(lines, mutants, report) == {"a.py": [2], "b.py": [4]}
-    assert untested_lines({"a.py": frozenset({1})}, [], report) == {}
+    assert untested_lines(mutants, report) == {"b.py": [4]}
+    assert untested_lines(mutants[:1], report) == {}
+
+
+def test_the_lines_the_coverage_says_no_test_ran_are_left_out_of_what_is_mutated() -> None:
+    report = CoverageReport(
+        {
+            "a.py": FileCoverage(covered=frozenset({1}), missed=frozenset({2, 9})),
+            "c.py": FileCoverage(covered=frozenset(), missed=frozenset({1})),
+        }
+    )
+    lines = {"a.py": frozenset({1, 2, 3}), "b.py": frozenset({4}), "c.py": frozenset({1})}
+
+    # a file the report never saw keeps its lines; one with no line left is gone
+    assert with_a_test(lines, report) == {"a.py": frozenset({1, 3}), "b.py": frozenset({4})}
 
 
 def test_a_language_gets_only_its_own_files_and_script_languages_share_rules() -> None:

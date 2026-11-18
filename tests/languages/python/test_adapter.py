@@ -701,6 +701,85 @@ def test_the_real_coverage_driver_writes_a_report_the_reader_understands(
     assert not (sample / ".coverage").exists()  # recorded in memory: nothing else is left behind
 
 
+def test_the_real_coverage_report_brings_the_modules_no_test_loads(sample: Path) -> None:
+    """With every line of theirs as not run. coverage.py looks for them where the modules of the
+    project are imported from, the project and what ``PYTHONPATH`` names inside it, and takes
+    only what can be imported: not a file in a directory with no ``__init__.py``."""
+    unloaded = "def h(x):\n    return x\n"
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/other.py": unloaded,
+        "top.py": unloaded,
+        "src/lib/__init__.py": "",
+        "src/lib/deep.py": unloaded,
+        "loose/far.py": unloaded,
+        "tests/test_m.py": "from pkg.m import g\n\n\ndef test_g():\n    assert g(1) == 1\n",
+    }
+    for name, text in files.items():
+        (sample / name).parent.mkdir(parents=True, exist_ok=True)
+        (sample / name).write_text(text, encoding="utf-8")
+    plan = REAL.plan(Operation.COVERAGE, OperationRequest(root=sample, test_files=("tests",)))
+    assert isinstance(plan, CommandPlan)
+    assert plan.env_set["PYTHONPATH"] == str(sample / "src")
+
+    done = subprocess.run(
+        plan.argv,
+        cwd=sample,
+        env={**os.environ, **plan.env_set},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    report = read_coverage(
+        ReportFormat.COVERAGE_PY_JSON,
+        (sample / COVERAGE_REPORT).read_text(encoding="utf-8"),
+        sample,
+    )
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    for name in ("pkg/other.py", "top.py", "src/lib/deep.py"):
+        module = report.of(name)
+        assert module is not None, name
+        assert (module.covered, module.missed) == (frozenset(), frozenset({1, 2})), name
+    assert report.of("loose/far.py") is None
+    loaded = report.of("pkg/m.py")
+    assert loaded is not None and loaded.covered == frozenset({1, 4, 5})
+
+
+def test_the_real_coverage_keeps_the_source_the_project_declares(
+    sample: Path, tmp_path: Path
+) -> None:
+    """The directories of the Forja are added to it: what the project asks to have measured is
+    measured, and the module no test loads is still brought."""
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "ext.py").write_text("def e(x):\n    return x\n", encoding="utf-8")
+    with (sample / "pyproject.toml").open("a", encoding="utf-8") as manifest:
+        manifest.write('[tool.coverage.run]\nsource = ["../shared"]\n')
+    (sample / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (sample / "pkg" / "other.py").write_text("def h(x):\n    return x\n", encoding="utf-8")
+    (sample / "tests" / "test_m.py").write_text(
+        "from ext import e\n\n\ndef test_e():\n    assert e(1) == 1\n", encoding="utf-8"
+    )
+    plan = REAL.plan(Operation.COVERAGE, OperationRequest(root=sample, test_files=("tests",)))
+    assert isinstance(plan, CommandPlan)
+
+    done = subprocess.run(
+        plan.argv,
+        cwd=sample,
+        env={**os.environ, **plan.env_set, "PYTHONPATH": str(shared)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    written = json.loads((sample / COVERAGE_REPORT).read_text(encoding="utf-8"))["files"]
+    lines = {Path(name).name: data["executed_lines"] for name, data in written.items()}
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert lines["ext.py"] == [1, 2]  # outside the project, and the project names it
+    assert lines["other.py"] == []  # in the project, and no test loads it
+
+
 def test_the_real_tools_report_their_versions(sample: Path) -> None:
     for operation, word in ((Operation.LINT, "ruff"), (Operation.TEST, "pytest")):
         info = REAL.tool_info(operation)

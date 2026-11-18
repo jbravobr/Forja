@@ -90,6 +90,13 @@ JEST = "node_modules/jest/bin/jest.js"
 RUNNERS = frozenset({"vitest", "jest"})  # the packages of the test runners this adapter starts
 NODE_ENVIRONMENT = frozenset({"LOCALAPPDATA", "APPDATA", "NODE_PATH"})
 _SCRIPT_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+# Every script of the project, for a coverage report that brings also the ones no test loads:
+# Vitest and Jest report only the files the tests load unless they are told which files to
+# include.
+_EVERY_SCRIPT = "**/*.{" + ",".join(suffix[1:] for suffix in _SCRIPT_SUFFIXES) + "}"
+# The tools' own settings are left out of the report of Jest: no test loads them, the Forja does
+# not judge them, and Jest would instrument each one.
+_NO_SETTINGS = "!**/*.config.*"
 _TEST_NAME = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$")
 _FIXTURE_DIRECTORIES = frozenset({"__fixtures__", "__mocks__", "fixtures", "testdata"})
 _SKIPPED_DIRECTORIES = frozenset({"node_modules", "dist", "build", "coverage"})
@@ -312,11 +319,12 @@ class TypeScriptAdapter:
     ) -> tuple[str, ...] | NotSupported:
         coverage = operation is Operation.COVERAGE
         if "vitest" in dependencies:
-            extra = (
+            extra: tuple[str, ...] = (
                 (
                     "--coverage.enabled",
                     "--coverage.reporter=json",
                     f"--coverage.reportsDirectory={COVERAGE_DIRECTORY}",
+                    f"--coverage.include={_EVERY_SCRIPT}",
                 )
                 if coverage
                 else ()
@@ -329,6 +337,8 @@ class TypeScriptAdapter:
                     "--coverage",
                     "--coverageReporters=json",
                     f"--coverageDirectory={COVERAGE_DIRECTORY}",
+                    f"--collectCoverageFrom={_EVERY_SCRIPT}",
+                    f"--collectCoverageFrom={_NO_SETTINGS}",
                 )
                 if coverage
                 else ()

@@ -36,6 +36,8 @@ class CoverageShare:
     report: CoverageReport | None = None
     # the tests of each line were asked for, whatever came of it: they are not asked for twice
     line_tests: bool = False
+    # the measurement could not be made: the next check gets the same answer, and no second run
+    undecided: Undecided | None = None
 
 
 async def run_coverage(
@@ -47,14 +49,20 @@ async def run_coverage(
 ) -> CoverageReport:
     """The coverage of the tests over ``worktree``; the report file is removed after it is read.
 
-    With a ``share``, the first call measures and the later ones reuse the result.
+    With a ``share``, the first call measures and the later ones reuse the result, also when
+    the result is that the coverage could not be measured.
     """
-    if share is not None and share.report is not None:
-        return share.report
-    measured = await _measure(tools, adapter, worktree, data)
-    if share is not None:
-        share.report = measured
-    return measured
+    if share is None:
+        return await _measure(tools, adapter, worktree, data)
+    if share.undecided is not None:
+        raise share.undecided
+    if share.report is None:
+        try:
+            share.report = await _measure(tools, adapter, worktree, data)
+        except Undecided as stop:
+            share.undecided = stop
+            raise
+    return share.report
 
 
 async def run_line_tests(

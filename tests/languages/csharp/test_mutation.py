@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from forja.checks.changes import read_changes
+from forja.checks.coverage_gate import CoverageCheck
 from forja.checks.mutation import MutationCheck
 from forja.checks.tooling import Tools
 from forja.core.events import EventLog
@@ -136,10 +137,15 @@ def write(root: Path, name: str, text: str) -> None:
 
 
 def judge(
-    repo: Repo, tmp_path: Path, change: dict[str, str] | str, adapter: CSharpAdapter | None = None
+    repo: Repo,
+    tmp_path: Path,
+    change: dict[str, str] | str,
+    adapter: CSharpAdapter | None = None,
+    coverage: bool = False,
 ) -> GateResult:
     """Commit the base solution, then write ``change`` over it and judge the production files it
-    has. A text alone is the test file that goes with ``Sub`` added to the calculator."""
+    has: by the mutation check or, with ``coverage``, by the coverage check. A text alone is the
+    test file that goes with ``Sub`` added to the calculator."""
     if isinstance(change, str):
         change = {PRODUCTION: WITH_SUB, TEST_FILE: change}
     for name, text in BASE.items():
@@ -168,9 +174,14 @@ def judge(
     )
     changes = asyncio.run(read_changes(repo.git.at(repo.path)))
     production = tuple(name for name in change if name.startswith("src/"))
+    data = GateInput(Path("."), "c" * 40, "t", "s", "a", values={})
+    adapter = adapter or CSharpAdapter(stryker=STRYKER)
+    if coverage:
+        held = CoverageCheck(tools, adapter, repo.path, changes, production, "csharp")
+        return asyncio.run(held.evaluate(data))
     check = MutationCheck(
         tools,
-        adapter or CSharpAdapter(stryker=STRYKER),
+        adapter,
         repo.path,
         changes,
         production,
@@ -178,7 +189,6 @@ def judge(
         language="csharp",
         seed="run",
     )
-    data = GateInput(Path("."), "c" * 40, "t", "s", "a", values={})
     return asyncio.run(check.evaluate(data))
 
 
@@ -213,8 +223,10 @@ def test_a_test_that_only_calls_is_rejected_with_the_change_no_test_noticed(
     ]
 
 
-def test_a_new_line_no_test_runs_is_rejected_before_any_mutant(repo: Repo, tmp_path: Path) -> None:
-    result = judge(repo, tmp_path, TEST_THAT_IS_EMPTY)
+def test_a_new_line_no_test_runs_is_rejected_by_the_coverage_check(
+    repo: Repo, tmp_path: Path
+) -> None:
+    result = judge(repo, tmp_path, TEST_THAT_IS_EMPTY, coverage=True)
 
     assert isinstance(result, Rejected)
     # the lines of the body of the new method, as the coverage tool names them

@@ -37,6 +37,7 @@ EVERY_GATE = [
     "e2e",
     "test_data",
     "properties",
+    "coverage",
     "mutation",
     "complexity",
     "crap",
@@ -324,6 +325,7 @@ def observing(*names: str) -> dict[str, CheckSettings]:
         name: CheckSettings(Mode.OBSERVATION)
         for name in (
             *names,
+            "coverage",
             "mutation",
             "crap",
             "pass_through",

@@ -136,6 +136,7 @@ Páginas: `gates\seguranca-e-dependencias.md` (gate 2), `gates\tipos.md` (`types
 | `e2e` | 6 | `observation` | `block` | os testes de ponta a ponta passam e nenhum tentou alcançar a rede | |
 | `test_data` | 6 | `observation` | `premise` | os arquivos de teste não ganharam dados pessoais | |
 | `properties` | 6 | `observation` | `premise` | código de produção alterado vem com teste de propriedades | |
+| `coverage` | 7 | `blocking` | `premise` | algum teste executa cada linha que a tentativa acrescentou | |
 | `mutation` | 7 | `observation` | `premise` | os testes percebem mudanças nas linhas que a tentativa acrescentou ou modificou | `limits.workers`, `limits.line_tests` |
 | `complexity` | 8 | `blocking` | `premise` | nenhuma função nova ou piorada acima do limite de complexidade | `thresholds.max_ccn` |
 | `crap` | 8 | `observation` | `premise` | função complexa e pouco coberta pelos testes | `thresholds.max_crap` |
@@ -143,7 +144,7 @@ Páginas: `gates\seguranca-e-dependencias.md` (gate 2), `gates\tipos.md` (`types
 | `module_depth` | 8 | `observation` | `premise` | módulo raso: mostra tanto quanto esconde | `thresholds.max_interface_ratio`, `thresholds.min_statements` |
 | `duplication` | 8 | `observation` | `premise` | código duplicado novo nos arquivos de produção alterados | `limits.min_tokens`, `limits.min_lines` |
 
-Páginas: `gates\e2e-e-dados-de-teste.md` (`e2e`, `test_data`), `gates\teste-de-propriedades.md` (`properties`), `gates\mutacao.md` (`mutation`), `gates\duplicacao.md` (`duplication`).
+Páginas: `gates\e2e-e-dados-de-teste.md` (`e2e`, `test_data`), `gates\teste-de-propriedades.md` (`properties`), `gates\mutacao.md` (`coverage`, `mutation`), `gates\duplicacao.md` (`duplication`).
 
 ### Gates 9 a 11
 

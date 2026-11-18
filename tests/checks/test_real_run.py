@@ -76,6 +76,7 @@ def run(world: World, *edits: dict[str, str]):  # type: ignore[no-untyped-def]
         settings=settings
         | {
             "complexity": PREMISE,
+            "coverage": OBSERVATION,
             "mutation": OBSERVATION,
             "crap": OBSERVATION,
             "pass_through": OBSERVATION,

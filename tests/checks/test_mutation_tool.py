@@ -7,7 +7,7 @@ import asyncio
 import json
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
@@ -282,18 +282,28 @@ def test_a_mutant_in_arid_code_or_out_of_the_lines_of_the_attempt_is_no_finding(
     assert isinstance(Judged(tmp_path, monkeypatch, ToolAdapter(text)).result(), Approved)
 
 
-def test_a_changed_line_no_test_runs_still_reproves_before_the_tool_runs(
+def test_the_tool_is_not_handed_a_changed_line_the_coverage_says_no_test_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The line with no test is of the coverage check: here it gets no mutant, and one the tool
+    made on it all the same is no finding."""
+    adapter = ToolAdapter(report_of(lives("a - b", "a + b")))
+    judged = Judged(tmp_path, monkeypatch, adapter, covered=COVERED - {4})
+
+    assert judged.result() == Approved()
+    (request,) = adapter.requests
+    assert request.lines == (("calc.ts", 1, 3), ("calc.ts", 5, 7))
+    assert judged.protects(frozenset({4})) is True
+
+
+def test_when_no_changed_line_has_a_test_the_tool_does_not_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     adapter = ToolAdapter(report_of())
-    judged = Judged(tmp_path, monkeypatch, adapter, covered=COVERED - {4})
+    judged = Judged(tmp_path, monkeypatch, adapter, covered=frozenset())
+    judged.check = replace(judged.check, changes=Changes((), 1, patch("calc.ts", 4, 1), ()))
 
-    result = judged.result()
-
-    assert isinstance(result, Rejected)
-    assert [(f.target, f.kind) for f in result.findings] == [
-        ("calc.ts:4", FindingKind.UNTESTED_LINE)
-    ]
+    assert judged.result() == Approved()
     assert adapter.requests == []
 
 

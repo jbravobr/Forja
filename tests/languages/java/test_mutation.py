@@ -14,11 +14,12 @@ from pathlib import Path
 import pytest
 
 from forja.checks.changes import read_changes
+from forja.checks.coverage_gate import CoverageCheck
 from forja.checks.mutation import MutationCheck
 from forja.checks.tooling import Tools
 from forja.core.events import EventLog
 from forja.core.gates import GateInput
-from forja.core.gates.models import Approved, GateResult, Rejected
+from forja.core.gates.models import Approved, FindingKind, GateResult, Rejected
 from forja.core.states import ExecutionState, Level
 from forja.languages.java import JavaAdapter
 from forja.languages.java.adapter import JAVA_ENVIRONMENT
@@ -97,8 +98,9 @@ def write(root: Path, name: str, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
-def judge(repo: Repo, tmp_path: Path, test_text: str) -> GateResult:
-    """Commit the base project, then add ``sub`` with the given test file and judge the change."""
+def judge(repo: Repo, tmp_path: Path, test_text: str, coverage: bool = False) -> GateResult:
+    """Commit the base project, then add ``sub`` with the given test file and judge the change:
+    by the mutation check or, with ``coverage``, by the coverage check."""
     for name, text in BASE.items():
         write(repo.path, name, text)
     repo.sh("add", "-A")
@@ -119,10 +121,14 @@ def judge(repo: Repo, tmp_path: Path, test_text: str) -> GateResult:
         host_env=host_env,
     )
     changes = asyncio.run(read_changes(repo.git.at(repo.path)))
-    check = MutationCheck(
-        tools, JavaAdapter(pit=PIT), repo.path, changes, (PRODUCTION,), host_env, language="java"
-    )
     data = GateInput(Path("."), "c" * 40, "t", "s", "a", values={})
+    adapter = JavaAdapter(pit=PIT)
+    if coverage:
+        held = CoverageCheck(tools, adapter, repo.path, changes, (PRODUCTION,), "java")
+        return asyncio.run(held.evaluate(data))
+    check = MutationCheck(
+        tools, adapter, repo.path, changes, (PRODUCTION,), host_env, language="java"
+    )
     return asyncio.run(check.evaluate(data))
 
 
@@ -130,14 +136,22 @@ def test_a_new_method_the_tests_check_is_approved(repo: Repo, tmp_path: Path) ->
     assert isinstance(judge(repo, tmp_path, TEST_THAT_CHECKS), Approved)
 
 
-@pytest.mark.parametrize("test_text", [TEST_THAT_ONLY_CALLS, TEST_THAT_IS_EMPTY])
-def test_a_test_that_checks_nothing_is_rejected(repo: Repo, tmp_path: Path, test_text: str) -> None:
-    result = judge(repo, tmp_path, test_text)
+def test_a_test_that_only_calls_is_rejected_with_the_change_no_test_noticed(
+    repo: Repo, tmp_path: Path
+) -> None:
+    result = judge(repo, tmp_path, TEST_THAT_ONLY_CALLS)
 
     assert isinstance(result, Rejected)
-    if test_text is TEST_THAT_ONLY_CALLS:  # the line runs, and no change to it is noticed
-        assert [f.target for f in result.findings] == [f"{PRODUCTION}:11"]
-        assert result.findings[0].message.startswith("change not noticed (survived): ")
-    else:  # no test runs the new line at all
-        assert f"{PRODUCTION}:11" in {f.target for f in result.findings}
-        assert "no test runs this new line" in result.findings[0].message
+    assert [f.target for f in result.findings] == [f"{PRODUCTION}:11"]
+    assert result.findings[0].message.startswith("change not noticed (survived): ")
+
+
+def test_a_new_line_no_test_runs_is_rejected_by_the_coverage_check(
+    repo: Repo, tmp_path: Path
+) -> None:
+    result = judge(repo, tmp_path, TEST_THAT_IS_EMPTY, coverage=True)
+
+    assert isinstance(result, Rejected)
+    assert f"{PRODUCTION}:11" in {f.target for f in result.findings}
+    assert {f.kind for f in result.findings} == {FindingKind.UNTESTED_LINE}
+    assert "no test runs this new line" in result.findings[0].message

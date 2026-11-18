@@ -35,6 +35,7 @@ GATE_NAMES = {
     "test_data": "dados",
     "properties": "prop.",
     "complexity": "complex.",
+    "coverage": "cobert.",
     "mutation": "mutacao",
     "crap": "crap",
     "pass_through": "pass.",

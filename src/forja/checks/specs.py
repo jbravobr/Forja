@@ -25,6 +25,7 @@ def default_registry() -> CheckRegistry:
         CheckSpec("e2e", 6, Mode.OBSERVATION, BLOCK),
         CheckSpec("test_data", 6, Mode.OBSERVATION, PREMISE),
         CheckSpec("properties", 6, Mode.OBSERVATION, PREMISE),
+        CheckSpec("coverage", 7, Mode.BLOCKING, PREMISE),
         CheckSpec(
             "mutation", 7, Mode.OBSERVATION, PREMISE, limits=frozenset({"workers", "line_tests"})
         ),

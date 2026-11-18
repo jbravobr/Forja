@@ -425,6 +425,7 @@ def repair(  # type: ignore[no-untyped-def]
         settings=settings
         | {
             "complexity": PREMISE,
+            "coverage": OBSERVATION,
             "mutation": OBSERVATION,
             "crap": OBSERVATION,
             "pass_through": OBSERVATION,

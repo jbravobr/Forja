@@ -74,7 +74,13 @@ def jest_packages(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def judge(
-    repo: Repo, tmp_path: Path, packages: Path, stryker: str, code: str, test_of_sub: str
+    repo: Repo,
+    tmp_path: Path,
+    packages: Path,
+    stryker: str,
+    code: str,
+    test_of_sub: str,
+    coverage: bool = False,
 ) -> tuple[GateResult, list[str]]:
     """The verdict on the attempt, and what was in the project before it was judged."""
     changed = {"calc.ts": FILES["calc.ts"] + code, "calc.test.ts": TEST_ADD + test_of_sub}
@@ -92,6 +98,7 @@ def judge(
         ("calc.ts",),
         adapter=TypeScriptAdapter(stryker=stryker),
         prepare=prepare,
+        coverage=coverage,
     )
     return result, before
 
@@ -116,6 +123,67 @@ def test_a_test_that_only_calls_leaves_a_mutant_alive(
         ("calc.ts:6", FindingKind.LIVE_MUTANT, "change not noticed (survived): a - b -> a + b")
     ]
     assert listing(repo.path) == before
+
+
+def test_a_new_line_no_test_runs_is_turned_back_by_the_coverage_check(
+    repo: Repo, tmp_path: Path, jest_packages: Path, stryker: str
+) -> None:
+    result, _ = judge(repo, tmp_path, jest_packages, stryker, SUB, "", coverage=True)
+
+    assert isinstance(result, Rejected)
+    assert [(f.target, f.kind) for f in result.findings] == [
+        ("calc.ts:6", FindingKind.UNTESTED_LINE)
+    ]
+
+
+def test_a_new_file_no_test_imports_is_turned_back_by_the_coverage_check(
+    repo: Repo, tmp_path: Path, jest_packages: Path, stryker: str
+) -> None:
+    """Jest is told to bring every script of the project, so its report has the file no test
+    loads, with the code in it as not run. A file of types only, beside it, has no code."""
+    changed = {
+        "other.ts": SUB.lstrip("\n"),
+        "types.d.ts": "export type Pair = [number, number];\n",
+    }
+
+    result = judge_files(
+        repo,
+        tmp_path,
+        FILES,
+        changed,
+        ("other.ts", "types.d.ts"),
+        adapter=TypeScriptAdapter(stryker=stryker),
+        prepare=lambda root: link(jest_packages, root),
+        coverage=True,
+    )
+
+    assert isinstance(result, Rejected), result
+    # the report of Jest counts the export of the function, in its first line, as code: loading
+    # the file would run it
+    assert [(f.target, f.kind) for f in result.findings] == [
+        ("other.ts:1", FindingKind.UNTESTED_LINE),  # ``export function sub``
+        ("other.ts:2", FindingKind.UNTESTED_LINE),  # ``return a - b``
+    ]
+
+
+def test_a_new_file_no_test_imports_has_no_mutant_that_lives(
+    repo: Repo, tmp_path: Path, jest_packages: Path, stryker: str
+) -> None:
+    """Its code is of the coverage check: no test runs it, and the mutation check finds nothing
+    in it."""
+    changed = {"other.ts": SUB.lstrip("\n")}
+
+    result = judge_files(
+        repo,
+        tmp_path,
+        FILES,
+        changed,
+        ("other.ts",),
+        adapter=TypeScriptAdapter(stryker=stryker),
+        prepare=lambda root: link(jest_packages, root),
+    )
+
+    assert isinstance(result, Approved), result
 
 
 def test_a_mutant_in_a_line_of_log_is_no_finding(

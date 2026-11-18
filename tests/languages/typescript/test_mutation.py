@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from forja.checks.changes import read_changes
+from forja.checks.coverage_gate import CoverageCheck
 from forja.checks.mutation import MutationCheck
 from forja.checks.tooling import Tools
 from forja.core.events import EventLog
@@ -100,7 +101,13 @@ def listing(root: Path) -> list[str]:
 
 
 def judge(
-    repo: Repo, tmp_path: Path, packages: Path, stryker: str, code: str, test_text: str
+    repo: Repo,
+    tmp_path: Path,
+    packages: Path,
+    stryker: str,
+    code: str,
+    test_text: str,
+    coverage: bool = False,
 ) -> tuple[GateResult, list[str]]:
     """The verdict on the attempt that adds ``code`` with the given test file, and what was in
     the project before it was judged."""
@@ -119,6 +126,7 @@ def judge(
         ("calc.ts",),
         adapter=TypeScriptAdapter(stryker=stryker),
         prepare=prepare,
+        coverage=coverage,
     )
     return result, before
 
@@ -131,9 +139,11 @@ def judge_files(
     production: tuple[str, ...],
     adapter: TypeScriptAdapter,
     prepare: Callable[[Path], None] | None = None,
+    coverage: bool = False,
 ) -> GateResult:
     """Commit ``base``, prepare the project (``prepare``, once the base is in), write ``changed``
-    and judge it as the gate does."""
+    and judge it as the gate does: by the mutation check or, with ``coverage``, by the coverage
+    check."""
     for name, text in base.items():
         (repo.path / name).parent.mkdir(parents=True, exist_ok=True)
         (repo.path / name).write_text(text, encoding="utf-8", newline="\n")
@@ -158,10 +168,13 @@ def judge_files(
         host_env=host_env,
     )
     changes = asyncio.run(read_changes(repo.git.at(repo.path)))
+    data = GateInput(Path("."), "c" * 40, "t", "s", "a", values={})
+    if coverage:
+        held = CoverageCheck(tools, adapter, repo.path, changes, production, "typescript")
+        return asyncio.run(held.evaluate(data))
     check = MutationCheck(
         tools, adapter, repo.path, changes, production, host_env, language="typescript"
     )
-    data = GateInput(Path("."), "c" * 40, "t", "s", "a", values={})
     return asyncio.run(check.evaluate(data))
 
 
@@ -187,10 +200,10 @@ def test_a_test_that_only_calls_leaves_a_mutant_alive(
     assert listing(repo.path) == before
 
 
-def test_a_new_line_no_test_runs_is_turned_back_before_any_mutant(
+def test_a_new_line_no_test_runs_is_turned_back_by_the_coverage_check(
     repo: Repo, tmp_path: Path, packages: Path, stryker: str
 ) -> None:
-    result, _ = judge(repo, tmp_path, packages, stryker, SUB, TEST_THAT_IS_EMPTY)
+    result, _ = judge(repo, tmp_path, packages, stryker, SUB, TEST_THAT_IS_EMPTY, coverage=True)
 
     assert isinstance(result, Rejected)
     assert [(f.target, f.kind) for f in result.findings] == [
@@ -198,11 +211,38 @@ def test_a_new_line_no_test_runs_is_turned_back_before_any_mutant(
     ]
 
 
-def test_a_new_file_no_test_imports_is_turned_back_for_the_lines_stryker_found_no_test_for(
+def test_a_new_file_no_test_imports_is_turned_back_by_the_coverage_check(
     repo: Repo, tmp_path: Path, packages: Path, stryker: str
 ) -> None:
-    """Whether the coverage report brings the file or not, a line of it no test runs is a line
-    with no test, and never a mutant that lives."""
+    """Vitest is told to bring every script of the project, so its report has the file no test
+    loads, with the code in it as not run. A file of types only, beside it, has no code."""
+    changed = {
+        "other.ts": SUB.lstrip("\n"),
+        "types.d.ts": "export type Pair = [number, number];\n",
+    }
+
+    result = judge_files(
+        repo,
+        tmp_path,
+        BASE,
+        changed,
+        ("other.ts", "types.d.ts"),
+        adapter=TypeScriptAdapter(stryker=stryker),
+        prepare=lambda root: link(packages, root),
+        coverage=True,
+    )
+
+    assert isinstance(result, Rejected), result
+    assert [(f.target, f.kind) for f in result.findings] == [
+        ("other.ts:2", FindingKind.UNTESTED_LINE)  # ``return a - b``
+    ]
+
+
+def test_a_new_file_no_test_imports_has_no_mutant_that_lives(
+    repo: Repo, tmp_path: Path, packages: Path, stryker: str
+) -> None:
+    """Its code is of the coverage check: no test runs it, and the mutation check finds nothing
+    in it."""
     changed = {"other.ts": SUB.lstrip("\n")}
 
     result = judge_files(
@@ -215,9 +255,7 @@ def test_a_new_file_no_test_imports_is_turned_back_for_the_lines_stryker_found_n
         prepare=lambda root: link(packages, root),
     )
 
-    assert isinstance(result, Rejected)
-    assert {f.kind for f in result.findings} == {FindingKind.UNTESTED_LINE}, result.findings
-    assert "other.ts:2" in {f.target for f in result.findings}  # ``return a - b``
+    assert isinstance(result, Approved), result
 
 
 def test_a_mutant_in_a_line_of_log_is_no_finding(
