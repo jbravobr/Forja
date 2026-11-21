@@ -12,12 +12,13 @@ O diário guarda só o que está aberto: o que não foi concluído, o que falta 
 
 **Entregue, sem entrada neste diário:** a primeira leva do P0 e os itens 11 a 29 e 31 a 41 da avaliação (o 41 foi acrescentado depois: o gate de mutação mais rápido); a leva de desempenho da mutação, encerrada em 15/11; o agente rodar testes e lint em todas as linguagens; o projeto só de JavaScript; o formato e o lint próprios em Java e em TypeScript e JavaScript; a fila da mutação, nove tarefas, fechada em `916c52e`. O que desses trabalhos ficou por fazer está nas seções abaixo.
 
-## Estado em 17/11/2026
+## Estado em 21/11/2026
 
-- **Onde se trabalha:** no worktree `.claude/worktrees/mutacao-nova-abordagem`, branch `mutacao-nova-abordagem`. O checkout principal (`C:\Users\jbrav\source\forja`) está em `correcoes-p0`, e o `DIARIO.md` é um só, este. `correcoes-p0` está em `939174f`, e `mutacao-nova-abordagem` dois commits à frente dela (o `f761c68` e o do diário). Conferir branch e worktree antes de começar: em 16/11 uma sessão trabalhou em `correcoes-p0` por engano e pagou trabalho duas vezes.
-- **Commitado a pedido do dono, em 17/11/2026:** as tarefas 1 a 5 da fila da cobertura num commit só, `f761c68` (38 arquivos), e este diário no commit seguinte. Um commit por tarefa pedia separar trechos misturados nos mesmos arquivos, e os estados do meio não seriam os verificados. A árvore do worktree ficou limpa.
-- **Remoto, conferido em 17/11:** nada foi enviado desde 16/11. `origin/correcoes-p0` está em `e6be960`, 34 commits atrás; `origin/mutacao-nova-abordagem` em `a1f39cf`, 32 atrás; `main` em `699d936`.
-- **Em andamento:** a fila da cobertura. A tarefa 4 (Jest) mostrou perda no projeto pequeno, a fila parou e o dono a aceitou na mesma sessão (decisão 11). A tarefa 5 (Go) está escrita e verificada: o perfil do `go test` já trazia o arquivo, e `src` não mudou. A tarefa 6 (Java, com Maven e com Gradle) é a próxima.
+- **Onde se trabalha:** no worktree `.claude/worktrees/mutacao-nova-abordagem`, branch `mutacao-nova-abordagem`. "Todo o trabalho é sob a branch mutacao-nova-abordagem" (dono, 21/11). O checkout principal (`C:\Users\jbrav\source\forja`) está em `correcoes-p0`, e o `DIARIO.md` de lá é o de `939174f`, velho: o diário que vale é este. `correcoes-p0` está em `939174f`, e `mutacao-nova-abordagem` à frente dela. Conferir branch e worktree antes de começar: em 16/11 uma sessão trabalhou em `correcoes-p0` por engano e pagou trabalho duas vezes.
+- **Commitado a pedido do dono, em 17/11/2026:** as tarefas 1 a 5 da fila da cobertura num commit só, `f761c68` (38 arquivos), e o diário no commit seguinte. Um commit por tarefa pedia separar trechos misturados nos mesmos arquivos, e os estados do meio não seriam os verificados.
+- **Commitado a pedido do dono, em 21/11/2026:** a tarefa 6 da fila da cobertura em `cbde45d` (`tests/languages/java/test_pit_runs.py` e `docs/guia/gates/mutacao.md`), e este diário no commit seguinte. `mutacao-nova-abordagem` fica quatro commits à frente de `correcoes-p0`. A árvore do worktree ficou limpa.
+- **Remoto, conferido em 21/11 pelas referências locais, sem `fetch`:** nada foi enviado desde 16/11. `origin/correcoes-p0` está em `e6be960`, 34 commits atrás; `origin/mutacao-nova-abordagem` em `a1f39cf`, 34 atrás depois dos dois commits de 21/11; `main` em `699d936`.
+- **Em andamento:** a fila da cobertura. A tarefa 4 (Jest) mostrou perda no projeto pequeno, a fila parou e o dono a aceitou na mesma sessão (decisão 11). As tarefas 5 (Go) e 6 (Java) foram entregues como prova: o perfil do `go test` e o relatório do JaCoCo já traziam o arquivo, e `src` não mudou. A tarefa 7 (C#) é a próxima.
 - **Queda de luz em 17/11, entre 20:27 e 20:54,** com as tarefas 1 a 4 sem commit. Nada se perdeu: os 39 arquivos mexidos foram conferidos (nenhum vazio, nenhum byte nulo), o `git fsck` saiu limpo, não havia processo órfão, e a suíte rápida deu o mesmo resultado de antes da queda.
 - **Depois dela:** a fila do suporte por linguagem e o que o dono decidiu em 14/11, em "A fazer".
 
@@ -68,13 +69,13 @@ Uma tarefa por sessão, na ordem, com orçamento declarado e um processo pesado 
 | 3 | **JavaScript e TypeScript com Vitest.** | o mesmo | escrita e verificada, commit `f761c68` |
 | 4 | **JavaScript e TypeScript com Jest.** | o mesmo | escrita e verificada, commit `f761c68`; perda de 0,3 s no projeto pequeno, aceita pelo dono |
 | 5 | **Go.** | o mesmo, ou a prova de que o perfil já traz o arquivo | provado e verificado, commit `f761c68`; `src` não mudou |
-| 6 | **Java, com Maven e com Gradle.** | o mesmo, para o JaCoCo | a próxima |
-| 7 | **C#.** | o mesmo, para o coverlet | |
+| 6 | **Java, com Maven e com Gradle.** | o mesmo, para o JaCoCo | provado e verificado, commit `cbde45d`; `src` não mudou |
+| 7 | **C#.** | o mesmo, para o coverlet | a próxima |
 | 8 | **Fecho:** saem `makeable`, `unreached`, `Untested` e o uso das regras de Go para dizer linha sem teste; a suíte completa com `slow`. | a leva pronta | |
 
-**O que se sabe para as tarefas 6 e 7:** o relatório de cobertura tem de trazer todo arquivo de produção da tentativa, carregado ou não, e é o adaptador de cada linguagem que absorve isso, com o mecanismo que a ferramenta de cobertura dela tem para o arquivo não carregado (em Python foi o `source` do `coverage.py`; com o Vitest, o `coverage.include`; com o Jest, o `collectCoverageFrom`; em Go, o `-coverpkg=./...` que o adaptador já passava). Sobre Java e C# o diário se contradiz: o esboço do plano diz que não foram conferidos, e a entrada da tarefa 9 da mutação diz que o JaCoCo e o coverlet trazem todas as classes. Cada tarefa prova.
+**O que se sabe para a tarefa 7:** o relatório de cobertura tem de trazer todo arquivo de produção da tentativa, carregado ou não, e é o adaptador de cada linguagem que absorve isso, com o mecanismo que a ferramenta de cobertura dela tem para o arquivo não carregado (em Python foi o `source` do `coverage.py`; com o Vitest, o `coverage.include`; com o Jest, o `collectCoverageFrom`; em Go, o `-coverpkg=./...` que o adaptador já passava; em Java, nada: o JaCoCo já faz o relatório das classes compiladas). Sobre C# o diário se contradiz: o esboço do plano diz que não foi conferido, e a entrada da tarefa 9 da mutação diz que o coverlet traz todas as classes. A tarefa prova. Os casos da prova de Java servem de roteiro: a classe nova do projeto com testes, o projeto sem teste nenhum, o arquivo sem comando e o arquivo fora da compilação.
 
-**O que as tarefas 6 a 8 desfazem:** enquanto o arquivo está fora do relatório, quem diz que a linha tem código é quem faz os mutantes (`makeable` em Python, só para o arquivo em pasta sem `__init__.py`; `unreached` em Java e em C#, e com o Vitest e o Jest só para o arquivo que o projeto tira da cobertura; as regras do motor em Go, só para o arquivo que uma restrição de build tira da compilação). Em Java e em C# esse caminho só foi provado com ferramenta de mentira.
+**O que as tarefas 7 e 8 desfazem:** enquanto o arquivo está fora do relatório, quem diz que a linha tem código é quem faz os mutantes (`makeable` em Python, só para o arquivo em pasta sem `__init__.py`; `unreached` em Java e em C#, e com o Vitest e o Jest só para o arquivo que o projeto tira da cobertura; as regras do motor em Go, só para o arquivo que uma restrição de build tira da compilação). Em Java, pela prova da tarefa 6, o arquivo de código que fica fora do relatório é o que o build não compila, e nele o PIT não faz mutante: `unreached` não acusa nada ali. Em C# esse caminho só foi provado com ferramenta de mentira.
 
 ### Tarefa 1: escrita e verificada, commit `f761c68`
 
@@ -309,6 +310,53 @@ Orçamento declarado: 1 h 30, 8 núcleos na suíte rápida e 4 nos `slow`, cerca
 
 **Não provado com ferramenta de verdade:** Go mais antigo que o 1.27.4 (de memória, não conferido: o pacote sem arquivo de teste só entra no perfil de um módulo sem teste nenhum a partir do Go 1.22); projeto com `go.work` ou com outro módulo numa subpasta, que o `./...` não atravessa; arquivo com `cgo`; a restrição de build ligada pelo `GOFLAGS` do usuário (`-tags`), que a Forja deixa passar no ambiente; projeto abaixo da raiz do repositório.
 
+### Tarefa 6: provada e verificada, commit `cbde45d`
+
+Em 21/11, sessão nova, sobre `8dc454e`, com plano aprovado pelo dono antes de começar. O plano dava três saídas para Java, e valeu a primeira: **o relatório do JaCoCo já traz a classe que nenhum teste carrega,** com Maven e com Gradle. Nenhum arquivo de `src` mudou. Mudaram `tests/languages/java/test_pit_runs.py` (cinco testes `slow` novos, cada um nas duas ferramentas, e o parâmetro `tests` em `judge`) e o guia (`docs/guia/gates/mutacao.md`, seção "O arquivo que o relatório não traz").
+
+Orçamento declarado: 1 h 30, 8 núcleos na suíte rápida e 4 nos `slow`, cerca de 1 milhão de tokens. As execuções longas somaram cerca de 9 min: seis execuções da prova (de 1 s a 12 s cada), os `slow` de Java duas vezes (58 s e 88 s), duas sondas (12 s cada), o `mypy` e a suíte rápida (245 s). O tempo de relógio e os tokens não foram medidos. Dois agentes de leitura, em paralelo, antes do plano (60 mil e 55 mil tokens); nenhum que edita.
+
+**O que o relatório traz, provado com o JaCoCo de verdade,** pelos comandos do adaptador (`mvn -B -ntp clean <jacoco 0.8.13>:prepare-agent test <jacoco>:report`, com o Maven 3.10.1 e o Surefire 3.6.1; `gradle --console plain --continue -I coverage.init.gradle cleanTest test jacocoTestReport`, com o Gradle 9.9.1), JDK 21, JUnit 5.10.2, em três projetos montados para a prova (`cobertura\tarefa6\prova`). Igual nas duas ferramentas, linha a linha:
+
+- **Traz, com as linhas como não executadas:** a classe nova de um pacote que tem testes (`Other.java`) e a de um pacote sem classe de teste (`lone/Lone.java`), cada uma nas linhas 3 (o `class`) e 5 (o `return`). A linha de assinatura do método não vem.
+- **Traz sem linha nenhuma:** a interface só de métodos abstratos.
+- **Não traz:** o arquivo que o build deixa de fora da compilação (`excludes` do `maven-compiler-plugin`; `sourceSets.main.java.exclude` no Gradle) e o `package-info.java` sem anotação.
+- **Não escreve o relatório no projeto sem teste nenhum,** e termina em 0. O Maven diz `Skipping JaCoCo execution due to missing execution data file.`; o Gradle, `Task :jacocoTestReport SKIPPED`.
+- **A linha do `class` de `Calc.java` vem como não executada** (`mi=3, ci=0`) com o teste chamando `Calc.add`: é o construtor que o compilador escreve, e nenhum teste cria um `Calc`.
+
+**Pelo gate, com o JaCoCo e o PIT de verdade** (`tests/languages/java/test_pit_runs.py`, com Gradle e com Maven):
+
+- As duas classes novas que nenhum teste carrega reprovam por `coverage`, nas linhas 3 e 5 de cada uma. `mutation` aprova as mesmas classes, sem mutante.
+- No projeto sem teste nenhum, `coverage` fica inconclusivo (`tool_failed`, `the report cannot be read`).
+- O arquivo que o build deixa de fora é aprovado por `coverage`, que não o julga, e por `mutation`: o PIT só faz mutante nas classes compiladas.
+
+**Verificado, para o commit não pedir nova rodada:**
+
+- `ruff check .`, `ruff format --check src tests scripts/mutate.py` (688 arquivos) e `mypy` (687): limpos, no código final.
+- `slow` de `tests/languages/java/test_pit_runs.py` e `tests/languages/java/test_mutation.py`, `-n 4`, no código final: 25 aprovados, nenhum pulado, em 88 s.
+- Suíte rápida, `-n 8`, no código final: 10838 aprovados e 41 pulados, em 245 s. É o mesmo resultado da tarefa 5.
+- Fim da sessão: nenhum processo de Java, Gradle, Maven, Python, Node ou .NET vivo.
+
+**Não medido, e por quê:** nenhuma linha de `src` mudou, e os comandos de cobertura de Java são os de antes da tarefa.
+
+**Pontos para o dono, sem resposta:**
+
+1. **Uma classe nova só de métodos estáticos reprova na linha do `class`, mesmo com todos os métodos testados.** Provado pelo gate numa sonda, com Maven e com Gradle: `Util.java`, com `sub` conferido por um teste, deu `Util.java:3`, `no test runs this new line`. A sonda não ficou como teste. Vale desde a tarefa 1, em toda classe nova sem construtor declarado que nenhum teste instancia. As saídas que o autor de testes tem hoje: um teste que cria o objeto, ou um construtor privado na classe (de memória, não conferido: o JaCoCo tira do relatório o construtor privado vazio). Está dito no guia. Falta decidir se a Forja deixa de cobrar essa linha. É o ponto 25 de "Abertos para o dono".
+2. **No projeto sem teste nenhum, `coverage` fica inconclusivo em Java, e em Go reprova.** Com o `on_inconclusive` padrão (`premise`) a tarefa segue e a linha nova não é cobrada. Não achei no plugin do Maven nem na tarefa do Gradle opção que escreva o relatório sem os dados da execução; vi só a mensagem de cada um, não a documentação. Em Python, com o Vitest e com o Jest esse projeto não foi provado.
+3. **Do arquivo que o build não compila ninguém cobra a linha nova, já hoje,** nem `mutation` em bloqueio. Em Python e em Go quem ainda acusa o arquivo fora do relatório é `mutation`, até a tarefa 8. Tratei como o mesmo limite aceito em Python (resposta 1 da tarefa 2: "OK"); a leitura é minha.
+4. **O ponto 23 vale aqui** (a classe do `main`, que teste nenhum carrega por natureza). **O ponto 24 não foi conferido em Java:** de memória, o JaCoCo tira do relatório o que traz uma anotação de nome `Generated`.
+
+**Decisões tomadas dentro da tarefa, para o dono vetar:**
+
+1. **A tarefa foi entregue como prova, sem mudança em `src`.** O JaCoCo faz o relatório das classes que o build compilou.
+2. **Os testes novos estão em `test_pit_runs.py`,** que já roda com as duas ferramentas, e não em `test_mutation.py`, que é só de Maven.
+3. **Os testes fixam também os dois limites:** o projeto sem teste nenhum (inconclusivo) e o arquivo fora da compilação (aprovado pelas duas verificações). Mudam se o dono decidir os pontos 2 e 3.
+4. **"O caso sai da mutação" foi lido como comportamento,** como nas tarefas 2, 4 e 5. `unreached` continua em `checks/mutation.py` e sai na tarefa 8.
+
+**Não rodou:** a suíte completa com `slow` (é do fecho); os `slow` fora dos dois arquivos de Java, que a tarefa não tocou; `scripts/mutate.py`, porque nenhuma linha de `src` mudou.
+
+**Não provado com ferramenta de verdade:** o arquivo não carregado num projeto de JUnit 4; projeto de vários módulos, com `build.gradle.kts` ou com o `gradlew` do repositório; projeto que declara o JaCoCo no build com `excludes` próprios; `enum`, `record`, classe aninhada, classe anônima e lambda num arquivo que nenhum teste carrega; o `package-info.java` com anotação; a versão do JaCoCo que o Gradle traz, que a Forja não fixa (não conferi qual veio); projeto abaixo da raiz do repositório.
+
 ## Abertos para o dono
 
 ### Pontos sem resposta
@@ -348,6 +396,11 @@ Da fila da cobertura, tarefa 2 (17/11):
 
 23. **O arquivo de produção que teste nenhum importa por natureza** (`setup.py`, `noxfile.py`, `__main__.py`, script de migração, módulo que abre conexão ao ser importado): com `coverage` em bloqueio, a tentativa que acrescenta linha nele é reprovada toda vez. As saídas de hoje são o `omit` na configuração do `coverage.py` do projeto e `[checks.coverage]` em observação. Falta decidir o que a Forja faz com ele.
 24. **`# pragma: no cover` numa linha nova tira a linha do relatório,** e `coverage` não a cobra. Não achei em `src` nada que procure esse comentário: o agente pode escapar da verificação com ele. Vale desde a tarefa 1. Não provado rodando, e não conferi as exclusões que as ferramentas de cobertura das outras linguagens aceitam. Falta decidir se reprova.
+
+Da fila da cobertura, tarefa 6 (21/11):
+
+25. **Java: a linha do `class` de uma classe nova sem construtor declarado reprova enquanto nenhum teste cria um objeto dela,** mesmo com todos os métodos testados (a classe só de métodos estáticos). O JaCoCo põe nessa linha o construtor que o compilador escreve. Provado pelo gate numa sonda, com Maven e com Gradle; vale desde a tarefa 1. Falta decidir se a Forja deixa de cobrar essa linha.
+26. **Projeto sem teste nenhum: em Java `coverage` fica inconclusivo e a tarefa segue; em Go reprova.** Nas outras quatro pilhas o caso não foi provado. Falta decidir se a cobertura que não pôde ser medida por não haver teste nenhum reprova.
 
 ### Para discutir depois de fechadas as demandas deste diário
 
@@ -480,7 +533,7 @@ Pedido do dono em 17/11/2026. Saíram da leitura de dois artigos da Anthropic: "
 - **`scripts/mutate.py`:** muta só as linhas mudadas desde o `HEAD` (ou desde `--base <commit>`), pelo cosmic-ray da Forja e pelo método; um arquivo dado na linha de comando só restringe. Rodar antes do commit, ou com `--base` depois dele. Imprime a semente, e `--seed <semente>` repete a escolha. Termina em 3 com mutante vivo. A cobertura por teste leva cerca de 7 minutos. `--reuse-coverage` só vale enquanto nem os testes nem as linhas do arquivo-fonte mudaram desde a cobertura.
 - **`--max-workers 4` no `scripts/mutate.py`:** é a condição em que a memória foi medida (pico de 22,7 GB comprometidos). Com oito, a máquina ficou sem memória em 16/11, e o que a esgotou não foi achado.
 - **As ferramentas da Forja estão em `%LOCALAPPDATA%\forja\tools`,** e os testes `slow` que as usam são pulados sem elas no `PATH`: `google-java-format\2.0.0`, `pmd\7.29.0\pmd-bin-7.29.0\bin`, `prettier\3.10.1\node_modules\prettier\bin`, `eslint\10.15.0\node_modules\eslint\bin`, `stryker-js\10.1.1\node_modules\@stryker-mutator\core\bin`, `pit\1.30.2`, `stryker-net\5.1.0\tools\net10.0\any` e `cosmic-ray\8.9.0\Scripts`.
-- **Para rodar a suíte com as ferramentas e o JDK no `PATH`:** `suite.ps1 -minutos <n> -nome <log> -pytest "<argumentos>"`, em `%LOCALAPPDATA%\forja-fase4\cobertura\tarefa1` e, igual, em `cobertura\tarefa2`, `cobertura\tarefa3`, `cobertura\tarefa4` e `cobertura\tarefa5` (o log fica ao lado do script). Os argumentos são separados por espaço: uma expressão de `-k` ou de `-m` com espaço não passa. `mutar.ps1`, na mesma pasta, é o que rodou o `scripts/mutate.py` nas duas últimas tarefas.
+- **Para rodar a suíte com as ferramentas e o JDK no `PATH`:** `suite.ps1 -minutos <n> -nome <log> -pytest "<argumentos>"`, em `%LOCALAPPDATA%\forja-fase4\cobertura\tarefa1` e, igual, em `cobertura\tarefa2`, `cobertura\tarefa3`, `cobertura\tarefa4`, `cobertura\tarefa5` e `cobertura\tarefa6` (o log fica ao lado do script). Os argumentos são separados por espaço: uma expressão de `-k` ou de `-m` com espaço não passa. `mutar.ps1`, na mesma pasta, é o que rodou o `scripts/mutate.py` nas duas últimas tarefas.
 - **A ferramenta de shell corta em 10 minutos o comando em primeiro plano:** acima disso, em segundo plano.
 - **Mudar a versão de uma ferramenta npm** é mudar o `package.json` em `src/forja/toolchain/npm/<nome>`, refazer as travas (`npm install --package-lock-only --ignore-scripts`) e pôr no manifesto o tamanho e o `dist.integrity` do pacote, em hexadecimal.
 
@@ -515,7 +568,7 @@ Pedido do dono em 17/11/2026. Saíram da leitura de dois artigos da Anthropic: "
 
 Nada foi apagado nem conferido.
 
-- `%LOCALAPPDATA%\forja-fase4`: os medidores, as provas de cada ferramenta, os resultados e as árvores `antes` das tarefas da fila da mutação e da cobertura, uma pasta por linguagem e por tarefa. Em uso: `cobertura\tarefa1`, `cobertura\tarefa2` (a árvore `antes`, `medir.ps1`, `medir.py`, `suite.ps1`, `resultados.jsonl` e os logs `py-mutation` e `slow-checks`), `cobertura\tarefa3` (o mesmo, com os logs `ts-vitest`, `slow-ts` e `slow-ts-rs`), `cobertura\tarefa4` (o mesmo, com os logs `ts-jest`, `slow-ts` e `slow-ts-2`), `cobertura\tarefa5` (`montar.py` e `provar.ps1 -modulo <nome>`, que montam e rodam os três módulos de Go da prova em `prova`; `suite.ps1`; os logs `sonda` e `go-mutation`; sem árvore `antes`, porque nada foi medido) e os medidores listados acima.
+- `%LOCALAPPDATA%\forja-fase4`: os medidores, as provas de cada ferramenta, os resultados e as árvores `antes` das tarefas da fila da mutação e da cobertura, uma pasta por linguagem e por tarefa. Em uso: `cobertura\tarefa1`, `cobertura\tarefa2` (a árvore `antes`, `medir.ps1`, `medir.py`, `suite.ps1`, `resultados.jsonl` e os logs `py-mutation` e `slow-checks`), `cobertura\tarefa3` (o mesmo, com os logs `ts-vitest`, `slow-ts` e `slow-ts-rs`), `cobertura\tarefa4` (o mesmo, com os logs `ts-jest`, `slow-ts` e `slow-ts-2`), `cobertura\tarefa5` (`montar.py` e `provar.ps1 -modulo <nome>`, que montam e rodam os três módulos de Go da prova em `prova`; `suite.ps1`; os logs `sonda` e `go-mutation`; sem árvore `antes`, porque nada foi medido), `cobertura\tarefa6` (`montar.py`, que monta os três projetos de Java da prova em `prova`; `provar.ps1 -projeto <nome> -ferramenta maven|gradle`, que roda o comando de cobertura do adaptador com limite de tempo e mostra o relatório pelo `ler.py`; `suite.ps1`; os logs `prova-*`, `java-pit-1`, `java-sonda`, `java-sonda-2` e `java-mutation`; sem árvore `antes`) e os medidores listados acima.
 - `%LOCALAPPDATA%\forja-fase3` e `~/forja-fase3` no WSL (1,7 GB; desfaz com `rm -rf ~/forja-fase3`): o material e as ferramentas do levantamento da fase 3 da leva de desempenho, que está encerrada.
 - `%TEMP%`: 40 pastas `forja-fase4-jest-*` em 17/11 (o medidor do Jest deixa a pasta de cada caso, com o `.git` dentro; 12 são da tarefa 4 da cobertura), e pastas `forja-mutants-*`, `forja-canary-*`, `forja-fase4-*`, `forja-tarefa4-*` a `forja-tarefa8-*`, `forja-t5-mvn` e dez `forja-captura-*` (pelo nome, de `scripts/capturas/terminal.py`).
 - `.metrics/mutate`, neste worktree e em `forja-verif`: o `scripts/mutate.py` não os lê nem os escreve mais. A pasta é ignorada pelo git e pode ser apagada.
