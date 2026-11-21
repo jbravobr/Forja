@@ -58,7 +58,7 @@ Em observação, o achado só aparece no relatório, e `mutation` roda sem as li
 
 ### O arquivo que o relatório não traz
 
-O relatório de cobertura pode deixar um arquivo de fora quando nenhum teste o carrega: é o caso do módulo novo de Python numa pasta sem `__init__.py`, do script que o projeto tira da cobertura e do arquivo de Go que uma restrição de build tira da compilação. De um arquivo assim o relatório não diz quais linhas têm código, e `coverage` não o julga. Quem trava a linha nova desse arquivo ainda é `mutation` (veja "Linha sem teste em arquivo que a cobertura não viu"). Em Java fica de fora o arquivo que o build não compila, e em C# também, com o projeto que o projeto de testes não referencia; deles ninguém cobra a linha nova (abaixo).
+O relatório de cobertura pode deixar um arquivo de fora: o módulo novo de Python numa pasta sem `__init__.py` que nenhum teste carrega, o script que o projeto tira da cobertura, o arquivo de Go que uma restrição de build tira da compilação, o arquivo de Java ou de C# que o build não compila e o projeto de C# que o projeto de testes não referencia. De um arquivo assim o relatório não diz quais linhas têm código, e `coverage` não o julga. `mutation` também não: só ganha mutante a linha de um arquivo que o relatório traz, e nada diz que algum teste executa as desse. Da linha nova de um arquivo assim ninguém cobra teste. O que entra e o que fica de fora, em cada linguagem, está abaixo.
 
 Em Python o relatório traz o módulo que nenhum teste importa, com todas as linhas de código como não executadas, e `coverage` reprova cada uma delas, inclusive a linha do `def` e a do `import`. A Forja diz ao `coverage.py` de onde os módulos do projeto são importados: a pasta do projeto e o que o `PYTHONPATH` aponta dentro dela (a pasta `src`, quando existe). Essas pastas são somadas ao `source` que o projeto declara na configuração do `coverage.py`, que continua valendo, como o `omit`. O `coverage.py` só procura o arquivo que pode ser importado: o que está no topo de uma dessas pastas ou numa pasta com `__init__.py`. O arquivo novo que nenhum teste carrega e que está numa pasta sem `__init__.py` continua fora do relatório.
 
@@ -138,7 +138,7 @@ Regras gerais:
 A verificação só age se a tentativa acrescentou linhas em arquivo de produção de Python, Go, Java, C#, JavaScript ou TypeScript. JavaScript e TypeScript são tratados como uma família só. Sem linha acrescentada, o resultado é aprovado. O fluxo:
 
 1. A Forja usa a cobertura de testes da linguagem, a mesma que `coverage` mediu, para saber quais linhas algum teste executa.
-2. A linha acrescentada que o relatório de cobertura diz que nenhum teste executou fica de fora: não ganha mutante e não é achado desta verificação, é de `coverage`. Para o arquivo que o relatório não traz, veja "Linha sem teste em arquivo que a cobertura não viu".
+2. A linha acrescentada que o relatório de cobertura diz que nenhum teste executou fica de fora: não ganha mutante e não é achado desta verificação, é de `coverage`. O arquivo que o relatório não traz fica de fora inteiro, sem mutante e sem achado (veja "O arquivo que o relatório não traz").
 3. Os mutantes das linhas da tentativa rodam em cópia descartável, pela ferramenta da linguagem ou, em Go, pela Forja. O repositório e a cópia de trabalho da tentativa nunca são alterados.
 
 O resto desta seção vale para Go, onde a Forja roda os mutantes. Como cada ferramenta roda está na seção dela.
@@ -293,7 +293,7 @@ O StrykerJS altera os arquivos da cópia e os restaura ao fim. A cópia de traba
 
 **Quais mutantes rodam e quais aparecem.** O StrykerJS faz todo mutante que cabe inteiro numa faixa de linhas da tentativa, e pode fazer vários na mesma linha. A Forja não escolhe o que roda; escolhe o que mostra. Dos mutantes vivos, tirados os de código árido, aparecem um por linha e sete por arquivo, pelo mesmo sorteio de Go.
 
-Conta como vivo o mutante com que todos os testes passaram (`survived`) e o mutante que nenhum teste executa (`uncovered`). Num arquivo que o relatório de cobertura conhece, o segundo caso só acontece em linha que algum teste executa, porque a linha sem teste fica de fora dos mutantes (é de `coverage`): é, por exemplo, o lado direito de um `a || b` que nunca chega a ser avaliado. Num arquivo que o relatório não traz, o mutante que nenhum teste matou é linha sem teste, e não mutante vivo (veja "Linha sem teste em arquivo que a cobertura não viu"). Num arquivo que nenhum teste importa, o StrykerJS diz `survived` do mutante, e não `uncovered`: os dois contam.
+Conta como vivo o mutante com que todos os testes passaram (`survived`) e o mutante que nenhum teste executa (`uncovered`). Num arquivo que o relatório de cobertura conhece, o segundo caso só acontece em linha que algum teste executa, porque a linha sem teste fica de fora dos mutantes (é de `coverage`): é, por exemplo, o lado direito de um `a || b` que nunca chega a ser avaliado. O arquivo que o relatório de cobertura não traz não vai ao StrykerJS.
 
 As famílias são as cinco do Google. O que o StrykerJS tem além delas fica desligado.
 
@@ -606,23 +606,9 @@ O exemplo faz duas coisas independentes, e cada bloco pode ser usado sozinho. Se
 
 Não há mais nota de mutação em nenhuma linguagem, e a chave `thresholds.<linguagem>.min_score` deixou de existir: um `forja.toml` que ainda a traz em `[checks.mutation]` é recusado, com o caminho da chave na mensagem. Apague a chave.
 
-### Linha sem teste em arquivo que a cobertura não viu
+### Linha sem teste
 
-A linha sem teste é de `coverage`, e `mutation` só faz mutante em linha que tem teste. Um caso ainda fica aqui: o arquivo que o relatório de cobertura não traz, porque nenhum teste o carrega. `coverage` não tem como julgá-lo, e quem diz que uma linha nova dele tem código e não tem teste é quem faz os mutantes. O resultado é reprovado, com um achado por linha, que traz o arquivo e o número da linha:
-
-```text
-no test runs this new line; a test for it is needed before mutation
-```
-
-Em observação, o achado só aparece no relatório. Em bloqueio, a tentativa volta ao agente com a lista de linhas. Como `mutation` nasce em observação, esse caso só trava a tentativa se a mutação foi promovida a bloqueio. Vale também para linha de código árido, e não é cobrada uma vez só, como o mutante vivo: reprova toda vez.
-
-Quem diz que uma linha nova desse arquivo tem código e não tem teste:
-
-| Linguagem | Quem diz | Quando |
-| --- | --- | --- |
-| Go, só no arquivo que uma restrição de build tira da compilação | a Forja: a linha em que as alterações da tabela de Go cabem | antes de qualquer mutante |
-| Python, só no arquivo em pasta sem `__init__.py` | o cosmic-ray: a linha em que ele lista um mutante de uma das cinco famílias | depois de listar, antes de rodar qualquer mutante |
-| JavaScript e TypeScript, só no arquivo que o projeto tira da cobertura; Java e C# | o StrykerJS, o PIT ou o Stryker.NET: a linha em que ele fez um mutante de uma das famílias e nenhum teste o matou (`uncovered` ou `survived`) | depois que a ferramenta rodou |
+`mutation` não tem achado de linha sem teste. A linha acrescentada que nenhum teste executa é de `coverage`, que roda antes; `mutation` só faz mutante na linha que o relatório de cobertura mostra que tem teste, igual nas seis linguagens.
 
 ### Quando um mutante vive
 

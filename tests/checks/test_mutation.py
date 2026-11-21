@@ -16,8 +16,8 @@ from forja.checks.mutation import (
     AdapterRunner,
     Killer,
     MutationCheck,
-    build_mutants,
     changed_lines,
+    chosen_mutants,
     failed_test,
     in_order,
     judged_first,
@@ -27,7 +27,6 @@ from forja.checks.mutation import (
     mutant_id,
     of_language,
     save_killers,
-    untested_lines,
     with_a_test,
     worker_count,
 )
@@ -124,19 +123,18 @@ def test_only_the_lines_a_file_gained_are_mutated(tmp_path: Path) -> None:
     )
     coverage = CoverageReport({"p.go": FileCoverage(covered=frozenset({4, 5}), tests={})})
 
-    mutants = build_mutants(tmp_path, {"p.go": frozenset({5})}, coverage)
+    mutants = chosen_mutants(tmp_path, {"p.go": frozenset({5})}, coverage, "run")
 
     assert [(m.line, m.change) for m in mutants] == [(5, "- -> +")]
     assert mutants[0].covered
 
 
-def test_a_changed_line_no_test_runs_gives_an_uncovered_mutant(tmp_path: Path) -> None:
+def test_a_changed_line_no_test_runs_gets_no_mutant(tmp_path: Path) -> None:
     (tmp_path / "p.go").write_text("package p\n\nfunc f(a, b int) int {\n\treturn a - b\n}\n")
     covered = CoverageReport({"p.go": FileCoverage(covered=frozenset({3}), tests={})})
 
     for report in (covered, CoverageReport({})):
-        (mutant,) = build_mutants(tmp_path, {"p.go": frozenset({4})}, report)
-        assert not mutant.covered
+        assert chosen_mutants(tmp_path, {"p.go": frozenset({4})}, report, "run") == []
 
 
 @pytest.mark.parametrize(
@@ -157,10 +155,9 @@ def test_a_site_counts_as_covered_by_its_own_line_or_the_line_its_statement_star
     )
     coverage = CoverageReport({"p.go": FileCoverage(covered=frozenset(covered), tests={})})
 
-    (mutant,) = build_mutants(tmp_path, {"p.go": frozenset({5})}, coverage)
+    mutants = chosen_mutants(tmp_path, {"p.go": frozenset({5})}, coverage, "run")
 
-    assert (mutant.line, mutant.change) == (5, "- -> +")
-    assert mutant.covered is runs
+    assert [(m.line, m.change) for m in mutants] == ([(5, "- -> +")] if runs else [])
 
 
 def test_a_file_the_rules_cannot_read_leaves_the_measurement_undecided(tmp_path: Path) -> None:
@@ -169,7 +166,9 @@ def test_a_file_the_rules_cannot_read_leaves_the_measurement_undecided(tmp_path:
     coverage = CoverageReport({})
 
     with pytest.raises(Undecided) as stop:
-        build_mutants(tmp_path, {"broken.go": frozenset({3}), "p.go": frozenset({4})}, coverage)
+        chosen_mutants(
+            tmp_path, {"broken.go": frozenset({3}), "p.go": frozenset({4})}, coverage, "run"
+        )
 
     result = stop.value.result
     assert isinstance(result, Inconclusive)
@@ -325,19 +324,6 @@ def test_a_test_command_that_cannot_start_means_the_tests_did_not_run(tmp_path: 
         asyncio.run(runner(tmp_path, 20.0))
 
 
-def test_untested_lines_are_the_mutable_lines_of_the_files_the_coverage_never_saw() -> None:
-    report = CoverageReport(
-        {"a.py": FileCoverage(covered=frozenset({1}), missed=frozenset({2, 9}))}
-    )
-    mutants = [
-        Mutant("a.py", 2, "- -> +", "f", b"", covered=False),  # of the coverage check
-        Mutant("b.py", 4, "- -> +", "f", b"", covered=False),
-    ]
-
-    assert untested_lines(mutants, report) == {"b.py": [4]}
-    assert untested_lines(mutants[:1], report) == {}
-
-
 def test_the_lines_the_coverage_says_no_test_ran_are_left_out_of_what_is_mutated() -> None:
     report = CoverageReport(
         {
@@ -347,8 +333,10 @@ def test_the_lines_the_coverage_says_no_test_ran_are_left_out_of_what_is_mutated
     )
     lines = {"a.py": frozenset({1, 2, 3}), "b.py": frozenset({4}), "c.py": frozenset({1})}
 
-    # a file the report never saw keeps its lines; one with no line left is gone
-    assert with_a_test(lines, report) == {"a.py": frozenset({1, 3}), "b.py": frozenset({4})}
+    # line 3 of a.py has no code for the coverage tool, and stays; b.py, that the report never
+    # saw, is gone with every line, as is c.py, with no line left
+    assert with_a_test(lines, report) == {"a.py": frozenset({1, 3})}
+    assert with_a_test(lines, CoverageReport({})) == {}
 
 
 def test_a_language_gets_only_its_own_files_and_script_languages_share_rules() -> None:
@@ -373,7 +361,7 @@ def test_a_mutant_carries_the_id_the_mutator_gives_it_and_the_lines_that_count_f
     (tmp_path / "p.go").write_text(source)
     coverage = CoverageReport({"p.go": FileCoverage(covered=frozenset({4}), tests={})})
 
-    (mutant,) = build_mutants(tmp_path, {"p.go": frozenset({5})}, coverage)
+    (mutant,) = chosen_mutants(tmp_path, {"p.go": frozenset({5})}, coverage, "run")
 
     (site,) = [s for s in discover(source, "p.go") if s.line == 5]
     assert mutant.id == mutant_id("p.go", site)

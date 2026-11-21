@@ -9,12 +9,8 @@ that live one is shown for a line and seven for a file (``forja.mutation.choice`
 are where the Forja makes the mutants itself.
 
 A mutant lives when every test that ran passed, and also when the tool found no test that reaches
-it: the line is one a test runs, or the attempt would have been turned back for a line with no
-test, so the code is reached by the tests and the change is seen by none.
-
-The tool also says which lines have code a test should run, in a file the coverage report never
-saw (no test loads it): the ones it can make a mutant on (``makeable``, for a tool that lists its
-mutants before any runs) or the ones it made a mutant on that no test killed (``unreached``).
+it: the line is one a test runs, because no line the coverage report has as run by no test is
+handed to the tool, so the code is reached by the tests and the change is seen by none.
 """
 
 import ast
@@ -551,46 +547,6 @@ def chosen(
             names.setdefault(site, mutant.id)
     candidates = one_for_each_place(list(names), source, path, seed)
     return [(site, names[site]) for site in choose(candidates, source, path, seed)]
-
-
-def makeable(mutants: Sequence[ToolMutant], source: str, path: str) -> frozenset[int]:
-    """The lines of the file ``path``, whose text is ``source``, that a tool that lists its
-    ``mutants`` can make one on, of a family of the method, in arid code or not: the lines that
-    have code a test should run, in a file the coverage report never saw.
-
-    Same errors as ``chosen``."""
-    _, root = tree(source, path)
-    lines, starts = source.split("\n"), _offsets(source)
-    found = set()
-    for mutant in mutants:
-        if mutant.file != path or mutant.status is not MutantStatus.PENDING:
-            continue
-        site = _cosmic_ray_site(mutant, root, source, lines, starts, None)
-        if site is not None:
-            found.add(site.line)
-    return frozenset(found)
-
-
-def unreached(
-    mutants: Sequence[ToolMutant], source: str, path: str, report_format: ReportFormat
-) -> frozenset[int]:
-    """The lines of the file ``path``, whose text is ``source``, on which a tool that ran its
-    ``mutants`` made one of a family of the method that no test killed, in arid code or not. In
-    a file the coverage report never saw, they are lines no test runs, whether the tool says the
-    mutant was reached by no test or that it survived (as StrykerJS says, in a real run, of a
-    mutant in a file no test imports).
-
-    Same errors as ``shown``."""
-    _, root = tree(source, path)
-    lines, starts = source.split("\n"), _offsets(source)
-    found = set()
-    for mutant in mutants:
-        if mutant.file != path or mutant.status not in ALIVE:
-            continue
-        site = _ran_site(mutant, root, source, lines, starts, None, report_format)
-        if site is not None:
-            found.add(site.line)
-    return frozenset(found)
 
 
 def _ran_site(

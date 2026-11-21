@@ -398,17 +398,11 @@ def test_a_new_file_the_build_leaves_out_is_not_judged_by_the_coverage_check(
     assert result == Approved()
 
 
-def test_a_new_file_the_build_leaves_out_is_still_held_by_the_mutation_check(
-    repo: Repo, tmp_path: Path
+@pytest.mark.parametrize("name", list(LEFT_OUT))
+def test_a_new_file_the_build_leaves_out_is_not_held_by_the_mutation_check_either(
+    repo: Repo, tmp_path: Path, name: str
 ) -> None:
-    # the rules of the engine say which of its lines can change, and no test runs them
-    name = "tagged.go"
+    # nothing says a test runs its lines, and only what has a test is mutated
     change = {name: LEFT_OUT[name]}
 
-    result = judge_change(repo, tmp_path, BASE, change, name, GoAdapter())
-
-    assert isinstance(result, Rejected)
-    assert [(f.target, f.kind) for f in result.findings] == [
-        (f"{name}:6", FindingKind.UNTESTED_LINE)
-    ]
-    assert result.findings[0].message.endswith("before mutation")
+    assert judge_change(repo, tmp_path, BASE, change, name, GoAdapter()) == Approved()
