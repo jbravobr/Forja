@@ -18,7 +18,14 @@ from forja.checks.mutation import MutationCheck
 from forja.checks.tooling import Tools
 from forja.core.events import EventLog
 from forja.core.gates import GateInput
-from forja.core.gates.models import Approved, FindingKind, GateResult, Inconclusive, Rejected
+from forja.core.gates.models import (
+    Approved,
+    FindingKind,
+    GateResult,
+    Inconclusive,
+    InconclusiveReason,
+    Rejected,
+)
 from forja.core.states import ExecutionState, Level
 from forja.languages.csharp import CSharpAdapter
 from forja.languages.csharp.adapter import DOTNET_ENVIRONMENT
@@ -128,6 +135,73 @@ BASE = {
     "tests/Calc.Tests/Calc.Tests.csproj": TESTS,
     TEST_FILE: TEST_ADD + "}\n",
 }
+TEST_PROJECT = "tests/Calc.Tests/Calc.Tests.csproj"
+KIND = "{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}"
+
+
+def solution(*projects: str) -> str:
+    """A solution file with the projects named, each in ``src/<name>`` but the one of the tests."""
+    lines = ["Microsoft Visual Studio Solution File, Format Version 12.00"]
+    ids = []
+    for number, name in enumerate(projects, start=1):
+        folder = "tests" if name.endswith(".Tests") else "src"
+        guid = "{" + f"{number:08d}-{number:04d}-{number:04d}-{number:04d}-{number:012d}" + "}"
+        ids.append(guid)
+        lines.append(f'Project("{KIND}") = "{name}", "{folder}/{name}/{name}.csproj", "{guid}"')
+        lines.append("EndProject")
+    lines += ["Global", "\tGlobalSection(SolutionConfigurationPlatforms) = preSolution"]
+    lines += ["\t\tDebug|Any CPU = Debug|Any CPU", "\tEndGlobalSection"]
+    lines.append("\tGlobalSection(ProjectConfigurationPlatforms) = postSolution")
+    for guid in ids:
+        lines.append(f"\t\t{guid}.Debug|Any CPU.ActiveCfg = Debug|Any CPU")
+        lines.append(f"\t\t{guid}.Debug|Any CPU.Build.0 = Debug|Any CPU")
+    return "\n".join([*lines, "\tEndGlobalSection", "EndGlobal", ""])
+
+
+def static_class(namespace: str, name: str, method: str, body: str) -> str:
+    return (
+        f"namespace {namespace};\n\npublic static class {name}\n{{\n"
+        f"    public static int {method}(int a, int b)\n    {{\n        return {body};\n    }}\n}}\n"
+    )
+
+
+# no test loads any of these. The first is a class of the project the tests reference; the second
+# has no statement at all; the third is in another project the tests reference and none uses
+OTHER = static_class("Calc", "Other", "Sub", "a - b")
+SHAPE = "namespace Calc;\n\npublic interface IShape\n{\n    int Area();\n\n    string Name();\n}\n"
+UNUSED = static_class("Idle", "Unused", "Mul", "a * b")
+UNLOADED = {
+    "Calc.sln": solution("Calc", "Idle", "Calc.Tests"),
+    "src/Calc/Other.cs": OTHER,
+    "src/Calc/IShape.cs": SHAPE,
+    "src/Idle/Idle.csproj": LIBRARY,
+    "src/Idle/Unused.cs": UNUSED,
+    TEST_PROJECT: TESTS.replace(
+        '    <ProjectReference Include="../../src/Calc/Calc.csproj" />\n',
+        '    <ProjectReference Include="../../src/Calc/Calc.csproj" />\n'
+        '    <ProjectReference Include="../../src/Idle/Idle.csproj" />\n',
+    ),
+}
+# the brace that opens the body, the ``return`` and the brace that closes it, as coverlet names them
+UNRUN = [
+    (f"{file}:{line}", FindingKind.UNTESTED_LINE)
+    for file in ("src/Calc/Other.cs", "src/Idle/Unused.cs")
+    for line in (6, 7, 8)
+]
+# a project of the solution that the project of the tests does not reference
+UNREFERENCED = {
+    "Calc.sln": solution("Calc", "Lone", "Calc.Tests"),
+    "src/Lone/Lone.csproj": LIBRARY,
+    "src/Lone/Alone.cs": static_class("Lone", "Alone", "Mul", "a * b"),
+}
+# a file the project takes out of what it compiles
+LEFT_OUT = {
+    "src/Calc/Calc.csproj": LIBRARY.replace(
+        "</Project>",
+        '  <ItemGroup>\n    <Compile Remove="Excluded.cs" />\n  </ItemGroup>\n</Project>',
+    ),
+    "src/Calc/Excluded.cs": static_class("Calc", "Excluded", "Sub", "a - b"),
+}
 
 
 def write(root: Path, name: str, text: str) -> None:
@@ -142,13 +216,19 @@ def judge(
     change: dict[str, str] | str,
     adapter: CSharpAdapter | None = None,
     coverage: bool = False,
+    tests: bool = True,
 ) -> GateResult:
     """Commit the base solution, then write ``change`` over it and judge the production files it
     has: by the mutation check or, with ``coverage``, by the coverage check. A text alone is the
-    test file that goes with ``Sub`` added to the calculator."""
+    test file that goes with ``Sub`` added to the calculator. Without ``tests`` the solution has
+    no project of tests at all."""
     if isinstance(change, str):
         change = {PRODUCTION: WITH_SUB, TEST_FILE: change}
-    for name, text in BASE.items():
+    base = dict(BASE)
+    if not tests:
+        del base[TEST_PROJECT], base[TEST_FILE]
+        base["Calc.sln"] = solution("Calc")
+    for name, text in base.items():
         write(repo.path, name, text)
     repo.sh("add", "-A")
     repo.sh("commit", "-m", "solution")
@@ -173,7 +253,7 @@ def judge(
         host_env=host_env,
     )
     changes = asyncio.run(read_changes(repo.git.at(repo.path)))
-    production = tuple(name for name in change if name.startswith("src/"))
+    production = tuple(name for name in change if name.startswith("src/") and name.endswith(".cs"))
     data = GateInput(Path("."), "c" * 40, "t", "s", "a", values={})
     adapter = adapter or CSharpAdapter(stryker=STRYKER)
     if coverage:
@@ -259,6 +339,72 @@ def test_a_file_whose_only_mutant_is_the_body_of_a_method_emptied_is_approved(
     result = judge(repo, tmp_path, {"src/Calc/Names.cs": NAMES, TEST_FILE: uses})
 
     assert isinstance(result, Approved)
+
+
+def test_a_new_file_no_test_loads_is_rejected_by_the_coverage_check(
+    repo: Repo, tmp_path: Path
+) -> None:
+    """The report of coverlet brings the assemblies of the projects the project of the tests
+    references, whether a test loads them or not, so it brings the class no test loads, with its
+    lines as not run: in the project the tests use, and in a project they reference and never
+    use. A file with no statement is not in it."""
+    result = judge(repo, tmp_path, UNLOADED, coverage=True)
+
+    assert isinstance(result, Rejected), result
+    assert sorted((f.target, f.kind) for f in result.findings) == UNRUN
+
+
+@needs_stryker
+def test_a_new_file_no_test_loads_gets_no_mutant(repo: Repo, tmp_path: Path) -> None:
+    # its lines are of the coverage check: only what has a test is mutated
+    assert judge(repo, tmp_path, UNLOADED) == Approved()
+
+
+def test_a_project_the_tests_do_not_reference_is_not_judged_by_the_coverage_check(
+    repo: Repo, tmp_path: Path
+) -> None:
+    """``dotnet test`` does not build it, and the report of coverlet says nothing of its files:
+    the coverage check has no line of them to judge."""
+    result = judge(repo, tmp_path, UNREFERENCED, coverage=True)
+
+    assert result == Approved()
+
+
+@needs_stryker
+def test_a_project_the_tests_do_not_reference_is_not_held_by_the_mutation_check_either(
+    repo: Repo, tmp_path: Path
+) -> None:
+    # Stryker.NET makes its mutants in the projects the tests reference, and this is none of them
+    assert judge(repo, tmp_path, UNREFERENCED) == Approved()
+
+
+def test_the_coverage_check_cannot_judge_a_solution_with_no_project_of_tests(
+    repo: Repo, tmp_path: Path
+) -> None:
+    """With no test to run, the collector of coverlet never starts, and no report is written."""
+    result = judge(repo, tmp_path, {PRODUCTION: WITH_SUB}, coverage=True, tests=False)
+
+    assert isinstance(result, Inconclusive), result
+    assert result.reason is InconclusiveReason.TOOL_FAILED
+    assert "the report cannot be read" in result.detail
+
+
+def test_a_new_file_the_build_leaves_out_is_not_judged_by_the_coverage_check(
+    repo: Repo, tmp_path: Path
+) -> None:
+    """Coverlet reports what is in the assembly. Of a file the project does not compile the
+    report says nothing, and the coverage check has no line of it to judge."""
+    result = judge(repo, tmp_path, LEFT_OUT, coverage=True)
+
+    assert result == Approved()
+
+
+@needs_stryker
+def test_a_new_file_the_build_leaves_out_is_not_held_by_the_mutation_check_either(
+    repo: Repo, tmp_path: Path
+) -> None:
+    # Stryker.NET makes its mutants in what the project compiles, and this file is not of it
+    assert judge(repo, tmp_path, LEFT_OUT) == Approved()
 
 
 def test_without_stryker_net_the_gate_cannot_say(repo: Repo, tmp_path: Path) -> None:
