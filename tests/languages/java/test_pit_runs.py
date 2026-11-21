@@ -19,7 +19,14 @@ from forja.checks.mutation import MutationCheck
 from forja.checks.tooling import Tools
 from forja.core.events import EventLog
 from forja.core.gates import GateInput
-from forja.core.gates.models import Approved, FindingKind, GateResult, Rejected
+from forja.core.gates.models import (
+    Approved,
+    FindingKind,
+    GateResult,
+    Inconclusive,
+    InconclusiveReason,
+    Rejected,
+)
 from forja.core.states import ExecutionState, Level
 from forja.languages.java import JavaAdapter
 from forja.languages.java.adapter import JAVA_ENVIRONMENT
@@ -139,15 +146,19 @@ def judge(
     *,
     junit: int = 5,
     coverage: bool = False,
+    tests: bool = True,
 ) -> GateResult:
     """Commit the project, then write ``change`` over it and judge the files it has: by the
-    mutation check or, with ``coverage``, by the coverage check."""
+    mutation check or, with ``coverage``, by the coverage check. Without ``tests`` the project
+    has no test class at all."""
     base = {
         **BUILDS[tool, junit],
         ".gitignore": "build/\n.gradle/\ntarget/\n",
         PRODUCTION: CALC,
         TESTS: (JUPITER if junit == 5 else VINTAGE) + "}\n",
     }
+    if not tests:
+        del base[TESTS]
     for name, text in base.items():
         write(repo.path, name, text)
     repo.sh("add", "-A")
@@ -269,3 +280,91 @@ def test_a_project_of_junit_4_is_mutated_without_the_plugin_for_junit_5(
     result = judge(repo, tmp_path, {PRODUCTION: WITH_SUB, TESTS: calls}, tool, junit=4)
 
     only_on_the_subtraction(result)
+
+
+# -- the file no test loads: the report of JaCoCo brings every class the build compiles ------------
+
+SUB = "  public static int sub(int a, int b) {\n    return a - b;\n  }\n}\n"
+# a new class of a package that has tests, and one of a package with no test class
+UNLOADED = {
+    "src/main/java/com/acme/Other.java": "package com.acme;\n\npublic final class Other {\n" + SUB,
+    "src/main/java/com/acme/lone/Lone.java": (
+        "package com.acme.lone;\n\npublic final class Lone {\n" + SUB
+    ),
+}
+# the line of the class, where JaCoCo puts the constructor the compiler writes, and the body
+UNRUN = sorted(
+    (f"{name}:{line}", FindingKind.UNTESTED_LINE) for name in UNLOADED for line in (3, 5)
+)
+EXCLUDED = "src/main/java/com/acme/Excluded.java"
+# the build told to leave the new class out of what it compiles
+LEAVING_IT_OUT = {
+    "gradle": {
+        "build.gradle": JUNIT5 + "sourceSets { main { java { exclude '**/Excluded.java' } } }\n"
+    },
+    "maven": {
+        "pom.xml": pom("org.junit.jupiter", "junit-jupiter", "5.10.2").replace(
+            "</project>",
+            "  <build>\n    <plugins>\n      <plugin>\n"
+            "        <groupId>org.apache.maven.plugins</groupId>\n"
+            "        <artifactId>maven-compiler-plugin</artifactId>\n"
+            "        <configuration>\n          <excludes>\n"
+            "            <exclude>**/Excluded.java</exclude>\n"
+            "          </excludes>\n        </configuration>\n"
+            "      </plugin>\n    </plugins>\n  </build>\n</project>",
+        )
+    },
+}
+
+
+def left_out(tool: str) -> dict[str, str]:
+    return {
+        **LEAVING_IT_OUT[tool],
+        EXCLUDED: "package com.acme;\n\npublic final class Excluded {\n" + SUB,
+    }
+
+
+def test_a_new_file_no_test_loads_is_rejected_by_the_coverage_check(
+    repo: Repo, tmp_path: Path, tool: str
+) -> None:
+    """The report of JaCoCo is made from the classes the build compiled, not from the ones the
+    tests loaded, so it brings the class no test loads, with its lines as not run: in a package
+    that has tests, and in one with no test class."""
+    result = judge(repo, tmp_path, UNLOADED, tool, coverage=True)
+
+    assert isinstance(result, Rejected), result
+    assert sorted((f.target, f.kind) for f in result.findings) == UNRUN
+
+
+def test_a_new_file_no_test_loads_gets_no_mutant(repo: Repo, tmp_path: Path, tool: str) -> None:
+    # its lines are of the coverage check: only what has a test is mutated
+    assert judge(repo, tmp_path, UNLOADED, tool) == Approved()
+
+
+def test_the_coverage_check_cannot_judge_a_project_with_no_test_at_all(
+    repo: Repo, tmp_path: Path, tool: str
+) -> None:
+    """With no test to run, no data of the run is written, and JaCoCo makes no report of it: the
+    Maven plugin skips the goal and Gradle skips the task."""
+    result = judge(repo, tmp_path, UNLOADED, tool, coverage=True, tests=False)
+
+    assert isinstance(result, Inconclusive), result
+    assert result.reason is InconclusiveReason.TOOL_FAILED
+    assert "the report cannot be read" in result.detail
+
+
+def test_a_new_file_the_build_leaves_out_is_not_judged_by_the_coverage_check(
+    repo: Repo, tmp_path: Path, tool: str
+) -> None:
+    """JaCoCo only reports what the build compiled. Of a file the build leaves out the report
+    says nothing, and the coverage check has no line of it to judge."""
+    result = judge(repo, tmp_path, left_out(tool), tool, coverage=True)
+
+    assert result == Approved()
+
+
+def test_a_new_file_the_build_leaves_out_is_not_held_by_the_mutation_check_either(
+    repo: Repo, tmp_path: Path, tool: str
+) -> None:
+    # PIT makes its mutants in the classes the build compiled, and there is none of this file
+    assert judge(repo, tmp_path, left_out(tool), tool) == Approved()
