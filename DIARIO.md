@@ -18,7 +18,9 @@ O diário guarda só o que está aberto: o que não foi concluído, o que falta 
 - **Commitado a pedido do dono, em 17/11/2026:** as tarefas 1 a 5 da fila da cobertura num commit só, `f761c68` (38 arquivos), e o diário no commit seguinte. Um commit por tarefa pedia separar trechos misturados nos mesmos arquivos, e os estados do meio não seriam os verificados.
 - **Commitado a pedido do dono, em 21/11/2026:** a tarefa 6 da fila da cobertura em `cbde45d` (`tests/languages/java/test_pit_runs.py` e `docs/guia/gates/mutacao.md`), e este diário no commit seguinte. `mutacao-nova-abordagem` fica quatro commits à frente de `correcoes-p0`. A árvore do worktree ficou limpa.
 - **Remoto, conferido em 21/11 pelas referências locais, sem `fetch`:** nada foi enviado desde 16/11. `origin/correcoes-p0` está em `e6be960`, 34 commits atrás; `origin/mutacao-nova-abordagem` em `a1f39cf`, 34 atrás depois dos dois commits de 21/11; `main` em `699d936`.
-- **Em andamento:** a fila da cobertura. A tarefa 4 (Jest) mostrou perda no projeto pequeno, a fila parou e o dono a aceitou na mesma sessão (decisão 11). As tarefas 5 (Go), 6 (Java) e 7 (C#) foram entregues como prova: o perfil do `go test`, o relatório do JaCoCo e o do coverlet já traziam o arquivo, e `src` não mudou. A tarefa 8 (o fecho) é a próxima.
+- **Em andamento:** a fila da cobertura. A tarefa 4 (Jest) mostrou perda no projeto pequeno, a fila parou e o dono a aceitou na mesma sessão (decisão 11). As tarefas 5 (Go), 6 (Java) e 7 (C#) foram entregues como prova: o perfil do `go test`, o relatório do JaCoCo e o do coverlet já traziam o arquivo, e `src` não mudou. **A tarefa 8 (o fecho) está escrita, verificada e commitada (`f7658c3`):** a suíte completa com `slow` passou (11206 aprovados), medido antes e depois sem perda. Com ela a fila da cobertura está pronta; ficam os pontos 27 a 29 de "Abertos para o dono".
+- **Commitado a pedido do dono, em 21/11/2026 ("Commitar agora"):** a tarefa 8 em `f7658c3` (dois arquivos de `src`, seis de teste e `docs/guia/gates/mutacao.md`), e este diário no commit seguinte. `mutacao-nova-abordagem` fica oito commits à frente de `correcoes-p0`.
+- **Em andamento desde 21/11:** a fila do suporte por linguagem, item 1 (instalar dependência nova nas seis linguagens). O dono decidiu quem escreve a trava (decisão 12). Nada de `src` mudou ainda.
 - **Commitado a pedido do dono, em 21/11/2026 ("commite e siga para a proxima tarefa"):** a tarefa 7 da fila da cobertura em `a64f20f` (`tests/languages/csharp/test_mutation.py` e `docs/guia/gates/mutacao.md`), e este diário no commit seguinte. `mutacao-nova-abordagem` fica seis commits à frente de `correcoes-p0`.
 - **O engano de branch se repetiu em 21/11.** A sessão da tarefa 7 começou no checkout principal, leu o `DIARIO.md` velho de lá e reescreveu a tarefa 1 em `correcoes-p0`: trabalho pago duas vezes, percebido só ao achar `forja-fase4\cobertura\tarefa1` a `tarefa6` já existentes. Nada foi commitado. O dono mandou descartar; o classificador de permissões recusou o `git restore .`, e **o checkout principal ficou com 36 arquivos modificados e 2 novos, sem commit**, até o dono rodar o descarte (`git restore .` e apagar `src/forja/checks/coverage_gate.py` e `tests/checks/test_coverage_gate.py`, em `C:\Users\jbrav\source\forja`). O aviso do item acima não bastou: a sessão só lê este diário depois de já estar no worktree certo.
 - **Queda de luz em 17/11, entre 20:27 e 20:54,** com as tarefas 1 a 4 sem commit. Nada se perdeu: os 39 arquivos mexidos foram conferidos (nenhum vazio, nenhum byte nulo), o `git fsck` saiu limpo, não havia processo órfão, e a suíte rápida deu o mesmo resultado de antes da queda.
@@ -42,6 +44,10 @@ Não se reabrem nem se perguntam de novo.
 10. **Todas as ADRs saíram.** O gate `adr` do produto, que cobra registro de decisão no repositório do usuário, não mudou.
 11. **A perda fixa da cobertura com o Jest está aceita, tirando os `*.config.*`** (17/11, resposta à pergunta da tarefa 4 da fila da cobertura: "Aceitar, tirando os *.config.*"). O Jest sobe um grupo de processos para olhar os arquivos não carregados; no projeto pequeno o gate fica cerca de 0,3 s mais lento por execução.
 
+**Dependência nova (21/11/2026)**
+
+12. **A trava é escrita pela ferramenta da linguagem.** Quando a tentativa acrescenta uma dependência, o passo de instalação da Forja roda a ferramenta do ecossistema (`go`, `npm`, `dotnet`, Gradle), ela atualiza a trava que o projeto já tem, e a trava entra no commit da tentativa. Python fica como está: o `pip` não tem trava, e `uv.lock` e `poetry.lock` são de ferramentas que a Forja não roda; a diferença fica registrada. Resposta do dono à pergunta "Quem escreve a trava quando a tentativa acrescenta uma dependência?": "Ferramenta da linguagem".
+
 **Anteriores (14 e 15/11/2026)**
 
 - **Ferramenta nova:** o ecossistema oficial da Microsoft para o .NET é de código aberto, e nenhuma ferramenta oficial dele fica fora da Forja. Antes de incluir uma ferramenta nova, a licença é conferida no GitHub; se é de código aberto e a ferramenta é necessária, entra sempre.
@@ -56,7 +62,7 @@ Não se reabrem nem se perguntam de novo.
 - **Medição com perda para a fila e volta ao dono.** Cada tarefa de uma fila é medida antes de a seguinte começar.
 - **Modo manual só para a parte que roda ferramenta recém-baixada,** quando o classificador de permissões a recusar.
 
-## Fila da cobertura (em andamento)
+## Fila da cobertura (pronta e commitada)
 
 **Propósito:** a linha acrescentada que nenhum teste executa e o arquivo de produção que nenhum teste carrega passam a ser travados por uma verificação de cobertura, e o gate de mutação só muta o que tem teste, igual nas seis linguagens.
 
@@ -73,11 +79,9 @@ Uma tarefa por sessão, na ordem, com orçamento declarado e um processo pesado 
 | 5 | **Go.** | o mesmo, ou a prova de que o perfil já traz o arquivo | provado e verificado, commit `f761c68`; `src` não mudou |
 | 6 | **Java, com Maven e com Gradle.** | o mesmo, para o JaCoCo | provado e verificado, commit `cbde45d`; `src` não mudou |
 | 7 | **C#.** | o mesmo, para o coverlet | provado e verificado, commit `a64f20f`; `src` não mudou |
-| 8 | **Fecho:** saem `makeable`, `unreached`, `Untested` e o uso das regras de Go para dizer linha sem teste; a suíte completa com `slow`. | a leva pronta | a próxima |
+| 8 | **Fecho:** saem `makeable`, `unreached`, `Untested` e o uso das regras de Go para dizer linha sem teste; a suíte completa com `slow`. | a leva pronta | escrita e verificada, commit `f7658c3` |
 
-**O que se sabe para a tarefa 8:** o relatório de cobertura traz o arquivo de produção que nenhum teste carrega nas seis linguagens, com o mecanismo de cada ferramenta (em Python, o `source` do `coverage.py`; com o Vitest, o `coverage.include`; com o Jest, o `collectCoverageFrom`; em Go, o `-coverpkg=./...` que o adaptador já passava; em Java e em C#, nada: o JaCoCo e o coverlet já fazem o relatório do que foi compilado). O ponto 27 de "Abertos para o dono" (o projeto de C# que o projeto de testes não referencia) fica aberto e não segura o fecho, salvo se o dono disser o contrário.
-
-**O que a tarefa 8 desfaz:** enquanto o arquivo está fora do relatório, quem diz que a linha tem código é quem faz os mutantes (`makeable` em Python, só para o arquivo em pasta sem `__init__.py`; `unreached` em Java e em C#, e com o Vitest e o Jest só para o arquivo que o projeto tira da cobertura; as regras do motor em Go, só para o arquivo que uma restrição de build tira da compilação). Em Java e em C#, pelas provas das tarefas 6 e 7, o arquivo de código que fica fora do relatório é o que a ferramenta de mutação também não muta (em Java, o que o build não compila; em C#, esse e o do projeto que os testes não referenciam): `unreached` não acusa nada ali.
+**Como ficou, nas seis linguagens:** o relatório de cobertura traz o arquivo de produção que nenhum teste carrega, com o mecanismo de cada ferramenta (em Python, o `source` do `coverage.py`; com o Vitest, o `coverage.include`; com o Jest, o `collectCoverageFrom`; em Go, o `-coverpkg=./...` que o adaptador já passava; em Java e em C#, nada: o JaCoCo e o coverlet já fazem o relatório do que foi compilado). `coverage` reprova a linha acrescentada sem teste; `mutation` só faz mutante na linha de um arquivo que o relatório traz e que ele não dá como não executada, e não tem achado de linha sem teste. Do arquivo que o relatório não traz ninguém cobra a linha nova (ponto 28).
 
 ### Tarefa 1: escrita e verificada, commit `f761c68`
 
@@ -407,6 +411,62 @@ Orçamento declarado para a tarefa 7: 1 h 30, 8 núcleos na suíte rápida e 4 n
 
 **Não provado com ferramenta de verdade:** NUnit, MSTest e TUnit (só xUnit v2); `coverlet.msbuild` no lugar do coletor; projeto sem `coverlet.collector`, que o adaptador diz ficar sem relatório; solução com mais de um projeto de teste; projeto com `.runsettings` próprio ou com `Exclude`, `ExcludeByFile` ou `ExcludeByAttribute`; `record`, `struct`, classe parcial, classe aninhada, lambda e método `async` num arquivo que nenhum teste carrega; mais de um `TargetFramework`; solução `.slnx`; o `IncludeDirectory` com a pasta de saída que a Forja usa (`%LOCALAPPDATA%\forja\dotnet\<id>\bin`); projeto abaixo da raiz do repositório.
 
+### Tarefa 8, o fecho: escrita e verificada, commit `f7658c3`
+
+Em 21/11, na mesma sessão da tarefa 7, depois do commit dela ("commite e siga para a proxima tarefa"), sobre `e65df65`, no worktree. `checks/mutation.py` deixou de ter achado de linha sem teste. Mudaram dois arquivos de `src` (`checks/mutation.py` e `mutation/tool.py`), seis de teste e o guia (`docs/guia/gates/mutacao.md`): 142 linhas a mais e 400 a menos, contado o diário.
+
+Orçamento declarado: 3 h, 8 núcleos na suíte rápida e 4 nos `slow`, cerca de 1,5 milhão de tokens. As execuções longas somaram cerca de 1 h 10: a suíte rápida (285 s) e uma parte dela (140 s), a suíte completa (2346 s), quatro rodadas de medição, a mutação da própria Forja (cerca de 11 min) e o `mypy` duas vezes. O tempo de relógio e os tokens não foram medidos. Nenhum agente. **A sessão já passava de 500 mil tokens de contexto quando a tarefa começou** (medido pelo `/context` do dono): o dono mandou seguir sem `/clear`.
+
+**O que saiu, conferido no código:**
+
+- **De `checks/mutation.py`:** `build_mutants` (as regras do motor de Go dizendo linha sem teste), `untested_lines`, `Untested`, `_stop_at_untested`, `_untested`, `_unprotected` e o texto `before mutation`. `_alive_by_the_tool` e `_alive_of_the_chosen` deixaram de receber a cobertura. `_mutant` só faz mutante de lugar que um teste executa.
+- **De `mutation/tool.py`:** `makeable` e `unreached`.
+- **Do guia:** a seção "Linha sem teste em arquivo que a cobertura não viu", com a tabela de quem dizia a linha sem teste. No lugar ficou uma seção curta, "Linha sem teste".
+
+**Verificado, para o commit não pedir nova rodada:**
+
+- `ruff check .`, `ruff format --check src tests scripts/mutate.py` (688 arquivos) e `mypy` (687): limpos, no código final.
+- **Suíte completa com `slow`, `-n 4`,** com as ferramentas da Forja e o JDK no `PATH`, no código final: **11206 aprovados e 42 pulados, em 2346 s.** Não conferi quais são os 42. Nenhum arquivo de `src` nem de `tests` mudou depois dela.
+- Suíte rápida, `-n 8`, antes do último ajuste de teste: 10822 aprovados, 41 pulados e 1 falha, num auxiliar de `tests/checks/test_mutation_method.py` que perguntava por `p.go` num projeto de Python. Corrigido o auxiliar; a rápida inteira não rodou de novo sozinha, rodou dentro da completa.
+- Mutação da própria Forja pelo método, `scripts/mutate.py --max-workers 4`, com limite de tempo forçado, semente `b19e92f1`: 31 linhas mudadas em dois arquivos, 3 mutantes, todos mortos, código de saída 0. Log em `cobertura\tarefa8\mutate.log`.
+- Fim da sessão: nenhum processo de Python, .NET, Java ou Node vivo.
+
+**Medido antes e depois,** quatro rodadas, uma execução de cada vez, sem processo de ferramenta vivo antes. "Antes" é a árvore de `e65df65` (`cobertura\tarefa8\antes`). Nas rodadas pares o "depois" rodou primeiro. O gate 7 inteiro (`coverage` e depois `mutation`), em segundos:
+
+| Projeto | Antes (rodadas 1 a 4) | Depois (rodadas 1 a 4) | Veredito |
+| --- | --- | --- | --- |
+| Python, pequeno, caso aprovado | 4,35 / 4,49 / 4,38 / 4,25 | 4,42 / 4,30 / 4,58 / 4,25 | igual: aprovado |
+| Python, pequeno, caso rejeitado | 4,27 / 4,13 / 4,36 / 4,13 | 4,39 / 4,20 / 4,13 / 4,16 | igual: rejeitado em `mod.py:6`, `- -> *` |
+| Python, gerado | 6,69 / 7,00 / 6,71 / 6,94 | 6,66 / 6,83 / 6,60 / 6,87 | igual: aprovado |
+| Go, pequeno, caso aprovado | 2,59 / 2,53 / 2,64 / 2,64 | 2,53 / 2,54 / 2,56 / 2,55 | igual: aprovado |
+| Go, pequeno, caso rejeitado | 3,76 / 3,77 / 3,72 / 3,94 | 3,76 / 3,70 / 3,80 / 3,76 | igual: rejeitado em `calc.go:8` |
+| Go, gerado | 4,98 / 4,97 / 4,99 / 5,05 | 7,42 / 5,11 / 5,17 / 4,99 | igual: rejeitado em `calc.go:54` e `calc.go:81` |
+
+**Sem perda.** O 7,42 do Go gerado na rodada 1 não se repetiu nas outras três; a causa não foi achada, e por ele rodei as rodadas 3 e 4. Java, C#, JavaScript e TypeScript não foram medidos: o caminho deles só muda no arquivo fora do relatório de cobertura, que deixou de ir à ferramenta.
+
+**O que mudou de comportamento, para o dono:**
+
+1. **Do arquivo que o relatório de cobertura não traz ninguém mais cobra a linha nova,** em nenhuma linguagem e em nenhum modo. Antes, com a mutação promovida a bloqueio, quem fazia os mutantes acusava a linha. É o ponto 28.
+2. **Esse arquivo deixou de ganhar mutante,** também quando tem teste: é o caso do script que o projeto tira da cobertura (`omit`, `coverage.exclude`, `coveragePathIgnorePatterns`) e que os testes executam. Antes a ferramenta rodava nele, e o mutante que um teste matava passava.
+3. **No planejador, a função de um arquivo que o relatório não traz deixou de ser "fraca".** `coverage` não tem linha dele para acusar e `mutation.protects` responde que protege, sem mutante. Antes `weak_nets` a dava como fraca, e o planejador pedia testes antes da refatoração. É o ponto 29.
+
+**Decisões tomadas dentro da tarefa, para o dono vetar:**
+
+1. **O arquivo que o relatório não traz não ganha mutante.** Li assim a decisão 9 ("Só pode ser mutado o que possui teste") e o artigo (só a linha coberta do diff ganha mutante): sem relatório, nada diz que um teste executa a linha. A outra saída era continuar mandando o arquivo à ferramenta e contar o mutante vivo dele como mutante vivo; em Go isso não existe, porque o motor só faz mutante em lugar coberto, e as seis linguagens ficariam diferentes.
+2. **As linhas que o relatório não lista num arquivo que ele traz continuam indo à mutação** (a linha de continuação de um comando, a de assinatura), como desde a tarefa 1 (`with_a_test`).
+3. **`Mutant.covered` ficou no modelo do executor,** sempre verdadeiro no que o gate faz. É do executor, que o `scripts/mutate.py` também usa; não mexi.
+4. **Os testes de `build_mutants` passaram a `chosen_mutants`** (as linhas que contam para um lugar, o arquivo que as regras não leem, o nome do mutante), e os de `makeable` e `unreached` saíram com as funções.
+5. **O teste de Go do arquivo fora do build virou:** `mutation` aprova os dois arquivos (`tagged.go` e `calc_plan9.go`), como `coverage`.
+
+**Não rodou:** `forja` pelo executável; execução com agente real; Linux e macOS. A medição de Java, C#, JavaScript e TypeScript.
+
+**Não provado com ferramenta de verdade, depois do fecho:** o módulo de Python em pasta sem `__init__.py` e o script que o projeto tira da cobertura com o Vitest e com o Jest (aprovados pelas duas verificações, pelo código; não há teste com a ferramenta de verdade para eles). Em Go, em Java e em C# o arquivo fora do relatório tem teste com a ferramenta de verdade, e passou na suíte completa.
+
+**Achados fora da tarefa, não tratados:**
+
+- O comentário de abertura de `mutation/tool.py` ainda diz que a ferramenta roda "every mutant of the classes they are in" para o PIT; não conferi se continua certo.
+- `docs/guia/gates/mutacao.md` tem mais de 800 linhas e junta os gates 7 e 8; `coverage` não tem página própria.
+
 ## Abertos para o dono
 
 ### Pontos sem resposta
@@ -456,6 +516,11 @@ Da fila da cobertura, tarefa 7 (21/11):
 
 27. **C#: o projeto da solução que o projeto de testes não referencia fica fora do relatório do coverlet,** e a linha nova dele ninguém cobra. O `dotnet test` da solução não o constrói. O coverlet tem a opção `IncludeDirectory`; numa sonda, com a solução construída antes e a pasta de saída do projeto nessa opção, o relatório trouxe o arquivo com as linhas como não executadas. Ligar pede três coisas: construir a solução inteira antes da cobertura; o adaptador saber a pasta de saída de cada projeto (com a Forja ela fica em `%LOCALAPPDATA%\forja\dotnet\<id>\bin\<projeto>\<configuração>`, visto na saída do build, e muda com a configuração e com o número de `TargetFramework`); e o ponto 18, porque hoje o arquivo desse projeto fica com o `.csproj` dele, onde o `dotnet test` não tem teste (não rodei esse caminho). Recomendo decidir junto com o ponto 18. Falta decidir se a Forja liga.
 
+Da fila da cobertura, tarefa 8 (21/11):
+
+28. **Do arquivo que o relatório de cobertura não traz ninguém cobra a linha nova,** em nenhuma linguagem: `coverage` não o julga e, desde o fecho, `mutation` não faz mutante nele. São o módulo de Python em pasta sem `__init__.py` que nenhum teste carrega (limite que o dono aceitou na tarefa 2: "OK"), o arquivo que o build não compila (Go, Java, C#), o projeto de C# que o de testes não referencia (ponto 27) e o arquivo que o próprio projeto tira da cobertura (`omit`, `coverage.exclude`, `coveragePathIgnorePatterns`, `ExcludeByFile`). No último caso basta a configuração do projeto para um arquivo sair das duas verificações; não conferi se o gate de escopo deixa uma tentativa mexer nessa configuração. Falta decidir se a Forja acusa a linha nova de um arquivo de produção que o relatório não traz, e como.
+29. **O planejador não dá mais como fraca a função de um arquivo que o relatório não traz.** Antes do fecho `weak_nets` a dava como fraca, pela mutação. Falta decidir se a função de que nada foi medido entra como fraca.
+
 ### Para discutir depois de fechadas as demandas deste diário
 
 Pedido do dono em 17/11/2026. Saíram da leitura de dois artigos da Anthropic: "Claude Managed Agents" e "Building verification loops in Claude Code with skills". Os artigos e o mapa de como a Forja instrui e confere os agentes foram lidos por agentes de leitura; nada foi conferido por mim no código, e nenhuma mudança foi feita.
@@ -489,7 +554,7 @@ Pedido do dono em 17/11/2026. Saíram da leitura de dois artigos da Anthropic: "
 
 **Em nenhuma entrada rodou:** execução com agente real, e com ela o caminho de `blocking` de ponta a ponta com uma CLI de verdade; `forja instalar`, `forja doctor` e `forja` pelo executável (também com um `forja.toml` que traga `min_score`); Linux e macOS.
 
-**Suíte completa com `slow`:** a última rodada inteira é a da tarefa 9 da fila da mutação, 11163 aprovados e 42 pulados, antes de três mudanças dela (`survived` na regra da linha sem teste, em `mutation/tool.py`; o script; dois testes novos com ferramenta de verdade). Não rodou depois, nem na tarefa 1 da cobertura. É do fecho da fila da cobertura.
+**Suíte completa com `slow`:** a última rodada inteira é a do fecho da fila da cobertura, em 21/11/2026, no código final da tarefa 8: 11206 aprovados e 42 pulados, em 2346 s, com `-n 4`. A anterior era a da tarefa 9 da fila da mutação (11163 aprovados e 42 pulados).
 
 **Não provado com a ferramenta de verdade:**
 
@@ -587,7 +652,7 @@ Pedido do dono em 17/11/2026. Saíram da leitura de dois artigos da Anthropic: "
 - **`scripts/mutate.py`:** muta só as linhas mudadas desde o `HEAD` (ou desde `--base <commit>`), pelo cosmic-ray da Forja e pelo método; um arquivo dado na linha de comando só restringe. Rodar antes do commit, ou com `--base` depois dele. Imprime a semente, e `--seed <semente>` repete a escolha. Termina em 3 com mutante vivo. A cobertura por teste leva cerca de 7 minutos. `--reuse-coverage` só vale enquanto nem os testes nem as linhas do arquivo-fonte mudaram desde a cobertura.
 - **`--max-workers 4` no `scripts/mutate.py`:** é a condição em que a memória foi medida (pico de 22,7 GB comprometidos). Com oito, a máquina ficou sem memória em 16/11, e o que a esgotou não foi achado.
 - **As ferramentas da Forja estão em `%LOCALAPPDATA%\forja\tools`,** e os testes `slow` que as usam são pulados sem elas no `PATH`: `google-java-format\2.0.0`, `pmd\7.29.0\pmd-bin-7.29.0\bin`, `prettier\3.10.1\node_modules\prettier\bin`, `eslint\10.15.0\node_modules\eslint\bin`, `stryker-js\10.1.1\node_modules\@stryker-mutator\core\bin`, `pit\1.30.2`, `stryker-net\5.1.0\tools\net10.0\any` e `cosmic-ray\8.9.0\Scripts`.
-- **Para rodar a suíte com as ferramentas e o JDK no `PATH`:** `suite.ps1 -minutos <n> -nome <log> -pytest "<argumentos>"`, em `%LOCALAPPDATA%\forja-fase4\cobertura\tarefa1` e, igual, em `cobertura\tarefa2`, `cobertura\tarefa3`, `cobertura\tarefa4`, `cobertura\tarefa5`, `cobertura\tarefa6` e `cobertura\tarefa7` (o log fica ao lado do script). Os argumentos são separados por espaço: uma expressão de `-k` ou de `-m` com espaço não passa. `mutar.ps1`, na mesma pasta, é o que rodou o `scripts/mutate.py` nas duas últimas tarefas.
+- **Para rodar a suíte com as ferramentas e o JDK no `PATH`:** `suite.ps1 -minutos <n> -nome <log> -pytest "<argumentos>"`, em `%LOCALAPPDATA%\forja-fase4\cobertura\tarefa1` e, igual, em `cobertura\tarefa2`, `cobertura\tarefa3`, `cobertura\tarefa4`, `cobertura\tarefa5`, `cobertura\tarefa6`, `cobertura\tarefa7` e `cobertura\tarefa8` (o log fica ao lado do script). Os argumentos são separados por espaço: uma expressão de `-k` ou de `-m` com espaço não passa. `mutar.ps1`, na mesma pasta, é o que rodou o `scripts/mutate.py` nas duas últimas tarefas.
 - **A ferramenta de shell corta em 10 minutos o comando em primeiro plano:** acima disso, em segundo plano.
 - **Mudar a versão de uma ferramenta npm** é mudar o `package.json` em `src/forja/toolchain/npm/<nome>`, refazer as travas (`npm install --package-lock-only --ignore-scripts`) e pôr no manifesto o tamanho e o `dist.integrity` do pacote, em hexadecimal.
 
@@ -622,7 +687,7 @@ Pedido do dono em 17/11/2026. Saíram da leitura de dois artigos da Anthropic: "
 
 Nada foi apagado nem conferido.
 
-- `%LOCALAPPDATA%\forja-fase4`: os medidores, as provas de cada ferramenta, os resultados e as árvores `antes` das tarefas da fila da mutação e da cobertura, uma pasta por linguagem e por tarefa. Em uso: `cobertura\tarefa1`, `cobertura\tarefa2` (a árvore `antes`, `medir.ps1`, `medir.py`, `suite.ps1`, `resultados.jsonl` e os logs `py-mutation` e `slow-checks`), `cobertura\tarefa3` (o mesmo, com os logs `ts-vitest`, `slow-ts` e `slow-ts-rs`), `cobertura\tarefa4` (o mesmo, com os logs `ts-jest`, `slow-ts` e `slow-ts-2`), `cobertura\tarefa5` (`montar.py` e `provar.ps1 -modulo <nome>`, que montam e rodam os três módulos de Go da prova em `prova`; `suite.ps1`; os logs `sonda` e `go-mutation`; sem árvore `antes`, porque nada foi medido), `cobertura\tarefa6` (`montar.py`, que monta os três projetos de Java da prova em `prova`; `provar.ps1 -projeto <nome> -ferramenta maven|gradle`, que roda o comando de cobertura do adaptador com limite de tempo e mostra o relatório pelo `ler.py`; `suite.ps1`; os logs `prova-*`, `java-pit-1`, `java-sonda`, `java-sonda-2` e `java-mutation`; sem árvore `antes`), `cobertura\tarefa7` (`montar.py`, que monta as três soluções de C# da prova em `prova`; `provar.py <pasta> [minutos]`, rodado com `uv run --directory <worktree> python`, que roda o plano de cobertura do adaptador com limite de tempo e mostra o relatório cru e como a Forja o lê; `suite.ps1`; os logs `prova-*`, `sonda-build`, `sonda-include-directory` e `cs-mutation`; sem árvore `antes`; as pastas `bin` e `obj` das duas sondas ficaram dentro de `prova\com-teste`) e os medidores listados acima.
+- `%LOCALAPPDATA%\forja-fase4`: os medidores, as provas de cada ferramenta, os resultados e as árvores `antes` das tarefas da fila da mutação e da cobertura, uma pasta por linguagem e por tarefa. Em uso: `cobertura\tarefa1`, `cobertura\tarefa2` (a árvore `antes`, `medir.ps1`, `medir.py`, `suite.ps1`, `resultados.jsonl` e os logs `py-mutation` e `slow-checks`), `cobertura\tarefa3` (o mesmo, com os logs `ts-vitest`, `slow-ts` e `slow-ts-rs`), `cobertura\tarefa4` (o mesmo, com os logs `ts-jest`, `slow-ts` e `slow-ts-2`), `cobertura\tarefa5` (`montar.py` e `provar.ps1 -modulo <nome>`, que montam e rodam os três módulos de Go da prova em `prova`; `suite.ps1`; os logs `sonda` e `go-mutation`; sem árvore `antes`, porque nada foi medido), `cobertura\tarefa6` (`montar.py`, que monta os três projetos de Java da prova em `prova`; `provar.ps1 -projeto <nome> -ferramenta maven|gradle`, que roda o comando de cobertura do adaptador com limite de tempo e mostra o relatório pelo `ler.py`; `suite.ps1`; os logs `prova-*`, `java-pit-1`, `java-sonda`, `java-sonda-2` e `java-mutation`; sem árvore `antes`), `cobertura\tarefa7` (`montar.py`, que monta as três soluções de C# da prova em `prova`; `provar.py <pasta> [minutos]`, rodado com `uv run --directory <worktree> python`, que roda o plano de cobertura do adaptador com limite de tempo e mostra o relatório cru e como a Forja o lê; `suite.ps1`; os logs `prova-*`, `sonda-build`, `sonda-include-directory` e `cs-mutation`; sem árvore `antes`; as pastas `bin` e `obj` das duas sondas ficaram dentro de `prova\com-teste`), `cobertura\tarefa8` (a árvore `antes`, de `e65df65`; `medir.ps1 <rodada> -ordem antes,depois`, que roda `medir.py` e `medir_go.py` nas duas árvores; `resultados.jsonl`, com as quatro rodadas; `suite.ps1` e o log `completa`; `mutar.ps1` e `mutate.log`) e os medidores listados acima.
 - `%LOCALAPPDATA%\forja-fase3` e `~/forja-fase3` no WSL (1,7 GB; desfaz com `rm -rf ~/forja-fase3`): o material e as ferramentas do levantamento da fase 3 da leva de desempenho, que está encerrada.
 - `%TEMP%`: 40 pastas `forja-fase4-jest-*` em 17/11 (o medidor do Jest deixa a pasta de cada caso, com o `.git` dentro; 12 são da tarefa 4 da cobertura), e pastas `forja-mutants-*`, `forja-canary-*`, `forja-fase4-*`, `forja-tarefa4-*` a `forja-tarefa8-*`, `forja-t5-mvn` e dez `forja-captura-*` (pelo nome, de `scripts/capturas/terminal.py`).
 - `.metrics/mutate`, neste worktree e em `forja-verif`: o `scripts/mutate.py` não os lê nem os escreve mais. A pasta é ignorada pelo git e pode ser apagada.
