@@ -20,7 +20,7 @@ O diário guarda só o que está aberto: o que não foi concluído, o que falta 
 - **Remoto, conferido em 21/11 pelas referências locais, sem `fetch`:** nada foi enviado desde 16/11. `origin/correcoes-p0` está em `e6be960`, 34 commits atrás; `origin/mutacao-nova-abordagem` em `a1f39cf`, 34 atrás depois dos dois commits de 21/11; `main` em `699d936`.
 - **Em andamento:** a fila da cobertura. A tarefa 4 (Jest) mostrou perda no projeto pequeno, a fila parou e o dono a aceitou na mesma sessão (decisão 11). As tarefas 5 (Go), 6 (Java) e 7 (C#) foram entregues como prova: o perfil do `go test`, o relatório do JaCoCo e o do coverlet já traziam o arquivo, e `src` não mudou. **A tarefa 8 (o fecho) está escrita, verificada e commitada (`f7658c3`):** a suíte completa com `slow` passou (11206 aprovados), medido antes e depois sem perda. Com ela a fila da cobertura está pronta; ficam os pontos 27 a 29 de "Abertos para o dono".
 - **Commitado a pedido do dono, em 21/11/2026 ("Commitar agora"):** a tarefa 8 em `f7658c3` (dois arquivos de `src`, seis de teste e `docs/guia/gates/mutacao.md`), e este diário no commit seguinte. `mutacao-nova-abordagem` fica oito commits à frente de `correcoes-p0`.
-- **Em andamento desde 21/11:** a fila do suporte por linguagem, item 1 (instalar dependência nova nas seis linguagens). O dono decidiu quem escreve a trava (decisão 12). Nada de `src` mudou ainda.
+- **Em andamento desde 21/11:** a fila do suporte por linguagem, item 1 (instalar dependência nova nas seis linguagens). O dono decidiu quem escreve a trava (decisão 12). O plano, com sete tarefas, está em "Fila da dependência nova", commitado a pedido do dono ("commite") no commit seguinte a `0b22d7b`. Nada de `src` mudou ainda.
 - **Commitado a pedido do dono, em 21/11/2026 ("commite e siga para a proxima tarefa"):** a tarefa 7 da fila da cobertura em `a64f20f` (`tests/languages/csharp/test_mutation.py` e `docs/guia/gates/mutacao.md`), e este diário no commit seguinte. `mutacao-nova-abordagem` fica seis commits à frente de `correcoes-p0`.
 - **O engano de branch se repetiu em 21/11.** A sessão da tarefa 7 começou no checkout principal, leu o `DIARIO.md` velho de lá e reescreveu a tarefa 1 em `correcoes-p0`: trabalho pago duas vezes, percebido só ao achar `forja-fase4\cobertura\tarefa1` a `tarefa6` já existentes. Nada foi commitado. O dono mandou descartar; o classificador de permissões recusou o `git restore .`, e **o checkout principal ficou com 36 arquivos modificados e 2 novos, sem commit**, até o dono rodar o descarte (`git restore .` e apagar `src/forja/checks/coverage_gate.py` e `tests/checks/test_coverage_gate.py`, em `C:\Users\jbrav\source\forja`). O aviso do item acima não bastou: a sessão só lê este diário depois de já estar no worktree certo.
 - **Queda de luz em 17/11, entre 20:27 e 20:54,** com as tarefas 1 a 4 sem commit. Nada se perdeu: os 39 arquivos mexidos foram conferidos (nenhum vazio, nenhum byte nulo), o `git fsck` saiu limpo, não havia processo órfão, e a suíte rápida deu o mesmo resultado de antes da queda.
@@ -467,6 +467,66 @@ Orçamento declarado: 3 h, 8 núcleos na suíte rápida e 4 nos `slow`, cerca de
 - O comentário de abertura de `mutation/tool.py` ainda diz que a ferramenta roda "every mutant of the classes they are in" para o PIT; não conferi se continua certo.
 - `docs/guia/gates/mutacao.md` tem mais de 800 linhas e junta os gates 7 e 8; `coverage` não tem página própria.
 
+## Fila da dependência nova (plano de 21/11/2026; nada implementado)
+
+É o item 1 da fila do suporte por linguagem: instalar dependência nova só existe para PyPI.
+
+**Propósito.** A tentativa que acrescenta uma dependência ao manifesto passa pelo mesmo caminho nas seis linguagens: o agente pode editar só as dependências do manifesto; o nome novo é conferido no registro antes de qualquer download; a Forja instala com a ferramenta da linguagem, antes dos outros gates; a trava que o projeto já tem é atualizada pela ferramenta e entra no commit (decisão 12); o que impedir isso reprova a tentativa com o motivo.
+
+**O que existe hoje.** Lido por mim:
+
+- `checks/dependency_install.py` só olha manifesto de PyPI (`ECOSYSTEM`, `python_manifests`), e o único instalador é `run_python.install` (`cli/session.py:484`), que roda `pip install` no ambiente virtual da execução (`languages/python/environment.py`).
+- Só o adaptador de Python tem `only_dependencies_changed` e `declared_requirements` (`languages/python/manifest.py`). Sem `only_dependencies_changed` o gate de escopo recusa toda edição de manifesto (`checks/new_dependency.py:74`, `checks/scope.py:131`): fora de Python o agente não pode declarar dependência.
+- A instalação roda antes do gate de escopo (`orchestrator/measurer.py:780`). Em Python isso não instala o que não deve porque o `pip` só recebe os requisitos simples do registro.
+- O agente não commita: a Forja lê a mudança na árvore de trabalho e, aprovada a tentativa, commita tudo com `stage_all` (`orchestrator/workspace_git.py:427`). O que o instalador escrever na worktree entra nesse commit.
+
+Apontado pelo agente de leitura, não conferido por mim:
+
+- Os cinco ecossistemas já têm consulta ao registro (`checks/registries.py:135`) e leitura do manifesto: `go.mod`; `pom.xml` e `build.gradle(.kts)` em notação de texto (catálogo de versões não é lido); `.csproj`, `.props` e `packages.config`; `package.json`.
+- Nenhum comando de gate usa opção de trabalhar sem rede. Maven, Gradle e `dotnet` baixam sozinhos no build e nos testes, com o ambiente reduzido dos gates, que não leva proxy nem certificados.
+- JavaScript e TypeScript: o `node_modules` da worktree é um link para o do repositório (`core/dependencies.py:42`, `orchestrator/workspace_git.py:527`); nada instala o pacote novo.
+
+**O contrato, que a tarefa 1 fixa e as outras seguem.**
+
+1. Nada é instalado para um manifesto cuja edição não é só de dependência; o gate de escopo reprova depois. É preciso porque `go`, `mvn`, Gradle, `dotnet` e `npm` leem o manifesto inteiro.
+2. O nome novo é conferido no registro antes (`unproven_dependencies`, que já serve aos cinco).
+3. O instalador é do adaptador de cada linguagem, capacidade fora do `Protocol`, como `declared_dependencies`. A Forja o roda com o ambiente de instalação (proxy, certificados e as variáveis do ecossistema) e com limite de tempo.
+4. A trava é escrita pela ferramenta, na worktree, e entra no commit da etapa. O agente continua sem poder editá-la. A trava que a Forja escreveu não pode ser tomada por edição do agente quando a mesma worktree é julgada de novo (retomada).
+5. Instalador que falha reprova a tentativa, com as últimas linhas da saída dele.
+6. O ambiente do repositório não é tocado. Os caches do usuário (módulos de Go, `~/.m2`, `~/.gradle`, pacotes do NuGet, cache do npm) são os que o build já usa hoje.
+
+**As tarefas,** uma por vez, cada uma numa sessão:
+
+| # | Tarefa | Critério de pronto |
+|---|---|---|
+| 1 | **Contrato.** `dependency_install` deixa de ser só de PyPI; instalador por ecossistema; os itens 1 e 4 do contrato. | Python com os mesmos vereditos; suíte rápida e os testes de Python. |
+| 2 | **Go.** `go.mod`: só linhas `require`. Comando que baixa e escreve o `go.sum`. | Teste `slow` com módulo de verdade: instala, o `go.sum` muda, o build passa; nome inventado e edição fora de `require` não instalam. |
+| 3 | **Java com Maven.** `pom.xml`: só `<dependency>` em `<dependencies>`. `dependency:resolve`. | O mesmo, mais o reator com módulo irmão. |
+| 4 | **Java com Gradle.** `build.gradle(.kts)`: só linha de dependência em notação de texto. `gradle.lockfile` quando o projeto tem. | O mesmo, com e sem trava. |
+| 5 | **C#.** `PackageReference` e `PackageVersion`. `dotnet restore`; `packages.lock.json` quando o projeto tem. | O mesmo, com e sem trava. |
+| 6 | **JavaScript e TypeScript,** pelo `npm`. `package.json`: só as seções de dependência, com pacote do registro. `node_modules` próprio da worktree; `package-lock.json`. | O mesmo, num projeto de JavaScript e num de TypeScript; o `node_modules` do repositório igual antes e depois. |
+| 7 | **Fecho.** Guia (`gates/seguranca-e-dependencias.md`, `ambiente.md`, `gates/README.md`), suíte completa com `slow`, mutação da Forja no diff. | A leva pronta. |
+
+**Verificação e medição de cada tarefa.** `ruff`, `mypy`, suíte rápida e os testes `slow` da linguagem. Medido antes e depois, na mesma sessão e com a ordem invertida: o tempo do julgamento de uma tentativa sem dependência nova, que não pode piorar; e o tempo do passo com uma dependência nova, que é custo novo e fica registrado. Perda para a fila.
+
+**Decisões minhas, para o dono vetar.**
+
+- **JavaScript e TypeScript: a worktree ganha um `node_modules` próprio (cópia) na primeira dependência nova.** Instalar pelo link mudaria o `node_modules` do repositório, e em Python o ambiente do repositório não é tocado. O custo da cópia é medido na tarefa 6.
+- **Só `npm`.** A Forja só roda `npm` hoje. Projeto com `yarn.lock`, `pnpm-lock.yaml` ou `bun.lock` continua com a edição do manifesto recusada.
+- **Os scripts de instalação dos pacotes rodam,** como no `pip`: é o limite já escrito no guia ("Instalar executa código do pacote"). O `npm install` roda também os scripts do próprio projeto (não confirmado na documentação). A outra saída é `--ignore-scripts`, que quebra pacote com passo nativo.
+- **Maven, Gradle e C# ganham um passo de download** antes dos gates, embora o build baixe sozinho: é o passo que leva proxy e certificados, e o motivo da reprovação passa a ser o da instalação.
+- **Gradle: o catálogo de versões (`libs.versions.toml`) continua fora.** A Forja não o lê hoje; dependência declarada por ele segue recusada.
+
+**O que a documentação diz e não diz.** Lido por agentes de leitura em 21/11, não conferido por mim nas páginas. O que ela não diz é provado por sonda dentro da tarefa.
+
+- **Go** (`go.dev/ref/mod`): sem `-mod`, vale `-mod=readonly`, e o `go` acusa erro em vez de mudar o `go.mod`. `go mod tidy` acrescenta as entradas que faltam no `go.sum` e tira o `require` do módulo que nenhum pacote importa: não serve antes de o código importar o módulo. A referência não diz se `go mod download` e `go get` escrevem o `go.sum`. `-modfile` troca o `go.mod` e o `go.sum` por outros.
+- **Maven** (plugin de dependência 3.11.0): `dependency:resolve` resolve as dependências do projeto; `dependency:go-offline`, também as dos plugins. As páginas não dizem se artefato que falta falha o build, nem o que acontece com módulo irmão não instalado. Não mencionam trava. Proxy: `settings.xml`; variáveis lidas: `MAVEN_OPTS`, `MAVEN_ARGS`.
+- **Gradle** (9.9.2): não há tarefa nomeada que resolva tudo sem compilar; `dependencies` mostra as configurações de um projeto, e a página não diz se a dependência que não resolve falha a execução. `gradle.lockfile` fica na raiz de cada projeto; `--write-locks` cria ou regrava o estado; a trava não é escrita se o build falha. A página da verificação de dependências veio vazia.
+- **.NET:** `dotnet build` e `dotnet test` restauram sozinhos. O projeto entra na trava por `RestorePackagesWithLockFile` ou por ter um `packages.lock.json`; o `restore` a atualiza quando as dependências mudam, e `--locked-mode` falha nesse caso. Variáveis: `NUGET_PACKAGES`, `NUGET_HTTP_CACHE_PATH`, `http_proxy`, `no_proxy`. Os arquivos `build/<id>.props` e `.targets` do pacote são avaliados no build.
+- **npm:** as seis páginas vieram vazias ao leitor. A documentação vem junto com o `npm` instalado; é lida na tarefa 6.
+
+**Orçamento.** A fase de plano gastou uma sessão de leitura: um agente de leitura no código e cinco na documentação (cerca de 360 mil tokens de subagente, pelo que os agentes relataram). Cada tarefa declara o seu ao começar; a estimativa é de uma a duas horas e a suíte com quatro núcleos.
+
 ## Abertos para o dono
 
 ### Pontos sem resposta
@@ -533,7 +593,7 @@ Pedido do dono em 17/11/2026. Saíram da leitura de dois artigos da Anthropic: "
 
 **Fila do suporte por linguagem,** depois da fila da cobertura:
 
-1. Instalar dependência nova só existe para PyPI (`checks/dependency_install.py`).
+1. Instalar dependência nova só existe para PyPI (`checks/dependency_install.py`). O plano está em "Fila da dependência nova"; a próxima é a tarefa 1 dela, o contrato.
 2. `red_green` só reconhece o erro do próprio teste em Python.
 
 **Decidido pelo dono, com mudança em `src`:**
