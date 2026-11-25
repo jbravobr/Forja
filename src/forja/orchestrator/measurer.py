@@ -45,9 +45,12 @@ from forja.checks.dependency_audit import DependencyAuditCheck, is_artifact
 from forja.checks.dependency_cycles import DependencyCyclesCheck
 from forja.checks.dependency_install import (
     DependencyInstallCheck,
-    Installer,
-    install_findings,
-    requirements_of,
+    Installation,
+    Installers,
+    Written,
+    install_dependencies,
+    locks_of,
+    written_by,
 )
 from forja.checks.differential import DifferentialCheck
 from forja.checks.differential_base import DifferentialBase
@@ -114,7 +117,6 @@ from forja.core.events import EventLog, LogEventSink, OpenOperation
 from forja.core.gates import (
     Check,
     CheckSettings,
-    Finding,
     GateInput,
     GatePipeline,
     Inconclusive,
@@ -138,6 +140,7 @@ BASE_METRICS_FILE = "base-metrics.json"
 DIFFERENTIAL_DIRECTORY = "differential"
 # the test that killed each mutant, for the order of the tests in the next attempt
 MUTATION_HISTORY_FILE = "mutation/killers.json"
+INSTALLED_DIRECTORY = "installed"  # what the installers wrote in each attempt's worktree
 STATIC_METRICS = (
     "lint_violations",
     "max_ccn",
@@ -190,6 +193,7 @@ class _Read:
     test_texts: dict[str, str]
     artifacts: dict[str, str]
     declared: dict[str, str]
+    written: tuple[str, ...]  # what an installer wrote here before, left out of ``changes``
     # known only after the dependencies are installed
     production: tuple[str, ...] = ()
     active: tuple[ScopedAdapter, ...] = ()
@@ -221,9 +225,11 @@ class PipelineMeasurer:
         markers: Sequence[Marker] = MARKERS,
         fact_ids: frozenset[str] = frozenset(),
         differential_cases: Iterable[DifferentialCase] = (),
-        installer: Installer | None = None,
+        installers: Installers | None = None,
     ) -> None:
-        self._installer = installer
+        self._installers = installers or {}
+        # what the installers wrote in the worktree of each attempt, which is not the agent's
+        self._written = Written(workdir / INSTALLED_DIRECTORY)
         self._adapters = adapters
         self._git = git
         self._log = log
@@ -316,10 +322,16 @@ class PipelineMeasurer:
                     await tools.run(name, plan)
 
     async def _normalized(
-        self, tools: Tools, worktree: Path, git: GitAt, changes: Changes
+        self,
+        tools: Tools,
+        worktree: Path,
+        git: GitAt,
+        changes: Changes,
+        skip: tuple[str, ...] = (),
     ) -> Changes:
         """Safe lint fixes, then the formatter, over the files the attempt changed, before any
-        gate reads them: the tool does what it can, and the agent is judged on the rest."""
+        gate reads them: the tool does what it can, and the agent is judged on the rest. ``skip``
+        are the files left out of ``changes``, which stay out."""
         files = changes.current(own_files(self._adapters))
         if not files:
             return changes
@@ -331,7 +343,7 @@ class PipelineMeasurer:
                 plan = adapter.plan(operation, OperationRequest(root=worktree, files=own))
                 if isinstance(plan, CommandPlan):
                     await tools.run(name, plan)
-        return await read_changes(git)
+        return await read_changes(git, skip=skip)
 
     # -- the base ------------------------------------------------------------------------------
 
@@ -777,9 +789,13 @@ class PipelineMeasurer:
             ctx.worktree, read.head, ctx.task.task_id, ctx.task.stage_id, ctx.attempt_id
         )
         # before the checks, which run in the environment it makes
-        stopped = await self._install_findings(read)
-        if stopped:
-            return await self._pipeline([DependencyInstallCheck(tuple(stopped))]).run(data, set())
+        done = await self._install(read)
+        if done.findings:
+            return await self._pipeline([DependencyInstallCheck(done.findings)]).run(data, set())
+        if done.installed and await self._left_more(read):
+            # installing runs code of the package: whatever it left in the worktree is judged
+            # with the rest of the attempt, the lock files apart
+            read = await self._read_attempt(ctx, sinks)
         read = await self._with_projects(read)
         checks: list[Check] = [
             *await self._scope_and_secrets(read),
@@ -797,7 +813,11 @@ class PipelineMeasurer:
     async def _read_attempt(self, ctx: AttemptContext, sinks: SinkFactory) -> _Read:
         git = self._git.at(ctx.worktree)
         tools = self._tools(sinks, Level.ATTEMPT, ctx.attempt_id)
-        changes = await self._normalized(tools, ctx.worktree, git, await read_changes(git))
+        # what an installer wrote here when this worktree was judged before is not the attempt's
+        written = self._written.kept(ctx.attempt_id, ctx.worktree)
+        changes = await self._normalized(
+            tools, ctx.worktree, git, await read_changes(git, skip=written), written
+        )
         own = own_files(self._adapters)
         before = await read_before(git, changes, own)
         # an extra test stage judges the code the implementer committed, read against what it was
@@ -827,20 +847,38 @@ class PipelineMeasurer:
             test_texts=test_texts,
             artifacts=artifacts,
             declared=declared,
+            written=written,
         )
 
-    async def _install_findings(self, read: _Read) -> list[Finding]:
-        if self._installer is None:
-            return []
-        return await install_findings(
-            read.ctx.worktree,
+    async def _install(self, read: _Read) -> Installation:
+        """Install what the manifests of the attempt gained. The lock files the installers wrote
+        in the worktree are kept as theirs."""
+        if not self._installers:
+            return Installation()
+        ctx, worktree = read.ctx, read.ctx.worktree
+        done = await install_dependencies(
+            worktree,
             read.changes,
             read.declared,
             read.manifests,
-            requirements_of(self._adapters.languages()),
-            self._installer,
+            self._installers,
+            dependency_edit_of(self._adapters.languages(), worktree, read.declared),
             self._registry_get,
         )
+        lock_files = locks_of(self._adapters.languages())
+        locks = {lock for manifest in done.installed for lock in lock_files(manifest)}
+        if locks:
+            after = await read_changes(read.git, skip=read.written)
+            new = written_by(read.changes, after, locks, read.manifests)
+            self._written.record(ctx.attempt_id, worktree, (*read.written, *new))
+        return done
+
+    async def _left_more(self, read: _Read) -> bool:
+        """Whether an installation left the files git follows in the worktree other than they
+        were read, the lock files it wrote apart."""
+        written = self._written.kept(read.ctx.attempt_id, read.ctx.worktree)
+        after = await read_changes(read.git, skip=written)
+        return (after.files, after.patch) != (read.changes.files, read.changes.patch)
 
     async def _with_projects(self, read: _Read) -> _Read:
         """The read, with the production files of the code and the projects that own the changes."""

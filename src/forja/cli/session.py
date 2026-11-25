@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from forja.checks.complexity import ccn_limit
+from forja.checks.dependency_install import planned_installers
 from forja.checks.duplication import MIN_LINES, MIN_TOKENS, limit_of
 from forja.checks.shape import language_of
 from forja.checks.specs import default_registry
@@ -126,7 +127,7 @@ def low_disk(*places: Path) -> Callable[[], bool]:
     return low
 
 
-INSTALL_TIMEOUT = 600.0  # seconds for one venv or pip command
+INSTALL_TIMEOUT = 600.0  # seconds for one venv or pip command, or one command of an installer
 GIT_MUTEX_TIMEOUT = 300.0  # seconds a git write waits for another task's git write
 FORJA_VERSION = "0.0.0"
 POLICY_VERSION = "0.0.0+default"
@@ -481,7 +482,12 @@ async def _context(
         markers=build_markers(policy.voice_extra, policy.voice_off),
         fact_ids=frozenset(fact.id for fact in config.facts),
         differential_cases=policy.differential if config.objective is Objective.REFACTOR else (),
-        installer=run_python.install,
+        installers={
+            **planned_installers(
+                registry.languages(), env, INSTALL_TIMEOUT, directory / "logs" / "install"
+            ),
+            PythonAdapter.dependency_ecosystem: run_python.install_added,
+        },
     )
 
     async def functions(worktree: Path) -> Mapping[tuple[str, str], int]:

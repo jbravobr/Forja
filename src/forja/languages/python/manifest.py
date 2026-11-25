@@ -4,6 +4,7 @@ The name is the start of the PEP 508 requirement string."""
 
 import re
 import tomllib
+from collections.abc import Collection
 from pathlib import Path
 
 from forja.core.adapters.manifests import file_name
@@ -58,6 +59,19 @@ def declared_requirements(path: str, text: str) -> frozenset[str]:
     else:
         return frozenset()
     return frozenset(" ".join(item.split()) for item in found if _plain_requirement(item))
+
+
+def _normal(name: str | None) -> str:
+    return re.sub(r"[-_.]+", "-", name or "").lower()
+
+
+def requirements_named(path: str, text: str, names: Collection[str]) -> frozenset[str]:
+    """The plain requirements a Python manifest declares for ``names``, whole, whatever the
+    spelling of each name there (``Typing_Extensions`` is ``typing-extensions``)."""
+    wanted = {_normal(name) for name in names}
+    return frozenset(
+        item for item in declared_requirements(path, text) if _normal(_name(item)) in wanted
+    )
 
 
 def _pyproject(text: str) -> frozenset[str]:

@@ -15,7 +15,7 @@ from forja.languages.python.environment import (
     RunEnvironment,
     VirtualEnvironment,
 )
-from forja.languages.python.manifest import declared_requirements
+from forja.languages.python.manifest import declared_requirements, requirements_named
 
 PACKAGE = "forjaprobe"
 
@@ -179,6 +179,49 @@ def test_requirements_that_are_not_plain_are_left_out_and_other_files_have_none(
     assert declared_requirements("go.mod", "good") == frozenset()
     with pytest.raises(ValueError, match="not valid TOML"):
         declared_requirements("pyproject.toml", "= =")
+
+
+def test_the_requirement_of_a_name_is_found_whole_whatever_the_spelling() -> None:
+    text = "Typing_Extensions>=4\nflask\nrequests>=2.0\n"
+    pyproject = '[project]\nname = "x"\ndependencies = ["flask", "slugify>=1"]\n'
+
+    assert requirements_named("requirements.txt", text, {"typing.extensions", "requests"}) == {
+        "Typing_Extensions>=4",
+        "requests>=2.0",
+    }
+    assert requirements_named("pyproject.toml", pyproject, {"slugify"}) == {"slugify>=1"}
+    assert requirements_named("requirements.txt", text, set()) == frozenset()
+
+
+class _Recording:
+    """Stands in for the environment of a run: keeps what it was asked to install."""
+
+    ready = True
+    python = ("python-of-the-run",)
+
+    def __init__(self) -> None:
+        self.asked: list[set[str]] = []
+
+    async def install(self, requirements: set[str]) -> None:
+        self.asked.append(set(requirements))
+
+
+def test_the_installer_of_python_installs_the_whole_requirement_of_each_new_name(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "requirements.txt").write_text(
+        "flask\nrequests>=2.0\nlocal @ https://x/y.whl\n", encoding="utf-8"
+    )
+    environment = _Recording()
+    run = RunEnvironment(environment, (sys.executable,))  # type: ignore[arg-type]
+
+    new, not_plain = frozenset({"requests"}), frozenset({"local"})
+    assert asyncio.run(run.install_added(tmp_path, "sub/requirements.txt", new)) is None
+    # a name with no plain requirement of the registry has nothing installed
+    assert asyncio.run(run.install_added(tmp_path, "sub/requirements.txt", not_plain)) is None
+
+    assert environment.asked == [{"requests>=2.0"}]
 
 
 def test_the_environment_is_made_in_a_directory_whose_parents_do_not_exist(tmp_path: Path) -> None:

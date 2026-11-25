@@ -61,18 +61,20 @@ class Git(Protocol):
     async def lines(self, *args: str) -> list[str]: ...
 
 
-async def read_changes(git: Git, base: str = "HEAD") -> Changes:
+async def read_changes(git: Git, base: str = "HEAD", skip: tuple[str, ...] = ()) -> Changes:
     """Stage everything in the worktree and read what differs from its parent commit, or from
-    ``base`` when the work is to be read against an earlier commit.
+    ``base`` when the work is to be read against an earlier commit. The files of ``skip`` are
+    left out of what is read: they are staged like the rest, and are nobody's change.
 
     Staging changes only the index of a disposable worktree and lets git see renames, which a
     plain status of untracked files cannot.
     """
     await stage_all(git)
-    status = await git.lines("diff", "--cached", "--name-status", "-M", base)
-    numstat = await git.lines("diff", "--cached", "--numstat", "-M", base)
+    apart = ("--", *(f":(top,exclude,literal){path}" for path in skip)) if skip else ()
+    status = await git.lines("diff", "--cached", "--name-status", "-M", base, *apart)
+    numstat = await git.lines("diff", "--cached", "--numstat", "-M", base, *apart)
     patch = await git.lines(
-        "diff", "--cached", "-U0", "--no-color", base
+        "diff", "--cached", "-U0", "--no-color", base, *apart
     )  # git's defaults say the same
     ignored = await git.lines("ls-files", "--others", "--ignored", "--exclude-standard")
     return Changes(
