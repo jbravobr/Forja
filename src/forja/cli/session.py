@@ -7,12 +7,16 @@ the work; this only connects the pieces the orchestrator is written against.
 
 import hashlib
 import os
+import random
+import shutil
 import sys
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from forja.checks.complexity import ccn_limit
+from forja.checks.dependency_install import planned_installers
 from forja.checks.duplication import MIN_LINES, MIN_TOKENS, limit_of
 from forja.checks.shape import language_of
 from forja.checks.specs import default_registry
@@ -31,13 +35,21 @@ from forja.core.gitguard import GuardedGit
 from forja.core.idempotency.git import Git
 from forja.core.ids import new_id
 from forja.core.isolation import IsolationLevel, IsolationRecord, SensitivePaths
-from forja.core.locking import LockOwner, LockPolicy, acquire_repository_lock, repository_id
+from forja.core.isolation.environment import install_environment
+from forja.core.locking import (
+    GitMutex,
+    LockOwner,
+    LockPolicy,
+    acquire_repository_lock,
+    repository_id,
+)
 from forja.core.locking.repository import HeldLock
 from forja.core.paths import forja_home, locks_dir, run_dir
 from forja.core.policy.config import EffectivePolicy, load_policy
 from forja.core.redaction import Redactor
 from forja.core.states import Level
 from forja.executors import adapter_for
+from forja.executors.probe import run_probe
 from forja.languages import (
     CSharpAdapter,
     GoAdapter,
@@ -45,8 +57,14 @@ from forja.languages import (
     PythonAdapter,
     TypeScriptAdapter,
 )
+from forja.languages.csharp.stryker import find_stryker as find_stryker_net
 from forja.languages.go.adapter import find_golangci_lint
+from forja.languages.java.own import find_google_java_format, find_pmd
+from forja.languages.java.pit import find_pit
+from forja.languages.python.cosmic_ray import find_cosmic_ray
 from forja.languages.python.environment import RunEnvironment, VirtualEnvironment
+from forja.languages.typescript.adapter import find_stryker
+from forja.languages.typescript.own import find_eslint, find_prettier
 from forja.orchestrator.agent_runner import ExecutorAgentRunner
 from forja.orchestrator.budget import Meter
 from forja.orchestrator.config import (
@@ -84,22 +102,33 @@ GIT_ENVIRONMENT = (
     "PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA",
     "LANG", "LC_ALL", "PATHEXT", "COMSPEC",
 )  # fmt: skip
-INSTALL_ENVIRONMENT = (
-    *GIT_ENVIRONMENT,
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "REQUESTS_CA_BUNDLE",
-    "PIP_INDEX_URL",
-    "PIP_EXTRA_INDEX_URL",
-    "PIP_CERT",
-    "PIP_NO_INDEX",
-    "PIP_FIND_LINKS",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-)  # fmt: skip  what pip needs; the installer runs package code, so no keys or tokens
 NETWORK_PROBES_WITHOUT_A_PERSON = 60
-INSTALL_TIMEOUT = 600.0  # seconds for one venv or pip command
+LOW_DISK_GIB = 2.0  # free space a run needs, at the start and before every attempt
+
+
+def cli_answers(executor: ExecutorRef, env: Mapping[str, str]) -> Callable[[], Awaitable[bool]]:
+    """Whether the network is back, as the run that waits for it asks: the implementer's CLI
+    passes its proof of life again. Only the CLI knows the endpoint it needs (a provider, a
+    gateway of the company), so reaching any other address would prove nothing."""
+
+    async def answers() -> bool:
+        adapter = adapter_for(executor.name, executor.template)
+        return not await run_probe(adapter, Path(executor.path), env)
+
+    return answers
+
+
+def low_disk(*places: Path) -> Callable[[], bool]:
+    """Whether any place the run writes to has less free space than the preparation asks for."""
+
+    def low() -> bool:
+        return any(shutil.disk_usage(place).free / 2**30 < LOW_DISK_GIB for place in places)
+
+    return low
+
+
+INSTALL_TIMEOUT = 600.0  # seconds for one venv or pip command, or one command of an installer
+GIT_MUTEX_TIMEOUT = 300.0  # seconds a git write waits for another task's git write
 FORJA_VERSION = "0.0.0"
 POLICY_VERSION = "0.0.0+default"
 IN_USER_ENVIRONMENT = Confirmation(
@@ -112,11 +141,6 @@ def git_base_environment(environ: Mapping[str, str]) -> dict[str, str]:
     return {name: value for name, value in environ.items() if name.upper() in wanted}
 
 
-def install_environment(environ: Mapping[str, str]) -> dict[str, str]:
-    wanted = {name.upper() for name in INSTALL_ENVIRONMENT}
-    return {name: value for name, value in environ.items() if name.upper() in wanted}
-
-
 def languages(
     repo: Path, python_of: Callable[[], tuple[str, ...]] | None = None
 ) -> AdapterRegistry:
@@ -126,14 +150,34 @@ def languages(
     python = repo_python(repo)
     mypy = (missing_tool("mypy"),)
     lint = find_golangci_lint()
+    # the cosmic-ray the Forja installed runs the mutants of the Python projects
+    cosmic_ray = find_cosmic_ray()
     registry.register_language(
-        PythonAdapter(python=python, mypy=mypy),
-        lambda: PythonAdapter(python=(python_of or (lambda: python))(), mypy=mypy),
+        PythonAdapter(python=python, mypy=mypy, cosmic_ray=cosmic_ray),
+        lambda: PythonAdapter(
+            python=(python_of or (lambda: python))(), mypy=mypy, cosmic_ray=cosmic_ray
+        ),
     )
     registry.register_language(GoAdapter(golangci_lint=lint), lambda: GoAdapter(golangci_lint=lint))
-    registry.register_language(TypeScriptAdapter(), TypeScriptAdapter)
-    registry.register_language(CSharpAdapter(), CSharpAdapter)
-    registry.register_language(JavaAdapter(), JavaAdapter)
+    # the StrykerJS the Forja installed runs the mutants of the projects that run Jest; its
+    # Prettier and its ESLint are the formatter and the linter of a project that has none
+    stryker, prettier, eslint = find_stryker(), find_prettier(), find_eslint()
+    registry.register_language(
+        TypeScriptAdapter(stryker=stryker, prettier=prettier, eslint=eslint),
+        lambda: TypeScriptAdapter(stryker=stryker, prettier=prettier, eslint=eslint),
+    )
+    # the Stryker.NET the Forja installed runs the mutants of the C# projects
+    stryker_net = find_stryker_net()
+    registry.register_language(
+        CSharpAdapter(stryker=stryker_net), lambda: CSharpAdapter(stryker=stryker_net)
+    )
+    # the formatter and the linter of a Java project that declares none, and the PIT that runs
+    # the mutants of the projects Gradle builds
+    formatter, pmd, pit = find_google_java_format(), find_pmd(), find_pit()
+    registry.register_language(
+        JavaAdapter(google_java_format=formatter, pmd=pmd, pit=pit),
+        lambda: JavaAdapter(google_java_format=formatter, pmd=pmd, pit=pit),
+    )
     return registry
 
 
@@ -341,18 +385,19 @@ async def open_session(
         repo, executable=git_executable(), env=git_base_environment(env), timeout=60,
         log_dir=directory / "logs" / "git",
     )  # fmt: skip
-    lock = await acquire_repository_lock(
+    locks = (
         (base / "locks" / await repository_id(plain))
         if home
-        else locks_dir(await repository_id(plain), environ=env),
-        LockOwner.current(run_id),
-        LockPolicy.refuse(),
+        else locks_dir(await repository_id(plain), environ=env)
     )
+    lock = await acquire_repository_lock(locks, LockOwner.current(run_id), LockPolicy.refuse())
     try:
         if not resumed:
             config = redacted_config(config, Redactor(repo_policy(repo).redaction))
             confirm_run(log, config, isolation)
-        context = await _context(config, log, directory, base, env, plain, run_id, interactive)
+        context = await _context(
+            config, log, directory, base, env, plain, run_id, interactive, locks
+        )
     except BaseException:
         lock.release()
         log.close()
@@ -379,6 +424,7 @@ async def _context(
     plain: Git,
     run_id: str,
     interactive: bool,
+    locks: Path,
 ) -> RunContext:
     repo = Path(config.repo)
     policy = repo_policy(repo)
@@ -393,6 +439,9 @@ async def _context(
         protected=ProtectedBranches(
             frozenset({"main", "master", branch, *policy.protected_branches})
         ),
+        # every worktree shares one `.git`: tasks that run together must not write to it at once
+        mutex=GitMutex(locks),
+        mutex_timeout=GIT_MUTEX_TIMEOUT,
     )
     workspace = GitWorkspace(git, run_id=run_id, layout=Layout.for_run(base, run_id), repo=repo)
 
@@ -433,7 +482,12 @@ async def _context(
         markers=build_markers(policy.voice_extra, policy.voice_off),
         fact_ids=frozenset(fact.id for fact in config.facts),
         differential_cases=policy.differential if config.objective is Objective.REFACTOR else (),
-        installer=run_python.install,
+        installers={
+            **planned_installers(
+                registry.languages(), env, INSTALL_TIMEOUT, directory / "logs" / "install"
+            ),
+            PythonAdapter.dependency_ecosystem: run_python.install_added,
+        },
     )
 
     async def functions(worktree: Path) -> Mapping[tuple[str, str], int]:
@@ -443,6 +497,16 @@ async def _context(
             for key, ccn in found.items()
             if not config.scope or in_scope(key[0], config.scope)
         }
+
+    async def churn(worktree: Path) -> Mapping[str, int]:
+        """How many commits changed each file, in the history the run starts from."""
+        names = await git.at(worktree).lines("log", "--format=", "--name-only", config.base_commit)
+        return Counter(name for name in names if name)
+
+    async def weak_nets(
+        worktree: Path, found: Sequence[tuple[str, str]]
+    ) -> frozenset[tuple[str, str]]:
+        return await measurer.weak_nets(worktree, sinks, found)
 
     commands: tuple[str, ...] = ()
     if locate_in_path("forja"):
@@ -483,10 +547,18 @@ async def _context(
         Producer.DOCUMENTER: runner(config.implementer, Producer.DOCUMENTER)
     }
     complexity = policy.values().get("complexity", {})
-    planner: Planner = ComplexityPlanner(
-        functions, lambda file: ccn_limit(complexity, language_of(file))
-    )
     test_root = _test_root(policy.test_root, registry, repo)
+    planner: Planner = ComplexityPlanner(
+        functions,
+        lambda file: ccn_limit(complexity, language_of(file)),
+        churn=churn,
+        weak_nets=weak_nets,
+        test_root=test_root,
+    )
+    if config.objective is Objective.REFACTOR:  # a task whose tests are weak gets them first
+        agents[Producer.TEST_AUTHOR] = runner(
+            config.test_author or config.implementer, Producer.TEST_AUTHOR
+        )
     if config.fix is not None:
         agents[Producer.TEST_AUTHOR] = runner(
             config.test_author or config.implementer, Producer.TEST_AUTHOR
@@ -516,6 +588,9 @@ async def _context(
         test_files=measurer.test_files,
         test_root=test_root,
         max_network_probes=None if interactive else NETWORK_PROBES_WITHOUT_A_PERSON,
+        network_is_up=cli_answers(config.implementer, env),
+        disk_is_low=low_disk(repo, base),
+        jitter=random.random,
         notices=(
             *security_notices(
                 rules=rules is not None,

@@ -1,0 +1,7 @@
+<Project>
+  <!-- The Forja's piece for one run of a test project; the project's own files are not changed.
+       Only the test projects take it (IsTestProject). -->
+  <ItemGroup Condition="'$(IsTestProject)' == 'true'">
+    <None Include="$(ForjaInjectDir)/$(ForjaRunner)" Link="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

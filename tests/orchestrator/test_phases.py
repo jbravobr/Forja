@@ -2,6 +2,7 @@
 
 import asyncio
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -127,6 +128,7 @@ def test_the_commit_of_a_task_carries_the_agents_reason_and_the_runs_facts(
         "Attempt-Id": "t1-a1",
         "Agent": "fake-cli 1.0",
         "Policy-Version": "0.0.0+abc",
+        "Evidence-Id": "complexity",
     }
 
 
@@ -369,6 +371,31 @@ def test_the_wait_grows_with_the_failures_in_a_row_up_to_the_last_step(world: Me
     assert world.slept == [30.0, 60.0, 120.0, 120.0]
 
 
+@pytest.mark.parametrize(
+    ("drawn", "waits"),
+    [
+        (0.0, [15.0, 30.0]),  # half of each step of the table
+        (0.5, [30.0, 60.0]),
+        (1.0, [45.0, 90.0]),
+        (7.0, [45.0, 90.0]),  # a number out of the range is taken as its nearest end
+        (-1.0, [15.0, 30.0]),
+    ],
+)
+def test_the_wait_after_a_transient_failure_is_spread_by_the_number_drawn(
+    world: MemoryWorld, drawn: float, waits: list[float]
+) -> None:
+    agent = ScriptedAgent(errors={0: ErrorKind.TRANSIENT, 1: ErrorKind.TRANSIENT})
+    log = world.open()
+    confirm_run(log, world.config, ISOLATION)
+    ctx = world.context(log, measurer=ScriptedMeasurer(), agent=agent, planner=ScriptedPlanner())
+    ctx.jitter = lambda: drawn
+
+    outcome = asyncio.run(Orchestrator(ctx).run())
+
+    assert outcome.state is ExecutionState.DELIVERED
+    assert world.slept == waits
+
+
 def test_too_many_failures_in_a_row_pause_the_run_and_a_later_run_finishes_it(
     world: MemoryWorld,
 ) -> None:
@@ -387,6 +414,21 @@ def test_too_many_failures_in_a_row_pause_the_run_and_a_later_run_finishes_it(
     assert resumed.state is ExecutionState.DELIVERED
     assert task_state(log, "t1") is TaskState.INTEGRATED
     assert log.state.open_operations == {}
+
+
+def test_a_run_resumed_after_the_limit_of_failures_has_the_whole_limit_again(
+    world: MemoryWorld,
+) -> None:
+    outcome, log = world.run(agent=ScriptedAgent(errors={n: ErrorKind.TRANSIENT for n in range(3)}))
+    assert outcome.state is ExecutionState.PAUSED
+    log.close()
+
+    agent = ScriptedAgent(errors={0: ErrorKind.TRANSIENT, 1: ErrorKind.TRANSIENT})
+    resumed, log = world.run(agent=agent, log=world.open())
+
+    assert resumed.state is ExecutionState.DELIVERED
+    assert task_state(log, "t1") is TaskState.INTEGRATED
+    assert world.slept == [30.0, 60.0, 30.0, 60.0]
 
 
 def test_a_blocking_error_pauses_the_run_at_once(world: MemoryWorld) -> None:
@@ -428,6 +470,29 @@ def test_a_network_that_never_comes_back_pauses_the_run_when_the_probes_are_used
     assert outcome.state is ExecutionState.PAUSED
     assert outcome.message == "the network did not come back"
     assert world.slept == [60.0, 60.0]
+
+
+def test_a_disk_nearly_full_pauses_the_run_before_an_attempt_and_a_later_run_finishes_it(
+    world: MemoryWorld,
+) -> None:
+    agent = ScriptedAgent()
+    log = world.open()
+    confirm_run(log, world.config, ISOLATION)
+    ctx = world.context(log, measurer=ScriptedMeasurer(), agent=agent, planner=ScriptedPlanner())
+    ctx.disk_is_low = lambda: True
+
+    outcome = asyncio.run(Orchestrator(ctx).run())
+
+    assert outcome.state is ExecutionState.PAUSED
+    assert outcome.message == "the disk is nearly full"
+    assert agent.seen == []
+    assert log.state.state_of(Level.STAGE, "t1-s") is StageState.INFRA_PAUSED
+    log.close()
+
+    resumed, _ = world.run(agent=agent, log=world.open())
+
+    assert resumed.state is ExecutionState.DELIVERED
+    assert [ctx.attempt_id for ctx in agent.seen] == ["t1-a1"]
 
 
 # -- tokens -------------------------------------------------------------------------------------
@@ -549,3 +614,43 @@ def test_the_message_of_a_base_that_is_not_green_lists_the_problems_only_when_th
         f"A base já não está verde{shown}: a Forja não parte de testes ou checagens que falham. "
         "Corrija-os, faça o commit e rode de novo."
     )
+
+
+class BrokenPlanner(ScriptedPlanner):
+    async def plan(self, *args: Any, **kwargs: Any) -> Any:
+        raise KeyError("a bug in the planner")
+
+
+def test_an_error_nobody_expected_leaves_the_run_failed_with_the_reason_and_the_trace(
+    world: MemoryWorld,
+) -> None:
+    with pytest.raises(KeyError):
+        world.run(planner=BrokenPlanner())
+
+    log = world.open()
+    assert log.state.state_of(Level.EXECUTION, RUN) is ExecutionState.FAILED
+    failed = log.state.transition_payload(Level.EXECUTION, RUN, ExecutionState.FAILED)
+    assert failed == {"reason": "KeyError: 'a bug in the planner'"}
+    trace = (world.run_dir / phases.FAILURE_NAME).read_text(encoding="utf-8")
+    assert "Traceback" in trace and "a bug in the planner" in trace
+
+    outcome, log = world.run(log=log)
+
+    assert outcome.state is ExecutionState.DELIVERED
+    assert task_state(log, "t1") is TaskState.INTEGRATED
+
+
+def test_a_long_error_is_cut_in_the_log_and_whole_in_the_trace(world: MemoryWorld) -> None:
+    class Verbose(ScriptedPlanner):
+        async def plan(self, *args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("x" * 2000)
+
+    with pytest.raises(RuntimeError):
+        world.run(planner=Verbose())
+
+    log = world.open()
+    failed = log.state.transition_payload(Level.EXECUTION, RUN, ExecutionState.FAILED)
+    assert failed is not None
+    assert len(str(failed["reason"])) == phases.FAILURE_REASON_LIMIT
+    assert "x" * 2000 in (world.run_dir / phases.FAILURE_NAME).read_text(encoding="utf-8")
+    log.close()

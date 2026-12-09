@@ -9,9 +9,10 @@ from types import SimpleNamespace
 import pytest
 
 from forja.cli import doctor as doctor_module
-from forja.cli.detect import LOW_DISK_GIB, Detection
+from forja.cli.detect import Detection
 from forja.cli.doctor import Check, doctor, render, run_checks
 from forja.cli.prepare import Refused
+from forja.cli.session import LOW_DISK_GIB
 from forja.cli.settings import ModeloCli, Perfil
 
 
@@ -247,13 +248,17 @@ def agent_check() -> Check:
 def test_an_agent_that_answers_the_test_task_is_ok(
     installed: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def proven(*args: object) -> str:
+    asked: list[object] = []
+
+    async def proven(*args: object, fresh: bool = False) -> str:
+        asked.append(fresh)
         return "ok"
 
     monkeypatch.setattr(doctor_module, "prove", proven)
 
     check = agent_check()
 
+    assert asked == [True]  # the doctor never answers from a proof it remembers
     assert check.ok
     assert check.detail == "p (1.2.3) responde a uma tarefa de teste"
 
@@ -273,7 +278,7 @@ def test_an_agent_with_an_old_version_is_reported(
 def test_an_agent_that_refuses_the_test_task_is_reported(
     installed: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def refused(*args: object) -> str:
+    async def refused(*args: object, **kwargs: object) -> str:
         raise Refused("recusou")
 
     monkeypatch.setattr(doctor_module, "prove", refused)

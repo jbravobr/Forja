@@ -16,7 +16,7 @@ from forja.core.artifacts.llm_output import check_relative_path
 from forja.core.events.models import canonical_json
 from forja.core.evidence.models import Target
 from forja.core.isolation import filter_environment
-from forja.core.process import ProcessSpec
+from forja.core.process import ProcessSpec, UnsafeCommand, check_command_safety
 
 CONTRACT_VERSION = 1
 # The seed the Forja gives the property-testing libraries that take one from the command line or
@@ -62,13 +62,36 @@ class CommandPlan:
 
 
 def build_spec(
-    plan: CommandPlan, host_env: Mapping[str, str], *, timeout: float | None, grace: float = 5.0
+    plan: CommandPlan,
+    host_env: Mapping[str, str],
+    *,
+    timeout: float | None,
+    grace: float = 5.0,
+    low_priority: bool = False,
 ) -> ProcessSpec:
     """The process spec for a plan: filtered environment, no implicit inheritance."""
     environment = filter_environment(host_env, adapter_allow=plan.env_allow, extra=plan.env_set)
     return ProcessSpec(
-        plan.argv, plan.cwd, environment.values, timeout, grace, stdin_file=plan.stdin_file
+        plan.argv,
+        plan.cwd,
+        environment.values,
+        timeout,
+        grace,
+        stdin_file=plan.stdin_file,
+        low_priority=low_priority,
     )
+
+
+def fits_command_line(argv: Sequence[str]) -> bool:
+    """Whether ``argv`` is a command the process runner takes: no argument too large, the whole of
+    it within what every system gives a command line, and nothing the shell could misread where
+    the program runs through one. An adapter asked for more tests than fit answers
+    ``NotSupported``, and whoever asked runs the whole command."""
+    try:
+        check_command_safety(argv)
+    except UnsafeCommand:
+        return False
+    return True
 
 
 def compute_config_hash(plan: CommandPlan, root: Path) -> str:
@@ -130,6 +153,18 @@ class ToolOutput:
     exit_code: int | None
     log_path: Path
     root: Path | None = None  # where the command ran, for a tool that prints absolute paths
+
+
+_WORSE = {"skipped": 0, "passed": 1, "failed": 2, "error": 2}
+
+
+def keep_worst(outcomes: dict[str, str], test: str, outcome: str) -> None:
+    """Record ``outcome`` for ``test`` unless a worse one is already there. A runner may name
+    several cases alike (one per set of arguments): if one of them failed the test failed, and
+    the last to be read must not pass for all."""
+    known = outcomes.get(test)
+    if known is None or _WORSE.get(outcome, 1) > _WORSE.get(known, 1):
+        outcomes[test] = outcome
 
 
 def read_output_lines(log_path: Path) -> list[str]:

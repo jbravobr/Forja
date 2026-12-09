@@ -1,11 +1,14 @@
 """The manifest refuses what is incomplete, and the one that ships is complete."""
 
+import json
 from importlib import resources
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
+from forja.languages.csharp.stryker import ASSEMBLY
+from forja.toolchain.install import _companions, _locked
 from forja.toolchain.load import ManifestError, load_manifest, parse_manifest
 
 SHA256 = "ab" * 32
@@ -131,6 +134,7 @@ def test_the_size_is_a_positive_integer(size: str) -> None:
         ("zip", "https://example.org/a.tar.gz"),
         ("tar.xz", "https://example.org/a.tar.gz"),
         ("wheel", "https://example.org/a.zip"),
+        ("nupkg", "https://example.org/a.zip"),
     ],
 )
 def test_the_kind_must_match_the_file(kind: str, url: str) -> None:
@@ -143,6 +147,11 @@ def test_the_kind_must_match_the_file(kind: str, url: str) -> None:
 def test_the_suffix_is_read_from_the_path_not_the_query() -> None:
     text = VALID.replace("gitleaks.zip", "gitleaks.bin?x=.zip")
     assert "is not a zip file" in problems(text)
+
+
+def test_a_nuget_package_is_named_as_one() -> None:
+    text = VALID.replace('kind = "zip"', 'kind = "nupkg"').replace("gitleaks.zip", "tool.1.0.nupkg")
+    assert parse_manifest(text).tools[0].artifacts["windows-x64"].kind == "nupkg"
 
 
 def test_a_binary_may_have_any_name() -> None:
@@ -266,16 +275,16 @@ def test_a_problem_names_where_it_is(tmp_path: Path) -> None:
 # --- the manifest that ships ---------------------------------------------------------------
 
 LANGUAGE_TOOLS = {
-    "python": {"mypy"},
+    "python": {"mypy", "cosmic-ray"},
     "go": {"go", "golangci-lint"},
-    "javascript": {"node"},
-    "typescript": {"node"},
-    "csharp": {"dotnet-sdk"},
-    "java": {"jdk", "maven", "gradle"},
+    "javascript": {"node", "stryker-js", "prettier", "eslint"},
+    "typescript": {"node", "stryker-js", "prettier", "eslint"},
+    "csharp": {"dotnet-sdk", "stryker-net"},
+    "java": {"jdk", "maven", "gradle", "google-java-format", "pmd", "pit"},
 }
 
 
-def test_the_shipped_manifest_lists_the_twelve_tools() -> None:
+def test_the_shipped_manifest_lists_the_twenty_tools() -> None:
     assert sorted(tool.name for tool in load_manifest().tools) == sorted(
         [
             "gitleaks",
@@ -283,15 +292,84 @@ def test_the_shipped_manifest_lists_the_twelve_tools() -> None:
             "jscpd",
             "semgrep",
             "mypy",
+            "cosmic-ray",
             "go",
             "golangci-lint",
             "node",
             "dotnet-sdk",
+            "stryker-net",
             "jdk",
             "maven",
             "gradle",
+            "stryker-js",
+            "google-java-format",
+            "pmd",
+            "pit",
+            "prettier",
+            "eslint",
         ]
     )
+
+
+# the systems of the platforms of the manifest (``windows-x64``, ``linux-x64``), as npm names them
+_SYSTEMS_OF_NPM = frozenset({"win32", "linux"})
+
+
+def test_the_lock_file_of_every_npm_tool_names_the_artifact_of_the_manifest() -> None:
+    """The lock says which packages are installed, each with its checksum: it has to be the lock
+    of the version the manifest pins, with the checksum the manifest gives the tool itself."""
+    manifest = load_manifest()
+    npm_tools = [
+        (tool, artifact)
+        for tool in manifest.tools
+        for artifact in tool.artifacts.values()
+        if artifact.kind == "npm"
+    ]
+    assert {tool.name for tool, _ in npm_tools} == {"stryker-js", "prettier", "eslint"}
+    for tool, artifact in npm_tools:
+        package, lock = _locked(tool, artifact)
+        packages = json.loads(lock)["packages"]
+        assert json.loads(package)["dependencies"] == packages[""]["dependencies"]
+        for name, entry in packages.items():
+            if name:  # every package but the root comes from the registry, with its checksum
+                assert entry["resolved"].startswith("https://registry.npmjs.org/"), name
+                assert entry["integrity"].startswith("sha512-"), name
+                # no script runs at installation, so no package may need its own: the only one
+                # that has a script is of a system the Forja installs nothing on, and npm leaves
+                # it out everywhere else
+                if "hasInstallScript" in entry:
+                    assert not set(entry["os"]) & _SYSTEMS_OF_NPM, name
+
+
+def test_the_list_of_jars_of_every_jar_tool_names_exact_files_of_maven_central() -> None:
+    """The list says which jars go beside the jar of the tool, each with its checksum: every one
+    is one exact file of the repository the tool itself comes from, under its own name."""
+    manifest = load_manifest()
+    jar_tools = [
+        (tool, artifact)
+        for tool in manifest.tools
+        for artifact in tool.artifacts.values()
+        if artifact.kind == "jar"
+    ]
+    assert {tool.name for tool, _ in jar_tools} == {"pit"}
+    for tool, artifact in jar_tools:
+        beside = _companions(tool, artifact)
+        names = [jar.executable_path for jar in beside]
+        assert len(set(names)) == len(names)
+        assert artifact.executable_path not in names
+        assert artifact.executable_path == artifact.url.rpartition("/")[2]
+        for jar in (artifact, *beside):
+            assert jar.url.startswith("https://repo1.maven.org/maven2/"), jar.url
+            assert jar.checksum_source.startswith(jar.url + ".sha"), jar.url
+    # PIT: itself, what starts it, its plugin for JUnit 5 and the two libraries of its XML report
+    tool, pit = jar_tools[0]
+    assert sorted(jar.executable_path.rsplit("-", 1)[0] for jar in _companions(tool, pit)) == [
+        "commons-lang3",
+        "commons-text",
+        "pitest",
+        "pitest-entry",
+        "pitest-junit5-plugin",
+    ]
 
 
 def test_git_is_not_installed_by_the_forja() -> None:
@@ -343,3 +421,17 @@ def test_the_manifest_cannot_be_changed_after_it_is_read() -> None:
     ):
         with pytest.raises(ValidationError):
             setattr(target, field, 2)
+
+
+def test_stryker_net_is_one_package_for_both_platforms_run_by_dotnet() -> None:
+    (tool,) = [tool for tool in load_manifest().tools if tool.name == "stryker-net"]
+    windows, linux = tool.artifacts["windows-x64"], tool.artifacts["linux-x64"]
+
+    assert windows == linux
+    assert (windows.kind, windows.algorithm) == ("nupkg", "sha512")
+    assert windows.url.endswith(f"/dotnet-stryker.{tool.version}.nupkg")
+    # an assembly ``dotnet`` runs, and the one the adapter looks for on the PATH
+    assert windows.executable_path.rpartition("/")[2] == ASSEMBLY
+    # not the name of the command a ``dotnet tool install`` of the user leaves on the PATH
+    assert tool.executable != "dotnet-stryker"
+    assert tool.license == "Apache-2.0"

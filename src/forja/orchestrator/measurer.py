@@ -32,16 +32,25 @@ from forja.checks.change_record_gate import ChangeRecordCheck
 from forja.checks.changes import ChangeKind, Changes, read_before, read_changes
 from forja.checks.citations import CitationCheck
 from forja.checks.comments import CommentsCheck
-from forja.checks.complexity import ComplexityCheck, lizard_plan, parse_functions
+from forja.checks.complexity import (
+    ComplexityCheck,
+    lizard_plan,
+    parse_functions,
+    parse_spans,
+)
 from forja.checks.coverage import CoverageShare
+from forja.checks.coverage_gate import CoverageCheck
 from forja.checks.crap import CrapCheck
 from forja.checks.dependency_audit import DependencyAuditCheck, is_artifact
 from forja.checks.dependency_cycles import DependencyCyclesCheck
 from forja.checks.dependency_install import (
     DependencyInstallCheck,
-    Installer,
-    install_findings,
-    requirements_of,
+    Installation,
+    Installers,
+    Written,
+    install_dependencies,
+    locks_of,
+    written_by,
 )
 from forja.checks.differential import DifferentialCheck
 from forja.checks.differential_base import DifferentialBase
@@ -65,6 +74,7 @@ from forja.checks.layout import (
 from forja.checks.module_depth import ModuleDepthCheck
 from forja.checks.mutation import MutationCheck
 from forja.checks.new_dependency import (
+    Manifests,
     NewDependencyCheck,
     added_dependencies,
     dependency_edit_of,
@@ -80,7 +90,7 @@ from forja.checks.readme_gate import ReadmeCheck, exists_inside, read_readme, re
 from forja.checks.red_green import RedGreenCheck
 from forja.checks.registries import HttpGet, urllib_get
 from forja.checks.sast import SastCheck
-from forja.checks.scope import TEST_AUTHOR_CLASSES, ScopeCheck
+from forja.checks.scope import TEST_AUTHOR_CLASSES, ScopeCheck, silencers
 from forja.checks.secrets import SecretsCheck
 from forja.checks.structure import SUFFIXES as SHAPE_SUFFIXES
 from forja.checks.structure import dialect_of
@@ -128,12 +138,17 @@ from forja.orchestrator.summary import DIFFERENTIAL, differential_note
 BASE_FILE = "base.json"
 BASE_METRICS_FILE = "base-metrics.json"
 DIFFERENTIAL_DIRECTORY = "differential"
+# the test that killed each mutant, for the order of the tests in the next attempt
+MUTATION_HISTORY_FILE = "mutation/killers.json"
+INSTALLED_DIRECTORY = "installed"  # what the installers wrote in each attempt's worktree
 STATIC_METRICS = (
     "lint_violations",
     "max_ccn",
     "functions",
 )  # what a task is measured on afterwards
 HEAD = "HEAD"
+PLANNING = "planning"  # what a measurement made for the plan is filed under
+NO_CHANGES = Changes((), 0, ())  # the planner measures code as it is: no attempt wrote it
 UNSTABLE = "unstable"
 PASSING = "passing"
 E2E_UNSTABLE = "e2e_unstable"
@@ -157,6 +172,32 @@ class BaseE2E:
     failing: tuple[str, ...] = ()
     destinations: tuple[str, ...] = ()
     ran: bool = False
+
+
+@dataclass(frozen=True)
+class _Read:
+    """What an attempt left in its worktree, read once for every check that judges it."""
+
+    ctx: AttemptContext
+    git: GitAt
+    tools: Tools
+    head: str
+    changes: Changes  # what the attempt wrote
+    before: dict[str, str]  # the files the adapters own, as they were
+    base: str  # what the code is read against: HEAD, or where the code an extra stage tests began
+    code: Changes
+    code_before: dict[str, str]
+    before_shapes: dict[str, str]
+    manifests: Manifests
+    everything: dict[str, str]
+    test_texts: dict[str, str]
+    artifacts: dict[str, str]
+    declared: dict[str, str]
+    written: tuple[str, ...]  # what an installer wrote here before, left out of ``changes``
+    # known only after the dependencies are installed
+    production: tuple[str, ...] = ()
+    active: tuple[ScopedAdapter, ...] = ()
+    tracked_tests: tuple[str, ...] = ()
 
 
 class PipelineMeasurer:
@@ -184,9 +225,11 @@ class PipelineMeasurer:
         markers: Sequence[Marker] = MARKERS,
         fact_ids: frozenset[str] = frozenset(),
         differential_cases: Iterable[DifferentialCase] = (),
-        installer: Installer | None = None,
+        installers: Installers | None = None,
     ) -> None:
-        self._installer = installer
+        self._installers = installers or {}
+        # what the installers wrote in the worktree of each attempt, which is not the agent's
+        self._written = Written(workdir / INSTALLED_DIRECTORY)
         self._adapters = adapters
         self._git = git
         self._log = log
@@ -279,10 +322,16 @@ class PipelineMeasurer:
                     await tools.run(name, plan)
 
     async def _normalized(
-        self, tools: Tools, worktree: Path, git: GitAt, changes: Changes
+        self,
+        tools: Tools,
+        worktree: Path,
+        git: GitAt,
+        changes: Changes,
+        skip: tuple[str, ...] = (),
     ) -> Changes:
         """Safe lint fixes, then the formatter, over the files the attempt changed, before any
-        gate reads them: the tool does what it can, and the agent is judged on the rest."""
+        gate reads them: the tool does what it can, and the agent is judged on the rest. ``skip``
+        are the files left out of ``changes``, which stay out."""
         files = changes.current(own_files(self._adapters))
         if not files:
             return changes
@@ -294,7 +343,7 @@ class PipelineMeasurer:
                 plan = adapter.plan(operation, OperationRequest(root=worktree, files=own))
                 if isinstance(plan, CommandPlan):
                     await tools.run(name, plan)
-        return await read_changes(git)
+        return await read_changes(git, skip=skip)
 
     # -- the base ------------------------------------------------------------------------------
 
@@ -447,6 +496,19 @@ class PipelineMeasurer:
             return {str(k): float(v) for k, v in data.items()}
         except (OSError, ValueError, TypeError, AttributeError):
             return {}
+
+    async def stage_metrics(
+        self, ctx: AttemptContext, sinks: SinkFactory
+    ) -> tuple[tuple[str, float | None, float | None], ...]:
+        """Each number as the base of the run had it and as the attempt's worktree has it, for
+        the trailers and the note of the commit. Only the ones that need no test run are taken
+        again; ``None`` stands for a number one of the two sides does not have."""
+        before = self._read_base_metrics()
+        tools = self._tools(sinks, Level.ATTEMPT, ctx.attempt_id)
+        after = await self._static_metrics(tools, ctx.worktree, self._active(ctx.worktree))
+        return tuple(
+            (name, before.get(name), after.get(name)) for name in sorted(before.keys() | after)
+        )
 
     async def change_record(
         self,
@@ -636,14 +698,73 @@ class PipelineMeasurer:
         listed = await self._git.at(worktree).lines("ls-files")
         return tuple(p for p in listed if self._classify(p) is FileClass.PRODUCTION)
 
-    async def _complexity(
+    async def _lizard_lines(
         self, tools: Tools, worktree: Path, files: tuple[str, ...]
-    ) -> dict[tuple[str, str], int]:
+    ) -> list[str]:
         plan = lizard_plan(self._lizard, worktree, files)
         execution = await tools.run("complexity", plan)
         if not execution.finished or execution.result.exit_code != 0:
             raise Undecided(execution.inconclusive("complexity"))
-        return parse_functions(execution.lines)
+        return execution.lines
+
+    async def _complexity(
+        self, tools: Tools, worktree: Path, files: tuple[str, ...]
+    ) -> dict[tuple[str, str], int]:
+        return parse_functions(await self._lizard_lines(tools, worktree, files))
+
+    async def weak_nets(
+        self, worktree: Path, sinks: SinkFactory, functions: Sequence[tuple[str, str]]
+    ) -> frozenset[tuple[str, str]]:
+        """The functions of ``functions`` (file, name) the tests do not protect as gate 7 asks of
+        new code: a line no test runs (the coverage check), or a chosen mutant that lives (the
+        mutation check). For the planner.
+
+        A function that cannot be measured (no coverage tool, a file the mutation rules cannot
+        read, tests that do not run) is not called weak: nothing was seen of it."""
+        files = tuple(dict.fromkeys(file for file, _ in functions))
+        if not files:
+            return frozenset()
+        tools = self._tools(sinks, Level.EXECUTION, self._run_id)
+        try:
+            spans = parse_spans(await self._lizard_lines(tools, worktree, files))
+        except Undecided:
+            return frozenset()
+        active = self._active(worktree, files)
+        shares = {id(adapter): CoverageShare() for adapter in active}
+        head = (await self._git.at(worktree).lines("rev-parse", "HEAD"))[0]
+        asked = GateInput(worktree, head, PLANNING, PLANNING, PLANNING)
+        data = replace(asked, values=self._values.get("mutation", {}))
+        covered = replace(asked, values=self._values.get("coverage", {}))
+        weak: set[tuple[str, str]] = set()
+        for file, name in functions:
+            adapter, span = owner_of(active, file), spans.get((file, name))
+            if adapter is None or span is None:
+                continue
+            share = shares[id(adapter)]
+            coverage = CoverageCheck(
+                tools, adapter, worktree, NO_CHANGES, (file,), adapter.language, share=share
+            )
+            check = MutationCheck(
+                tools,
+                adapter,
+                worktree,
+                NO_CHANGES,
+                (file,),
+                self._env,
+                adapter.language,
+                share=share,
+                history=self._workdir / MUTATION_HISTORY_FILE,
+                seed=self._run_id,
+            )
+            try:
+                lines = {file: frozenset(range(span.first, span.last + 1))}
+                if not await coverage.protects(covered, lines) or not await check.protects(
+                    data, lines
+                ):
+                    weak.add((file, name))
+            except Undecided:
+                continue
+        return frozenset(weak)
 
     async def functions(self, worktree: Path, sinks: SinkFactory) -> dict[tuple[str, str], int]:
         """The cyclomatic complexity of every function of the production code, for the planner."""
@@ -663,9 +784,40 @@ class PipelineMeasurer:
     ) -> PipelineOutcome:
         if ctx.task.role in NO_COMMIT:
             return await self._judge_answer(ctx, expectations)
+        read = await self._read_attempt(ctx, sinks)
+        data = GateInput(
+            ctx.worktree, read.head, ctx.task.task_id, ctx.task.stage_id, ctx.attempt_id
+        )
+        # before the checks, which run in the environment it makes
+        done = await self._install(read)
+        if done.findings:
+            return await self._pipeline([DependencyInstallCheck(done.findings)]).run(data, set())
+        if done.installed and await self._left_more(read):
+            # installing runs code of the package: whatever it left in the worktree is judged
+            # with the rest of the attempt, the lock files apart
+            read = await self._read_attempt(ctx, sinks)
+        read = await self._with_projects(read)
+        checks: list[Check] = [
+            *await self._scope_and_secrets(read),
+            *self._lint_build_and_tests(read, expectations),
+            *self._mutation_and_metrics(read),
+            *await self._architecture(
+                read.git, ctx.worktree, read.changes, read.everything, read.active
+            ),
+            *self._security(read),
+            *self._behaviour_and_voice(read),
+            *await self._documentation(read, expectations),
+        ]
+        return await self._pipeline(checks).run(data, _capabilities(read.active))
+
+    async def _read_attempt(self, ctx: AttemptContext, sinks: SinkFactory) -> _Read:
         git = self._git.at(ctx.worktree)
         tools = self._tools(sinks, Level.ATTEMPT, ctx.attempt_id)
-        changes = await self._normalized(tools, ctx.worktree, git, await read_changes(git))
+        # what an installer wrote here when this worktree was judged before is not the attempt's
+        written = self._written.kept(ctx.attempt_id, ctx.worktree)
+        changes = await self._normalized(
+            tools, ctx.worktree, git, await read_changes(git, skip=written), written
+        )
         own = own_files(self._adapters)
         before = await read_before(git, changes, own)
         # an extra test stage judges the code the implementer committed, read against what it was
@@ -679,29 +831,113 @@ class PipelineMeasurer:
         artifacts = await read_before(git, changes, is_artifact)
         declared = await read_before(git, changes, lambda path: is_manifest(manifests, path))
         head = (await git.lines("rev-parse", "HEAD"))[0]
-        if self._installer is not None:  # before the checks, which run in the environment it makes
-            stopped = await install_findings(
-                ctx.worktree,
+        return _Read(
+            ctx=ctx,
+            git=git,
+            tools=tools,
+            head=head,
+            changes=changes,
+            before=before,
+            base=base,
+            code=code,
+            code_before=code_before,
+            before_shapes=before_shapes,
+            manifests=manifests,
+            everything=everything,
+            test_texts=test_texts,
+            artifacts=artifacts,
+            declared=declared,
+            written=written,
+        )
+
+    async def _install(self, read: _Read) -> Installation:
+        """Install what the manifests of the attempt gained. The lock files the installers wrote
+        in the worktree are kept as theirs."""
+        if not self._installers:
+            return Installation()
+        ctx, worktree = read.ctx, read.ctx.worktree
+        done = await install_dependencies(
+            worktree,
+            read.changes,
+            read.declared,
+            read.manifests,
+            self._installers,
+            dependency_edit_of(self._adapters.languages(), worktree, read.declared),
+            self._registry_get,
+        )
+        lock_files = locks_of(self._adapters.languages())
+        locks = {lock for manifest in done.installed for lock in lock_files(manifest)}
+        if locks:
+            after = await read_changes(read.git, skip=read.written)
+            new = written_by(read.changes, after, locks, read.manifests)
+            self._written.record(ctx.attempt_id, worktree, (*read.written, *new))
+        return done
+
+    async def _left_more(self, read: _Read) -> bool:
+        """Whether an installation left the files git follows in the worktree other than they
+        were read, the lock files it wrote apart."""
+        written = self._written.kept(read.ctx.attempt_id, read.ctx.worktree)
+        after = await read_changes(read.git, skip=written)
+        return (after.files, after.patch) != (read.changes.files, read.changes.patch)
+
+    async def _with_projects(self, read: _Read) -> _Read:
+        """The read, with the production files of the code and the projects that own the changes."""
+        production = tuple(
+            p for p in read.code.current() if self._classify(p) is FileClass.PRODUCTION
+        )
+        own = own_files(self._adapters)
+        active = self._active(read.ctx.worktree, (*production, *read.changes.current(own)))
+        tracked_tests = await self.test_files(read.ctx.worktree)
+        return replace(read, production=production, active=active, tracked_tests=tracked_tests)
+
+    async def _scope_and_secrets(self, read: _Read) -> list[Check]:
+        ctx, changes, worktree = read.ctx, read.changes, read.ctx.worktree
+        languages = self._adapters.languages()
+        return [
+            ScopeCheck(
                 changes,
-                declared,
-                manifests,
-                requirements_of(self._adapters.languages()),
-                self._installer,
-                self._registry_get,
-            )
-            if stopped:
-                data = GateInput(
-                    ctx.worktree, head, ctx.task.task_id, ctx.task.stage_id, ctx.attempt_id
-                )
-                return await self._pipeline([DependencyInstallCheck(tuple(stopped))]).run(
-                    data, set()
-                )
-        production = tuple(p for p in code.current() if self._classify(p) is FileClass.PRODUCTION)
+                ctx.task,
+                self._classify,
+                dependency_edit=dependency_edit_of(languages, worktree, read.declared),
+                silencers=silencers(self._adapters.for_file),
+            ),
+            *await self._frozen(ctx, changes),
+            SecretsCheck(
+                read.tools,
+                worktree,
+                changes,
+                self._workdir / "secrets" / ctx.attempt_id,
+                self._gitleaks,
+            ),
+        ]
+
+    def _lint_build_and_tests(self, read: _Read, expectations: Expectations | None) -> list[Check]:
+        tools, active, worktree = read.tools, read.active, read.ctx.worktree
         unstable, passing = self._read_base()
-        e2e_unstable, e2e_passing = self._read_e2e_base()
-        worktree = ctx.worktree
-        active = self._active(worktree, (*production, *changes.current(own)))
+        return [
+            FormatCheck(tools, active, worktree, read.changes),
+            LintCheck(tools, active, worktree, read.changes, read.before),
+            TypesCheck(tools, active, worktree, read.changes, read.before),
+            BuildCheck(tools, active, worktree),
+            self._tests_check(read.ctx, tools, active, expectations, unstable, passing),
+        ]
+
+    def _mutation_and_metrics(self, read: _Read) -> list[Check]:
+        tools, active, worktree = read.tools, read.active, read.ctx.worktree
+        code, production = read.code, read.production
         shares = {id(a): CoverageShare() for a in active}
+        coverage = self._each(
+            active,
+            lambda a: CoverageCheck(
+                tools,
+                a,
+                worktree,
+                code,
+                self._files_of(active, a, production),
+                a.language,
+                share=shares[id(a)],
+            ),
+        )
         mutation = self._each(
             active,
             lambda a: MutationCheck(
@@ -713,6 +949,9 @@ class PipelineMeasurer:
                 self._env,
                 a.language,
                 share=shares[id(a)],
+                history=self._workdir / MUTATION_HISTORY_FILE,
+                seed=self._run_id,
+                charged=read.ctx.charged,
             ),
         )
         complexity = self._each(
@@ -722,7 +961,7 @@ class PipelineMeasurer:
                 worktree,
                 code,
                 self._files_of(active, a, production),
-                self._texts_of(active, a, code_before),
+                self._texts_of(active, a, read.code_before),
                 self._lizard,
                 a.language,
             ),
@@ -735,50 +974,41 @@ class PipelineMeasurer:
                 worktree,
                 code,
                 self._files_of(active, a, production),
-                self._texts_of(active, a, code_before),
+                self._texts_of(active, a, read.code_before),
                 self._lizard,
                 a.language,
                 share=shares[id(a)],
             ),
         )
-        tracked_tests = await self.test_files(worktree)
-        checks: list[Check] = [
-            ScopeCheck(
-                changes,
-                ctx.task,
-                self._classify,
-                dependency_edit=dependency_edit_of(self._adapters.languages(), worktree, declared),
-            ),
-            *await self._frozen(ctx, changes),
-            SecretsCheck(
-                tools, worktree, changes, self._workdir / "secrets" / ctx.attempt_id, self._gitleaks
-            ),
-            FormatCheck(tools, active, worktree, changes),
-            LintCheck(tools, active, worktree, changes, before),
-            TypesCheck(tools, active, worktree, changes, before),
-            BuildCheck(tools, active, worktree),
-            self._tests_check(ctx, tools, active, expectations, unstable, passing),
+        changed_tests = read.changes.current(self.is_test)
+        return [
+            coverage,
             mutation,
             complexity,
             crap,
-            PassThroughCheck(worktree, code, production, before_shapes),
-            ModuleDepthCheck(worktree, code, production, before_shapes),
+            PassThroughCheck(worktree, code, production, read.before_shapes),
+            ModuleDepthCheck(worktree, code, production, read.before_shapes),
             DuplicationCheck(
                 tools,
                 worktree,
                 production,
-                self._workdir / "duplication" / ctx.attempt_id,
+                self._workdir / "duplication" / read.ctx.attempt_id,
                 self._jscpd,
-                ignore=tuple(dict.fromkeys((*tracked_tests, *changes.current(self.is_test)))),
-                base=base,
+                ignore=tuple(dict.fromkeys((*read.tracked_tests, *changed_tests))),
+                base=read.base,
             ),
-            *await self._architecture(git, worktree, changes, everything, active),
+        ]
+
+    def _security(self, read: _Read) -> list[Check]:
+        tools, changes, worktree = read.tools, read.changes, read.ctx.worktree
+        attempt = read.ctx.attempt_id
+        return [
             SastCheck(
                 tools,
                 worktree,
                 changes,
-                everything,
-                self._workdir / "sast" / ctx.attempt_id,
+                read.everything,
+                self._workdir / "sast" / attempt,
                 self._semgrep_config,
                 self._semgrep,
             ),
@@ -786,12 +1016,21 @@ class PipelineMeasurer:
                 tools,
                 worktree,
                 changes,
-                artifacts,
-                self._workdir / "audit" / ctx.attempt_id,
+                read.artifacts,
+                self._workdir / "audit" / attempt,
                 self._forbidden,
                 self._osv_scanner,
             ),
-            NewDependencyCheck(worktree, changes, declared, manifests, self._registry_get),
+            NewDependencyCheck(
+                worktree, changes, read.declared, read.manifests, self._registry_get
+            ),
+        ]
+
+    def _behaviour_and_voice(self, read: _Read) -> list[Check]:
+        tools, active, changes = read.tools, read.active, read.changes
+        worktree = read.ctx.worktree
+        e2e_unstable, e2e_passing = self._read_e2e_base()
+        return [
             DifferentialCheck(
                 tools,
                 self._differential_cases,
@@ -809,41 +1048,45 @@ class PipelineMeasurer:
                 quarantine=e2e_unstable,
                 passing=e2e_passing,
             ),
-            PersonalDataCheck(worktree, changes, test_texts, self.is_test),
-            PropertiesCheck(worktree, changes, production, self.is_test),
-            VoiceCheck(worktree, changes, self._classify, self._markers, ctx.message),
-            CommentsCheck(worktree, changes, everything, self._classify),
+            PersonalDataCheck(worktree, changes, read.test_texts, self.is_test),
+            PropertiesCheck(worktree, changes, read.production, self.is_test),
+            VoiceCheck(worktree, changes, self._classify, self._markers, read.ctx.message),
+            CommentsCheck(worktree, changes, read.everything, self._classify),
         ]
+
+    async def _documentation(self, read: _Read, expectations: Expectations | None) -> list[Check]:
+        """Whoever states something cites it; the documenter's stage answers for the documents."""
+        ctx, git, worktree = read.ctx, read.git, read.ctx.worktree
+        documenter = ctx.task.role is Producer.DOCUMENTER
         claims = expectations.claims if expectations is not None else ()
         evidence = frozenset({*self._settings, *self._read_base_metrics(), *STATIC_METRICS})
-        if claims or ctx.task.role is Producer.DOCUMENTER:  # whoever states something cites it
+        checks: list[Check] = []
+        if claims or documenter:
             checks.append(CitationCheck(worktree, claims, evidence, self._fact_ids))
-        if ctx.task.role is Producer.DOCUMENTER:
-            files, found, unreadable = await self._task_changes(ctx)
-            name = readme_path(worktree)
-            tracked = await git.lines("ls-tree", "--name-only", "HEAD", "--", name) if name else []
-            old = "\n".join(await git.lines("show", f"HEAD:{name}")) + "\n" if tracked else None
-            build, test = self._readme_commands(worktree)
-            checks.append(ReadmeCheck(worktree, old, build, test))
-            records = frozenset(
-                await git.lines("ls-tree", "-r", "--name-only", HEAD, "--", ADR_DIR)
-            )
-            checks.append(AdrCheck(worktree, tuple(await self._adr_triggers(ctx)), records))
-            documents, facts = await read_repository(
-                git,
-                worktree,
-                lambda path: self._classify(path) is FileClass.DOCUMENTATION,
-                CHANGES_DIR,
-            )
-            since = Base(git, await self._task_base(git, ctx.task.task_id))
-            checks.append(DocDriftCheck(documents, facts, since))
-            checks.append(
-                ChangeRecordCheck(
-                    worktree, ctx.task.task_id, render_changed(files, found, unreadable)
-                )
-            )
-        data = GateInput(worktree, head, ctx.task.task_id, ctx.task.stage_id, ctx.attempt_id)
-        return await self._pipeline(checks).run(data, _capabilities(active))
+        if not documenter:
+            return checks
+        files, found, unreadable = await self._task_changes(ctx)
+        name = readme_path(worktree)
+        tracked = await git.lines("ls-tree", "--name-only", "HEAD", "--", name) if name else []
+        old = "\n".join(await git.lines("show", f"HEAD:{name}")) + "\n" if tracked else None
+        build, test = self._readme_commands(worktree)
+        records = frozenset(await git.lines("ls-tree", "-r", "--name-only", HEAD, "--", ADR_DIR))
+        triggers = tuple(await self._adr_triggers(ctx))
+        documents, facts = await read_repository(
+            git,
+            worktree,
+            lambda path: self._classify(path) is FileClass.DOCUMENTATION,
+            CHANGES_DIR,
+        )
+        since = Base(git, await self._task_base(git, ctx.task.task_id))
+        changed = render_changed(files, found, unreadable)
+        return [
+            *checks,
+            ReadmeCheck(worktree, old, build, test),
+            AdrCheck(worktree, triggers, records),
+            DocDriftCheck(documents, facts, since),
+            ChangeRecordCheck(worktree, ctx.task.task_id, changed),
+        ]
 
     async def _judge_answer(
         self, ctx: AttemptContext, expectations: Expectations | None
@@ -855,7 +1098,9 @@ class PipelineMeasurer:
         spec = expectations or Expectations(frozenset(), ())
         evidence = frozenset({*self._settings, *self._read_base_metrics(), *STATIC_METRICS})
         checks: list[Check] = [
-            ScopeCheck(changes, ctx.task, self._classify),
+            ScopeCheck(
+                changes, ctx.task, self._classify, silencers=silencers(self._adapters.for_file)
+            ),
             CitationCheck(ctx.worktree, spec.claims, evidence, self._fact_ids),
         ]
         if ctx.task.role is Producer.SPECIFIER:
@@ -993,8 +1238,10 @@ class PipelineMeasurer:
         passing: frozenset[str],
     ) -> Check:
         """The test author's tests are red on purpose, so its stage has its own judge of them;
-        the tests of an extra stage describe code that exists, so they must pass."""
-        if ctx.task.role is not Producer.TEST_AUTHOR or ctx.task.reviews:
+        the tests of an extra stage describe code that exists, so they must pass, and so do the
+        ones written before a refactoring."""
+        task = ctx.task
+        if task.role is not Producer.TEST_AUTHOR or task.reviews or task.characterizes:
             return TestsCheck(tools, active, ctx.worktree, unstable, passing)
         assert expectations is not None  # the cycle gives them to every test author stage
         return RedGreenCheck(

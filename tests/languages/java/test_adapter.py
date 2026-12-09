@@ -24,8 +24,9 @@ from forja.core.adapters import (
 )
 from forja.core.reports import ReportFormat, ReportSpec
 from forja.core.reports.readers import read_coverage
-from forja.languages.java import JavaAdapter
+from forja.languages.java import JavaAdapter, parsers
 from forja.languages.java.adapter import COVERAGE_REPORT, JACOCO, SOURCE_ROOTS
+from forja.languages.java.parsers import MAX_LINE
 from tests.core.adapters.conformance import language_problems
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "java"
@@ -71,7 +72,10 @@ def localize(text: str, root: Path) -> str:
 def test_the_adapter_keeps_every_promise_of_the_interface(
     adapter: JavaAdapter, project: Path, tmp_path: Path
 ) -> None:
-    assert language_problems(adapter, project, tmp_path / "scratch") == []
+    problems = language_problems(
+        adapter, project, tmp_path / "scratch", test_id="com.acme.CalcTest.adds"
+    )
+    assert problems == []
 
 
 # -- finding and classifying ----------------------------------------------------------------------
@@ -144,7 +148,9 @@ def test_lint_runs_the_linters_the_pom_declares_and_does_not_stop_at_the_first(
     assert argv(Operation.LINT, only).count("checkstyle:check") == 0
 
 
-def test_a_tool_the_pom_does_not_declare_is_not_supported(tmp_path: Path) -> None:
+def test_a_tool_the_pom_does_not_declare_and_the_forja_did_not_install_is_not_supported(
+    tmp_path: Path,
+) -> None:
     bare = make_project(tmp_path / "bare")
 
     for operation in (Operation.FORMAT, Operation.LINT, Operation.LINT_FIX):
@@ -157,6 +163,17 @@ def test_build_and_tests_start_from_a_clean_target(project: Path) -> None:
     assert argv(Operation.TEST, project) == ("m", "-B", "-ntp", "clean", "test")
 
 
+def test_maven_is_asked_for_no_tests_by_id_no_stop_and_no_lines(project: Path) -> None:
+    """Only an engine that ran the mutants ever asked for them, and the mutants of Java are
+    PIT's, which chooses the tests of each mutant itself."""
+    for operation in (Operation.TEST, Operation.BUILD, Operation.COVERAGE):
+        assert argv(operation, project, rerun=True) == argv(operation, project)
+    chosen = plan(Operation.TEST, project, tests=("com.acme.CalcTest.soma",))
+    assert chosen == NotSupported("test", "filtering the tests is not offered")
+    assert isinstance(plan(Operation.TEST_LINES, project), NotSupported)
+    assert isinstance(ADAPTER.report(Operation.TEST_LINES), NotSupported)
+
+
 def test_coverage_names_the_jacoco_goals_in_full_so_the_pom_needs_nothing(project: Path) -> None:
     assert argv(Operation.COVERAGE, project) == (
         "m", "-B", "-ntp", "clean", f"{JACOCO}:prepare-agent", "test", f"{JACOCO}:report",
@@ -167,9 +184,9 @@ def test_coverage_names_the_jacoco_goals_in_full_so_the_pom_needs_nothing(projec
     assert isinstance(ADAPTER.report(Operation.MUTATION), NotSupported)
 
 
-def test_no_filter_of_the_tests_is_offered(project: Path) -> None:
+def test_no_filter_of_the_tests_by_file_or_for_coverage_is_offered(project: Path) -> None:
+    assert isinstance(plan(Operation.COVERAGE, project, tests=("a.B.c",)), NotSupported)
     for operation in (Operation.TEST, Operation.COVERAGE):
-        assert isinstance(plan(operation, project, tests=("adds",)), NotSupported)
         assert isinstance(plan(operation, project, test_files=("A.java",)), NotSupported)
 
 
@@ -324,3 +341,58 @@ def test_through_cmd_exe_only_one_file_can_be_asked_for(tmp_path: Path) -> None:
     assert isinstance(launcher.plan(Operation.FORMAT, several), NotSupported)
     assert isinstance(launcher.plan(Operation.FORMAT, single), CommandPlan)
     assert isinstance(ADAPTER.plan(Operation.FORMAT, several), CommandPlan)
+
+
+def test_spotless_failing_without_naming_a_file_is_not_understood(tmp_path: Path) -> None:
+    log = tmp_path / "f.log"
+    log.write_text("[ERROR] Could not resolve dependencies\n", encoding="utf-8")
+
+    assert isinstance(ADAPTER.parse(Operation.FORMAT, ToolOutput(1, log, WORK)), Unparseable)
+    assert facts(ADAPTER.parse(Operation.FORMAT, ToolOutput(0, log, WORK))) == []
+
+
+@pytest.mark.parametrize("outside", ["/elsewhere/dir/X.java", "D:/elsewhere/dir/X.java"])
+def test_a_path_outside_the_project_is_named_by_its_file_only(outside: str, tmp_path: Path) -> None:
+    log = tmp_path / "f.log"
+    log.write_text(f"[ERROR]     {outside}\n", encoding="utf-8")
+
+    assert facts(ADAPTER.parse(Operation.FORMAT, ToolOutput(1, log, WORK))) == [
+        ("format.unformatted", "X.java", 1)
+    ]
+
+
+def test_a_line_of_exactly_the_limit_is_still_read_and_a_longer_one_is_not(
+    tmp_path: Path,
+) -> None:
+    def unformatted(name: str) -> ParseResult:
+        log = tmp_path / "f.log"
+        log.write_text(f"[ERROR]     {name}.java\n", encoding="utf-8")
+        return ADAPTER.parse(Operation.FORMAT, ToolOutput(1, log, WORK))
+
+    longest = "U" * (MAX_LINE - len("[ERROR]     .java"))
+
+    assert facts(unformatted(longest)) == [("format.unformatted", f"{longest}.java", 1)]
+    assert isinstance(unformatted(longest + "U"), Unparseable)
+
+
+def test_a_directory_named_like_a_report_is_not_read_as_one(tmp_path: Path) -> None:
+    root = build_reports(tmp_path, "TEST-pass.xml")
+    (root / "target" / "surefire-reports" / "TEST-a-directory.xml").mkdir()
+
+    result = ADAPTER.parse(Operation.TEST, ToolOutput(0, FIXTURES / "test-pass.txt", root))
+
+    assert ("test.outcome", "com.acme.CalcTest.addsTwoNumbers", "passed") in facts(result)
+
+
+def test_a_report_of_exactly_the_limit_is_read_and_a_larger_one_is_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = build_reports(tmp_path, "TEST-pass.xml")
+    size = (root / "target" / "surefire-reports" / "TEST-com.acme.CalcTest.xml").stat().st_size
+
+    def read_with(limit: int) -> list[tuple[str, str, object]]:
+        monkeypatch.setattr(parsers, "MAX_REPORT", limit)
+        return facts(ADAPTER.parse(Operation.TEST, ToolOutput(0, FIXTURES / "test-pass.txt", root)))
+
+    assert ("test.outcome", "com.acme.CalcTest.addsTwoNumbers", "passed") in read_with(size)
+    assert read_with(size - 1) == [("test.collected", "tests", 0)]

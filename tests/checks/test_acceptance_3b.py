@@ -6,6 +6,7 @@ import pytest
 
 from forja.core.gates.models import Approved, Rejected
 from forja.core.gates.pipeline import Verdict
+from forja.languages.python.cosmic_ray import find_cosmic_ray
 from tests.checks.support import BLOCKING, OBSERVATION, PREMISE, Scene, sinks
 from tests.core.idempotency.conftest import Repo
 
@@ -23,6 +24,7 @@ def blocking(scene: Scene, *checks: str) -> Scene:
     standard |= {
         c: OBSERVATION
         for c in (
+            "coverage",
             "mutation",
             "crap",
             "pass_through",
@@ -95,6 +97,9 @@ def test_a_split_that_lowers_crap_but_leaves_a_forwarder_is_rejected(
     assert outcome.verdict is Verdict.REJECTED  # type: ignore[attr-defined]
 
 
+@pytest.mark.skipif(
+    find_cosmic_ray() is None, reason="the cosmic-ray of the Forja is not installed"
+)
 def test_characterization_tests_that_check_nothing_are_rejected_by_mutation(
     repo: Repo, tmp_path: Path
 ) -> None:
@@ -108,3 +113,23 @@ def test_characterization_tests_that_check_nothing_are_rejected_by_mutation(
 
     assert isinstance(result_of(outcome, "mutation"), Rejected)
     assert outcome.verdict is Verdict.REJECTED  # type: ignore[attr-defined]
+
+
+def test_a_new_function_no_test_runs_is_rejected_by_coverage_and_the_mutation_does_not_run(
+    repo: Repo, tmp_path: Path
+) -> None:
+    # the sample has ``add`` and a test of it: the module is in the coverage report
+    add = "def add(a: int, b: int) -> int:\n    return a + b\n"
+    scene = blocking(Scene(repo, tmp_path, real=True), "coverage", "mutation")
+    scene.write(MOD, add + "\n\ndef sub(a: int, b: int) -> int:\n    return a - b\n")
+
+    outcome = run(scene)
+
+    rejected = result_of(outcome, "coverage")
+    assert isinstance(rejected, Rejected)
+    assert [finding.describe() for finding in rejected.findings] == [
+        f"no test runs this new line; a test for it is needed [{MOD}:6]"
+    ]
+    assert outcome.verdict is Verdict.REJECTED  # type: ignore[attr-defined]
+    # the line with no test stops the attempt there: nothing is mutated before it has a test
+    assert outcome.runs[-1].check_id == "coverage"  # type: ignore[attr-defined]

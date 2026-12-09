@@ -18,12 +18,14 @@ from forja.core.artifacts.elements import Element
 from forja.core.artifacts.llm_output import Claim, Criterion, DeclaredTest, LeftOut, LlmOutput
 from forja.core.artifacts.models import Executor, Producer
 from forja.core.events import LogEventSink, OpenOperation
+from forja.core.events import SinkFactory as SinkFactory
 from forja.core.gates import PipelineOutcome
 from forja.core.gitguard.snapshot import Difference
 from forja.core.idempotency import Reconciliation
 from forja.core.locking import IndexLockReport
 from forja.core.process import EventSink
 from forja.core.states import Level
+from forja.core.task import TaskInfo as TaskInfo
 from forja.orchestrator.budget import Meter
 from forja.orchestrator.config import Budget, RunConfig
 from forja.orchestrator.facts import Fact
@@ -33,8 +35,29 @@ from forja.orchestrator.workspace_git import CommitMessage
 # the roles whose stage ends in an artifact of the run, with nothing changed and nothing committed
 NO_COMMIT = frozenset({Producer.SPECIFIER, Producer.ARCHAEOLOGIST})
 
-# (level, target id, operation) -> where a process reports to; the orchestrator builds these.
-SinkFactory = Callable[[Level, str, str], EventSink]
+# the letter that ends the id of a role's stage (``<task>-s``); an extra test author stage has a
+# number after its letter (``<task>-t2``)
+STAGE_LETTER: Mapping[Producer, str] = {
+    Producer.IMPLEMENTER: "s",
+    Producer.TEST_AUTHOR: "t",
+    Producer.DOCUMENTER: "d",
+    Producer.SPECIFIER: "c",
+    Producer.ARCHAEOLOGIST: "f",
+}
+
+
+def role_of_stage(task_id: str, stage_id: str) -> Producer | None:
+    """The role that did the stage, read from its id; ``None`` for an id no role makes."""
+    suffix = stage_id.removeprefix(f"{task_id}-")
+    if suffix == stage_id:
+        return None
+    for role, letter in STAGE_LETTER.items():
+        if suffix == letter:
+            return role
+    number = suffix.removeprefix(STAGE_LETTER[Producer.TEST_AUTHOR])
+    if number != suffix and number.isascii() and number.isdigit():
+        return Producer.TEST_AUTHOR
+    return None
 
 
 @dataclass(frozen=True)
@@ -59,23 +82,6 @@ class Baseline:
 
 
 @dataclass(frozen=True)
-class TaskInfo:
-    """A task seen through one of its stages: ``stage_id`` and ``role`` are that stage's."""
-
-    task_id: str
-    stage_id: str
-    intent: str
-    scope: tuple[str, ...]
-    max_files: int
-    max_lines: int
-    role: Producer = Producer.IMPLEMENTER
-    test_root: str = ""
-    attempt_prefix: str = ""  # attempts are ``<prefix><n>``; empty means ``<task>-a``
-    frozen_digest: str = ""  # of the files under ``test_root`` the test author committed
-    reviews: str = ""  # an extra test stage: the implementer stage whose committed code it tests
-
-
-@dataclass(frozen=True)
 class AttemptContext:
     task: TaskInfo
     attempt_id: str
@@ -89,6 +95,9 @@ class AttemptContext:
     diary: str = ""  # what the earlier attempts of this stage did and how they ended, whole
     previous_said: str = ""  # what the agent said in the last rejected attempt, whole
     hypothesis: str = ""  # the request to state the hypothesis, after repeated rejections
+    # the mutants the tests let live were already handed to the task's test author once: the
+    # mutation gate notes the ones that still live and stops nothing for them
+    charged: bool = False
 
 
 @dataclass(frozen=True)
@@ -152,6 +161,10 @@ class Measurer(Protocol):
     async def adr_report(self, ctx: AttemptContext) -> str: ...
 
     async def documents(self, ctx: AttemptContext) -> list[str]: ...
+
+    async def stage_metrics(
+        self, ctx: AttemptContext, sinks: SinkFactory
+    ) -> Sequence[tuple[str, float | None, float | None]]: ...
 
     async def change_record(
         self,
@@ -259,6 +272,14 @@ async def _network_is_up() -> bool:
     return True
 
 
+def _disk_has_room() -> bool:
+    return False
+
+
+def _no_jitter() -> float:
+    return 0.5  # the middle of the range: the wait is the one of the table
+
+
 async def _no_test_files(worktree: Path) -> Sequence[str]:
     return ()
 
@@ -278,8 +299,14 @@ class RunContext:
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     network_is_up: Callable[[], Awaitable[bool]] = _network_is_up
     backoff: tuple[float, ...] = (30.0, 60.0, 120.0)
+    # A number from 0 to 1 that spreads each wait of ``backoff`` from half to one and a half of
+    # itself, so runs that failed together do not all come back together. The session draws it.
+    jitter: Callable[[], float] = _no_jitter
     probe_interval: float = 60.0
     max_network_probes: int | None = None  # None waits for the network as long as it takes
+    # asked before every new attempt: with too little free space the run pauses instead of
+    # filling the disk with one more worktree
+    disk_is_low: Callable[[], bool] = _disk_has_room
     agents: Mapping[Producer, AgentRunner] = field(default_factory=dict)
     # the tracked test files of a worktree, for the digest the test author freezes; with none,
     # only what lies under the task's ``test_root`` is frozen

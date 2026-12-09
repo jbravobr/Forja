@@ -205,7 +205,10 @@ def test_no_declaration_and_no_diff_agree() -> None:
 def test_a_citation_of_a_single_line_is_valid() -> None:
     citation = {"kind": "file", "path": "a.py", "line_start": 5, "line_end": 5}
 
-    parse_llm_output(json.dumps({"claims": [{"statement": "s", "citations": [citation]}]}))
+    parsed = parse_llm_output(json.dumps({"claims": [{"statement": "s", "citations": [citation]}]}))
+
+    (read,) = parsed.claims[0].citations
+    assert (read.line_start, read.line_end) == (5, 5)  # type: ignore[union-attr]
 
 
 def test_a_citation_cannot_be_changed_after_it_was_read() -> None:
@@ -236,3 +239,27 @@ def test_a_declared_test_must_stay_inside_the_repository(path: str) -> None:
     declared = {"tests": [{"criterion_id": 1, "test_id": "a::t", "path": path}]}
 
     assert any("tests" in p for p in problems(declared))
+
+
+def test_what_a_test_author_says_of_a_mutant_it_leaves_alive_is_parsed_and_defaults_to_none() -> (
+    None
+):
+    said = {"not_useful": [{"target": "calc.go:8", "reason": "only a log line shows the sign"}]}
+
+    (answer,) = parse_llm_output(json.dumps(said)).not_useful
+
+    assert (answer.target, answer.reason) == ("calc.go:8", "only a log line shows the sign")
+    assert parse_llm_output("{}").not_useful == ()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"target": "calc.go:8"},
+        {"target": "calc.go:8", "reason": " "},
+        {"reason": "why"},
+        "calc.go:8",
+    ],
+)
+def test_an_answer_about_a_mutant_must_say_where_it_is_and_why(answer: object) -> None:
+    assert any("not_useful" in p for p in problems({"not_useful": [answer]}))

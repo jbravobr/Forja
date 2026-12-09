@@ -5,6 +5,11 @@ goals do). A linter or the formatter runs only when the build file declares its 
 scripts are data next to this module (``init_scripts``): they make the linters not fail the build
 and make SpotBugs and JaCoCo write XML. Tasks are matched by name there because the plugin classes
 do not resolve in an init script.
+
+The mutants are PIT's (``forja.languages.java.pit``), which another init script starts as a task
+of the build. PIT chooses the tests of each mutant itself, so a Gradle build is never asked for
+the tests of a line, for some tests by their ids or to stop at the first test that fails: those
+were only ever asked for by an engine that ran the mutants.
 """
 
 import re
@@ -85,6 +90,29 @@ def coverage_argv(gradle: tuple[str, ...]) -> tuple[str, ...]:
         "cleanTest",
         "test",
         "jacocoTestReport",
+    )
+
+
+def mutation_argv(
+    gradle: tuple[str, ...],
+    pit: Path,
+    classes: tuple[str, ...],
+    threads: int,
+    mutators: tuple[str, ...],
+    excluded: tuple[str, ...],
+) -> tuple[str, ...]:
+    """PIT over ``classes``, as a task the init script adds to the build: the jars of ``pit`` are
+    its own classpath, and the classpath of the tests is the one the build resolves."""
+    return (
+        *gradle,
+        *_BASE,
+        *_script("mutation"),
+        f"-Dforja.pit={pit}",
+        f"-Dforja.pit.classes={','.join(classes)}",
+        f"-Dforja.pit.threads={threads}",
+        f"-Dforja.pit.mutators={','.join(mutators)}",
+        f"-Dforja.pit.excluded={','.join(excluded)}",
+        "forjaMutation",
     )
 
 

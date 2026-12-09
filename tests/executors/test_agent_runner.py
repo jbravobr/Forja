@@ -15,6 +15,7 @@ from forja.core.adapters.common import CommandPlan
 from forja.core.adapters.executor import (
     AgentRequest,
     ErrorKind,
+    ExecutorAdapter,
     PermissionSetup,
     RolePermissions,
     UsageActivity,
@@ -24,7 +25,7 @@ from forja.core.events import EventLog, OpenOperation
 from forja.core.idempotency import Decision
 from forja.core.manifest import EntryKind, Manifest, ManifestDiff, ManifestEntry
 from forja.core.states import ExecutionState, Level
-from forja.executors import ClaudeCodeAdapter
+from forja.executors import ClaudeCodeAdapter, CursorAdapter, GrokAdapter
 from forja.orchestrator.agent_runner import (
     PACKAGE,
     ExecutorAgentRunner,
@@ -161,6 +162,21 @@ def test_the_package_the_agent_gets_carries_the_voice_the_runner_was_given(tmp_p
     assert "Write plainly." in package
 
 
+@pytest.mark.parametrize("adapter", [CursorAdapter(), GrokAdapter()], ids=["cursor", "grok"])
+def test_a_permission_file_in_a_subfolder_is_written_in_the_copy(
+    tmp_path: Path, adapter: ExecutorAdapter
+) -> None:
+    r = rig(tmp_path, GOOD)
+    runner = ExecutorAgentRunner(adapter, Path("agent"), _host_env(), r.log)
+
+    go(settle(runner.prepare_workcopy(r.ctx)))
+
+    declared = runner._setup().files
+    assert any("/" in name for name in declared)
+    for name, data in declared.items():
+        assert (r.workcopy / ".forja-agent" / name).read_bytes() == data
+
+
 def test_a_copy_is_made_again_from_scratch(tmp_path: Path) -> None:
     r = rig(tmp_path, GOOD)
     go(settle(r.runner.prepare_workcopy(r.ctx)))
@@ -195,6 +211,18 @@ def test_a_good_call_returns_why_and_counts_the_tokens(tmp_path: Path) -> None:
 
     assert result == AgentResult(reason="the name says what it does")
     assert read_consumption(tmp_path / "events.jsonl").tokens == 120
+
+
+def test_the_raw_output_of_the_cli_is_kept_in_a_file_with_a_name_every_system_accepts(
+    tmp_path: Path,
+) -> None:
+    r = rig(tmp_path, GOOD)
+
+    go(work(r))
+
+    log = tmp_path / "wt" / "call_agent_cli-t1-a1.log"
+    assert log.is_file() and log.stat().st_size > 0
+    assert not (tmp_path / "wt" / "call_agent_cli").exists()  # NTFS: a stream of this file
 
 
 def test_what_the_cli_does_is_recorded_as_activity(tmp_path: Path) -> None:
@@ -240,8 +268,51 @@ def test_a_cli_that_goes_quiet_is_ended_and_reported(tmp_path: Path) -> None:
     assert "printed nothing" in result.error.message
 
 
-def test_a_usage_report_without_counts_is_counted_as_zero() -> None:
-    assert _payload(UsageActivity(None, None)) == {"type": "usage", "input": 0, "output": 0}
+def consumed(tmp_path: Path) -> tuple[int, int]:
+    found = read_consumption(tmp_path / "events.jsonl")
+    return found.tokens, found.unmeasured
+
+
+def test_a_call_that_said_its_tokens_is_measured_and_said_once(tmp_path: Path) -> None:
+    r = rig(tmp_path, GOOD)
+
+    go(work(r))
+
+    assert consumed(tmp_path) == (120, 0)
+    assert (tmp_path / "events.jsonl").read_text(encoding="utf-8").count('"usage"') == 1
+
+
+def test_a_call_that_ended_well_without_a_word_on_tokens_is_use_nobody_knows(
+    tmp_path: Path,
+) -> None:
+    r = rig(tmp_path, {**GOOD, "lines": []})
+
+    result = go(work(r))
+
+    assert result.error is None
+    assert consumed(tmp_path) == (0, 1)
+
+
+def test_a_call_that_ended_badly_is_use_nobody_knows_too(tmp_path: Path) -> None:
+    r = rig(tmp_path, {"exit": 3, "stderr": "boom"})
+
+    go(work(r))
+
+    assert consumed(tmp_path) == (0, 1)
+
+
+def test_a_call_ended_for_going_quiet_is_use_nobody_knows_too(tmp_path: Path) -> None:
+    r = rig(tmp_path, {"sleep": 60}, idle_limit=0.4, poll=0.05)
+
+    go(work(r))
+
+    assert consumed(tmp_path) == (0, 1)
+
+
+def test_a_usage_report_without_counts_is_kept_as_unknown_not_as_zero() -> None:
+    assert _payload(UsageActivity(None, None)) == {"type": "usage", "input": None, "output": None}
+    assert _payload(UsageActivity(7, None)) == {"type": "usage", "input": 7, "output": None}
+    assert _payload(UsageActivity(0, 0)) == {"type": "usage", "input": 0, "output": 0}
     assert _payload(UsageActivity(7, 3)) == {"type": "usage", "input": 7, "output": 3}
 
 

@@ -32,6 +32,7 @@ from forja.orchestrator.workspace_git import (
     NothingToRollBack,
     RepositoryNotReady,
     others_work,
+    workcopy_path,
 )
 from forja.testing.repo import MemoryRepo, MergeConflict, read_tree, write_tree
 
@@ -185,16 +186,12 @@ class MemoryWorkspace:
                 tree,
                 note.subject,
                 body=note.body,
-                trailers=(
-                    ("Task-Id", task_id),
-                    *trailers,
-                    ("Attempt-Id", attempt_id),
-                    ("Agent", note.agent),
-                    ("Policy-Version", note.policy_version),
-                ),
+                trailers=note.trailers(task_id, attempt_id, *trailers),
                 parents=(tip.sha,),
             )
             self.repo.advance(branch, made)
+            if trailers and note.facts.note():  # only the commit that ends the stage has one
+                self.repo.notes[made.sha] = note.facts.note()
 
         async def run() -> None:
             tip = self.repo.tip(branch)
@@ -249,6 +246,7 @@ class MemoryWorkspace:
 
         async def run() -> None:
             self._clear(path)
+            self._clear(workcopy_path(path))
 
         return Step.plain({"worktree": str(path)}, run)
 

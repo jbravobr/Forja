@@ -297,12 +297,11 @@ Tentativas, arquivos e linhas por tarefa não podem ser mudados pelo `execucao.t
 
 ## Modo CI
 
-O modo sem perguntas liga em dois casos:
-
-- `forja --config <arquivo>`: lê o `execucao.toml` e não pergunta nada, mesmo num terminal interativo. Assim a execução de CI e a mesma execução digitada à mão dão o mesmo resultado.
-- Sem terminal interativo (entrada ou saída redirecionada), mesmo sem `--config`.
+O modo sem perguntas liga com `forja --config <arquivo>`: a Forja lê o `execucao.toml` e não pergunta nada, mesmo num terminal interativo. Assim a execução de CI e a mesma execução digitada à mão dão o mesmo resultado.
 
 Nesse modo a Forja repassa o que tem a dizer e responde a cada pergunta com o valor padrão. Também não há a confirmação final "Confirma e começa?": a execução começa direto. `forja --plano` mostra o resumo e sai com código 0 sem começar.
+
+Sem terminal interativo (entrada ou saída redirecionada) e sem `--config`, a Forja também não pergunta nada, mas não começa: não há quem confirme. Ela recusa com "Sem terminal não há quem confirme" e sai com código 2, sem alterar nada. `forja --plano` continua valendo sem terminal.
 
 O valor padrão só serve quando não muda o resultado. Quando falta uma resposta sem padrão seguro, a Forja recusa a execução (código de saída 2) e diz onde está a resposta:
 
@@ -321,7 +320,7 @@ Uma CLI conhecida com instalação única não gera pergunta nem recusa: a Forja
 
 ### Exigências por objetivo
 
-Valem para qualquer objetivo, antes de tudo: repositório limpo (abaixo), ao menos 2 GiB livres em disco, `forja.toml` do repositório sem erros, CLI achada, com versão aceita e que passe na prova de que funciona (uma tarefa de teste, lembrada por caminho e versão).
+Valem para qualquer objetivo, antes de tudo: repositório limpo (abaixo), ao menos 2 GiB livres em disco, `forja.toml` do repositório sem erros, CLI achada, com versão aceita e que passe na prova de que funciona (uma tarefa de teste, lembrada por um dia, por caminho e versão). O espaço em disco é conferido de novo antes de cada tentativa, no disco do repositório e no da pasta da Forja: com menos de 2 GiB livres a execução pausa, e `forja` a retoma depois de liberado o espaço.
 
 | Objetivo | Chaves e condições sem terminal |
 | --- | --- |
@@ -334,7 +333,7 @@ Os objetivos que alteram um repositório existente (`refatorar`, `corrigir`, `in
 
 ### Repositório limpo
 
-Em `refatorar`, `corrigir` e `investigar`, a Forja recusa a execução se houver alterações não salvas no repositório, dizendo quantos arquivos e três exemplos. Faça commit ou stash antes: a Forja nunca mexe no que você ainda não salvou. As linguagens detectadas são Python (`pyproject.toml`), Go (`go.mod`), TypeScript (`package.json` com `tsconfig.json`), C# (`.sln` ou `.csproj`) e Java (`pom.xml` ou `build.gradle[.kts]`). Sem nenhuma delas, a execução recusa.
+Em `refatorar`, `corrigir` e `investigar`, a Forja recusa a execução se houver alterações não salvas no repositório, dizendo quantos arquivos e três exemplos. Faça commit ou stash antes: a Forja nunca mexe no que você ainda não salvou. As linguagens detectadas são Python (`pyproject.toml`), Go (`go.mod`), TypeScript (`package.json` com `tsconfig.json`), JavaScript (`package.json` sem `tsconfig.json`, que depende de `vitest` ou de `jest`), C# (`.sln` ou `.csproj`) e Java (`pom.xml` ou `build.gradle[.kts]`). Sem nenhuma delas, a execução recusa.
 
 ### Execução incompleta
 

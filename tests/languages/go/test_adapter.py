@@ -55,7 +55,12 @@ def facts(result: object) -> list[tuple[str, str, object]]:
 def test_the_adapter_keeps_every_promise_of_the_interface(
     adapter: GoAdapter, project: Path, tmp_path: Path
 ) -> None:
-    assert language_problems(adapter, project, tmp_path / "scratch") == []
+    assert (
+        language_problems(
+            adapter, project, tmp_path / "scratch", test_id="example.com/calc/pkg/TestA"
+        )
+        == []
+    )
 
 
 # -- finding and classifying ----------------------------------------------------------------------
@@ -140,6 +145,25 @@ def test_build_and_tests_cover_every_package_without_the_test_cache(project: Pat
     assert argv(Operation.TEST, project) == ("g", "test", "-count=1", "-json", "./...")
 
 
+def test_a_mutant_is_first_judged_by_the_package_of_its_file_as_in_the_mutator(
+    project: Path,
+) -> None:
+    def tests(file: str) -> tuple[str, ...]:
+        return argv(Operation.TEST, project, rerun=True, mutated=file)
+
+    assert tests("pkg/deep/calc.go") == (
+        "g", "test", "-count=1", "-json", "-failfast", "./pkg/deep",
+    )  # fmt: skip
+    assert tests("main.go") == ("g", "test", "-count=1", "-json", "-failfast", ".")
+    # only the tests: the other commands are the same whatever file a mutant changed
+    for operation in (Operation.BUILD, Operation.COVERAGE):
+        assert argv(operation, project, mutated="pkg/calc.go") == argv(operation, project)
+    # without a rerun the command is the one of the package, with no stop
+    assert argv(Operation.TEST, project, mutated="pkg/calc.go") == (
+        "g", "test", "-count=1", "-json", "./pkg",
+    )  # fmt: skip
+
+
 def test_coverage_measures_every_package_and_writes_a_go_profile(project: Path) -> None:
     assert argv(Operation.COVERAGE, project) == (
         "g", "test", "-count=1", "-json", "-coverpkg=./...", f"-coverprofile={COVERAGE_REPORT}",
@@ -151,12 +175,14 @@ def test_coverage_measures_every_package_and_writes_a_go_profile(project: Path) 
     assert isinstance(ADAPTER.report(Operation.MUTATION), NotSupported)
 
 
-def test_the_tests_are_selected_by_package_so_no_filter_is_offered(project: Path) -> None:
+def test_no_file_filter_is_offered_and_coverage_runs_every_test(project: Path) -> None:
     for operation in (Operation.TEST, Operation.COVERAGE):
         assert isinstance(
             plan(ADAPTER, operation, project, test_files=("a_test.go",)), NotSupported
         )
-        assert isinstance(plan(ADAPTER, operation, project, tests=("TestA",)), NotSupported)
+    assert isinstance(
+        plan(ADAPTER, Operation.COVERAGE, project, tests=("example.com/calc/TestA",)), NotSupported
+    )
 
 
 def test_the_go_tool_chain_may_read_its_own_settings_from_the_environment(project: Path) -> None:
@@ -317,3 +343,14 @@ def test_the_real_golangci_lint_report_is_counted_and_a_typecheck_failure_is_not
 
     assert facts(issues) == [("lint.errcheck", "l.go", 1), ("lint.ineffassign", "l.go", 1)]
     assert isinstance(broken, Unparseable)
+
+
+def test_without_golangci_lint_the_lint_cannot_be_measured_and_everything_else_can(
+    project: Path,
+) -> None:
+    assert ADAPTER.unmeasurable(Operation.LINT, project) == (
+        "golangci-lint is not installed (forja instalar installs it)"
+    )
+    for operation in (Operation.FORMAT, Operation.LINT_FIX, Operation.BUILD, Operation.TEST):
+        assert ADAPTER.unmeasurable(operation, project) is None
+    assert LINTING.unmeasurable(Operation.LINT, project) is None

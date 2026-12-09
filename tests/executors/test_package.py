@@ -166,6 +166,47 @@ def test_a_refactoring_package_keeps_its_own_instructions(tmp_path: Path) -> Non
     assert "frozen" not in text and "must FAIL" not in text
 
 
+def before_a_refactoring(tmp_path: Path, role: Producer, **more: str) -> str:
+    (tmp_path / "src").mkdir(exist_ok=True)
+    task = TaskInfo(
+        "t1", "t1-t", "reduce f", ("src/a.py",), 4, 200, role, "tests", characterizes=True, **more
+    )
+    return build_package(replace(context(tmp_path, ()), task=task), Redactor())
+
+
+def test_the_test_author_of_a_refactoring_is_told_to_write_tests_that_pass_now(
+    tmp_path: Path,
+) -> None:
+    text = before_a_refactoring(tmp_path, Producer.TEST_AUTHOR)
+
+    assert "You are writing tests before a refactoring" in text
+    assert "must PASS on the code as it is now" in text
+    assert "Only under `tests`. The production files below are for reading." in text
+    assert "only under `tests`." in text
+    assert "### `src/a.py`" in text
+    assert ".forja-agent/saida.json" in text
+    assert "must FAIL" not in text and "criterion" not in text
+
+
+def test_the_implementer_of_a_refactoring_with_frozen_tests_is_still_refactoring(
+    tmp_path: Path,
+) -> None:
+    text = before_a_refactoring(tmp_path, Producer.IMPLEMENTER, frozen_digest="abc")
+
+    assert "You are refactoring existing code" in text
+    assert "Do not change tests" in text
+    assert "defect" not in text
+
+
+def test_the_tests_asked_for_the_new_lines_of_a_refactoring_keep_their_own_instructions(
+    tmp_path: Path,
+) -> None:
+    text = before_a_refactoring(tmp_path, Producer.TEST_AUTHOR, reviews="t1-s")
+
+    assert "You are writing tests before a refactoring" not in text
+    assert "You are writing tests for a defect" in text
+
+
 def test_earlier_attempts_are_a_file_to_read_before_acting_and_only_when_there_are_some(
     tmp_path: Path,
 ) -> None:
@@ -221,6 +262,28 @@ def test_a_secret_in_what_the_agent_said_never_reaches_the_package(tmp_path: Pat
     ctx = replace(context(tmp_path, ("src/a.py",), "lint: no"), previous_said=f"key {TOKEN}")
 
     assert TOKEN not in build_package(ctx, Redactor())
+
+
+def test_a_secret_in_the_reason_of_the_rejection_never_reaches_the_package(tmp_path: Path) -> None:
+    rejected = f"gate 5 (tests): test_login failed\nE  assert login({TOKEN!r})"
+
+    text = package(tmp_path, rejection=rejected)
+
+    assert TOKEN not in text
+    assert "## The previous attempt was rejected" in text
+    assert "gate 5 (tests): test_login failed" in text
+    assert "Why the last attempt was rejected" not in text  # the name of the item is not a file
+
+
+def test_a_file_in_scope_that_is_not_utf8_text_is_withheld_and_said_to_be(tmp_path: Path) -> None:
+    ctx = context(tmp_path, ("src/a.py", "src/legacy.py"))
+    (tmp_path / "src" / "legacy.py").write_bytes("# preço = 1\n".encode("cp1252"))
+
+    text = build_package(ctx, Redactor())
+
+    assert "`src/legacy.py` is not UTF-8 text: read it yourself if you need it." in text
+    assert "### `src/legacy.py`" not in text
+    assert "### `src/a.py`" in text
 
 
 def test_a_secret_in_the_diary_file_never_reaches_it(tmp_path: Path) -> None:
@@ -339,6 +402,7 @@ def test_every_template_that_takes_assumptions_shows_their_shape() -> None:
     templates = [
         agent_runner.INSTRUCTIONS,
         agent_runner.AUTHOR_INSTRUCTIONS,
+        agent_runner.CHARACTERIZATION_INSTRUCTIONS,
         agent_runner.FIX_INSTRUCTIONS,
         agent_runner.DOCUMENTER_INSTRUCTIONS,
         agent_runner.SPECIFIER_INSTRUCTIONS,
@@ -355,6 +419,7 @@ def test_every_template_that_shows_the_actions_forbids_the_keys_it_does_not_show
     templates = [
         agent_runner.INSTRUCTIONS,
         agent_runner.AUTHOR_INSTRUCTIONS,
+        agent_runner.CHARACTERIZATION_INSTRUCTIONS,
         agent_runner.FIX_INSTRUCTIONS,
         agent_runner.DOCUMENTER_INSTRUCTIONS,
     ]
@@ -380,6 +445,7 @@ def test_a_refactoring_still_adds_no_dependency() -> None:
     from forja.orchestrator import agent_runner
 
     assert "do not add dependencies" in agent_runner.INSTRUCTIONS
+    assert "Do not add dependencies" in agent_runner.CHARACTERIZATION_INSTRUCTIONS
 
 
 def test_the_documenter_instructions_name_every_section_of_the_readme_model() -> None:

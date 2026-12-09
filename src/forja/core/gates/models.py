@@ -39,6 +39,8 @@ class FindingKind(StrEnum):
     """A finding the orchestrator routes on; every other finding has no kind."""
 
     UNTESTED_LINE = "untested_line"  # new code no test runs: the test author must write one
+    # a change to the new code no test notices: the test author answers it, once
+    LIVE_MUTANT = "live_mutant"
 
 
 def _strict() -> ConfigDict:
@@ -80,9 +82,13 @@ class Finding(BaseModel):
 
 
 class Approved(BaseModel):
+    """The criterion holds. ``notes`` is what the check saw and let pass all the same: it stops
+    nothing, and goes to the summary for a person to read."""
+
     model_config = _strict()
 
     result: Literal["approved"] = "approved"
+    notes: tuple[Finding, ...] = ()
 
 
 class Rejected(BaseModel):

@@ -159,7 +159,7 @@ async def _install_offered(
     *,
     automatic: bool,
 ) -> Mapping[str, str]:
-    """Install what the person just confirmed (ADR 0037). Without a terminal, only when the
+    """Install what the person just confirmed. Without a terminal, only when the
     ``execucao.toml`` asks; the Forja never installs on its own."""
     if not tools:
         return environ
@@ -203,6 +203,11 @@ async def start(
         for line in prepared.summary:
             console.say(line)
         return 0
+    if args.config is None and automatic:
+        raise Refused(
+            "Sem terminal não há quem confirme. Rode `forja --config execucao.toml`, "
+            "ou num terminal. Nada foi alterado."
+        )
     if not confirmed(console, prepared, automatic=automatic):
         console.say("Cancelado. Nada foi alterado.")
         return 0
@@ -243,7 +248,7 @@ async def amain(args: Arguments, console: Console, environ: Mapping[str, str]) -
                 console, environ, load_perfil(profile_dir(environ)), detection=detection
             )
         if args.command == "agente":
-            return run_facade(args.agent, Path.cwd(), environ)
+            return await run_facade(args.agent, Path.cwd(), environ)
         if args.command == "revisao":
             return await revisao(args, console, environ, detection)
         return await start(args, console, environ, detection)

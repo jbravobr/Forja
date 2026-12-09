@@ -1,0 +1,19 @@
+{
+  "stryker-config": {
+    "coverage-analysis": "perTest",
+    "break-on-initial-test-failure": true,
+    "ignore-mutations": [
+      "String",
+      "StringMethod",
+      "Regex",
+      "Linq",
+      "Math",
+      "Initializer",
+      "CollectionExpression",
+      "Checked"
+    ],
+    "thresholds": { "high": 80, "low": 60, "break": 0 },
+    "timeout-ratio": 10,
+    "report-file-name": "mutation"
+  }
+}

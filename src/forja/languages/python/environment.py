@@ -4,7 +4,7 @@ agent's manifest declares on top of what that interpreter already has.
 The environment is a directory the Forja creates inside the run's own working directory. The
 packages of the repository's interpreter stay visible through a ``.pth`` file, behind the ones
 installed here, so a dependency the agent adds never reaches the repository's environment or the
-Forja's own. Installing a package runs code of the package (ADR 0018: no sandbox); the caller
+Forja's own. Installing a package runs code of the package (there is no sandbox); the caller
 checks that each name exists in the registry first.
 """
 
@@ -15,6 +15,7 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 
 from forja.core.process import Outcome, ProcessIdentity, ProcessRunner, ProcessSpec
+from forja.languages.python.manifest import requirements_named
 
 _PURELIB = "import sysconfig; print(sysconfig.get_path('purelib'))"
 _PTH = "forja-base.pth"
@@ -72,6 +73,16 @@ class RunEnvironment:
             except EnvironmentFailed as error:
                 return str(error)
         return None
+
+    async def install_added(
+        self, worktree: Path, manifest: str, names: frozenset[str]
+    ) -> str | None:
+        """The installer of the manifests of Python: the whole requirement of each new name of
+        ``manifest`` goes into the environment of the run. A name whose requirement is not a
+        plain one of the registry has nothing installed."""
+        text = (worktree / manifest).read_text(encoding="utf-8")
+        wanted = requirements_named(manifest, text, names)
+        return await self.install(wanted) if wanted else None
 
 
 class VirtualEnvironment:

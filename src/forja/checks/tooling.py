@@ -5,14 +5,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from forja.core.adapters import CommandPlan, ToolOutput, build_spec, read_output_lines
-from forja.core.events import EventLog
+from forja.core.events import EventLog, SinkFactory
 from forja.core.gates import Inconclusive, InconclusiveReason
+from forja.core.idempotency import OperationName
 from forja.core.process import Outcome, ProcessResult, ProcessRunner
 from forja.core.states import Level
-from forja.orchestrator.ports import SinkFactory
 
 DEFAULT_TIMEOUT = 300.0
-OPERATION = "run_tool"
+OPERATION = OperationName.RUN_TOOL
 
 
 @dataclass(frozen=True)
@@ -81,10 +81,20 @@ class Tools:
                 return candidate
             number += 1
 
-    async def run(self, check: str, plan: CommandPlan) -> Execution:
+    async def run(
+        self,
+        check: str,
+        plan: CommandPlan,
+        *,
+        timeout: float | None = None,
+        low_priority: bool = False,
+    ) -> Execution:
+        """Run ``plan`` for ``check``. The time it is given is the one configured for the check,
+        else ``timeout``, else the default. ``low_priority`` is for the run nobody waits on at
+        the keyboard and that takes every processor: it yields to the rest of the machine."""
         operation_id = self._fresh_id(check)
-        timeout = self._timeouts.get(check, DEFAULT_TIMEOUT)
-        spec = build_spec(plan, self._env, timeout=timeout)
+        limit = self._timeouts.get(check, DEFAULT_TIMEOUT if timeout is None else timeout)
+        spec = build_spec(plan, self._env, timeout=limit, low_priority=low_priority)
         sink = self._sinks(self._level, self._target, OPERATION)
         self._logs.mkdir(parents=True, exist_ok=True)
         log_path = self._logs / f"{operation_id.replace(':', '-')}.log"

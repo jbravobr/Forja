@@ -12,7 +12,7 @@ Comandos e flags estão em [comandos.md](comandos.md). Variáveis de ambiente es
 | Autor de testes (só em `corrigir` e `criar`) | `--cli-testes` ou `cli_testes` | `executavel_testes` | `--modelo-testes` ou `modelo_testes` |
 | Documentador, especificador e arqueólogo | a do implementador | a do implementador | o do implementador |
 
-O autor de testes só existe quando a execução escreve testes. Em `refatorar` e `investigar`, as chaves e flags `*_testes` não têm efeito.
+O autor de testes só existe quando a execução escreve testes. Em `refatorar` e `investigar`, as chaves e flags `*_testes` não têm efeito. Os testes que uma refatoração escreve antes de mudar código pouco testado são escritos pela CLI do implementador.
 
 ### Implementador
 
@@ -62,7 +62,7 @@ modelo_testes = "outro-modelo"
 
 A Forja traz adaptador para `claude-code`, `codex`, `cursor` e `grok`. `claude-code` é a padrão. A Gemini CLI está suspensa: não é registrada e não pode ser escolhida.
 
-Tudo sobre a CLI em si (instalação, login, chave de API, modelo padrão, gateway) é do usuário e precisa estar pronto antes de rodar a Forja. A Forja só confere a versão e prova que a CLI funciona, com uma tarefa de teste: criar `probe.txt` com o conteúdo `forja-ok`. A prova é lembrada por caminho e versão do executável.
+Tudo sobre a CLI em si (instalação, login, chave de API, modelo padrão, gateway) é do usuário e precisa estar pronto antes de rodar a Forja. A Forja só confere a versão e prova que a CLI funciona, com uma tarefa de teste: criar `probe.txt` com o conteúdo `forja-ok`. A prova é lembrada por um dia, por caminho e versão do executável (e, numa CLI genérica, pelo `comando` descrito); depois disso é refeita, porque um login expira sem o executável mudar. `forja doctor` sempre refaz a prova.
 
 Só as variáveis de ambiente listadas abaixo chegam ao agente. As demais ficam de fora. `NO_COLOR=1` é definida em todos os adaptadores.
 
@@ -93,7 +93,7 @@ Só as variáveis de ambiente listadas abaixo chegam ao agente. As demais ficam 
 - Variáveis repassadas: `APPDATA`, `LOCALAPPDATA`, `COMSPEC`, `PATHEXT`, `CURSOR_API_KEY`, `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_USE_ENV_PROXY`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`.
 - Credenciais: o login do usuário não é levado, porque a pasta de configuração é a da Forja. É preciso definir `CURSOR_API_KEY`.
 - Limites:
-  - O Cursor não reporta tokens. O consumo aparece como desconhecido, não como zero.
+  - O Cursor não reporta tokens. O consumo aparece como desconhecido, não como zero: o limite de tokens não para a execução, e o resumo diz quantas chamadas ficaram sem medida.
   - Chamadas de shell e de edição não aparecem no que a Forja mostra. Só leitura e escrita de arquivo aparecem.
   - As regras de negação não formam lista de permissões. Um papel com comandos permitidos pode rodar qualquer comando dentro do sandbox, e a Forja não impõe as permissões do papel.
   - A configuração `.cursor/cli.json` e as regras do próprio projeto são lidas pela CLI. Não há como desligar isso.
@@ -258,7 +258,7 @@ Não há outro canal. A CLI genérica recebe só o pacote.
 - Não restringe permissões por papel. A CLI pode fazer em cada papel mais do que o papel permite, e o resumo da execução registra isso. Os portões continuam olhando o que a tentativa mudou.
 - Não define `NO_COLOR` nem outras variáveis. Só chegam à CLI as genéricas e as de `ambiente`.
 - Não recebe instruções de voz por arquivo ou flag próprios. A seção de voz vai dentro do pacote, como para toda CLI.
-- Não lê eventos, erros nem consumo de tokens.
+- Não lê eventos, erros nem consumo de tokens. Cada chamada fica como consumo desconhecido: o limite de tokens não para a execução, e o resumo diz quantas chamadas ficaram sem medida.
 - Não entra na sugestão de autor de testes.
 - A prova de vida é mínima: uma CLI que cria `probe.txt` passa, mesmo que responda mal às outras tarefas.
 - `--config` executa o `comando` do arquivo, que roda um programa qualquer. Use só um `execucao.toml` em que você confia.

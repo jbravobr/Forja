@@ -1,0 +1,39 @@
+{
+  "jars": [
+    {
+      "url": "https://repo1.maven.org/maven2/org/pitest/pitest-entry/1.30.2/pitest-entry-1.30.2.jar",
+      "size": 830223,
+      "algorithm": "sha256",
+      "checksum": "775ccf7d2d99f5fa99baecd3fa9fd84fecf14132d63cfef22ff81e409d73a34c",
+      "checksum_source": "https://repo1.maven.org/maven2/org/pitest/pitest-entry/1.30.2/pitest-entry-1.30.2.jar.sha256"
+    },
+    {
+      "url": "https://repo1.maven.org/maven2/org/pitest/pitest/1.30.2/pitest-1.30.2.jar",
+      "size": 645944,
+      "algorithm": "sha256",
+      "checksum": "8f142c43e6f5f2d26baae4f317fc6c37a4b4b765b30481f21db721b89f15ee81",
+      "checksum_source": "https://repo1.maven.org/maven2/org/pitest/pitest/1.30.2/pitest-1.30.2.jar.sha256"
+    },
+    {
+      "url": "https://repo1.maven.org/maven2/org/pitest/pitest-junit5-plugin/1.2.3/pitest-junit5-plugin-1.2.3.jar",
+      "size": 12949,
+      "algorithm": "sha256",
+      "checksum": "d3e2fcc8db5fd52c0c4ac2fe0d937e64da3df39b657093a1581b5fd463f9be64",
+      "checksum_source": "https://repo1.maven.org/maven2/org/pitest/pitest-junit5-plugin/1.2.3/pitest-junit5-plugin-1.2.3.jar.sha256"
+    },
+    {
+      "url": "https://repo1.maven.org/maven2/org/apache/commons/commons-text/1.14.0/commons-text-1.14.0.jar",
+      "size": 259876,
+      "algorithm": "sha256",
+      "checksum": "121fce2282910c8f0c3ba793a5436b31beb710423cbe2d574a3fb7a73c508e92",
+      "checksum_source": "https://repo1.maven.org/maven2/org/apache/commons/commons-text/1.14.0/commons-text-1.14.0.jar.sha1"
+    },
+    {
+      "url": "https://repo1.maven.org/maven2/org/apache/commons/commons-lang3/3.18.0/commons-lang3-3.18.0.jar",
+      "size": 702952,
+      "algorithm": "sha256",
+      "checksum": "4eeeae8d20c078abb64b015ec158add383ac581571cddc45c68f0c9ae0230720",
+      "checksum_source": "https://repo1.maven.org/maven2/org/apache/commons/commons-lang3/3.18.0/commons-lang3-3.18.0.jar.sha1"
+    }
+  ]
+}

@@ -12,6 +12,7 @@ import pytest
 from forja.core.adapters import (
     CommandPlan,
     FileClass,
+    LanguageCapability,
     NotSupported,
     Operation,
     OperationRequest,
@@ -219,10 +220,60 @@ def test_what_the_adapter_does_not_offer_is_said_so(operation: Operation, projec
     assert isinstance(ADAPTER.tool_info(operation), NotSupported)
 
 
-def test_a_test_name_filter_is_refused_rather_than_ignored(project: Path) -> None:
-    answer = ADAPTER.plan(Operation.TEST, OperationRequest(root=project, tests=("a::b",)))
+def test_the_tests_of_a_name_are_refused_rather_than_ignored(project: Path) -> None:
+    """Only an engine that ran the mutants asked for them, and cosmic-ray runs the mutants."""
+    ids = ("tests/test_b.py::test_z[a b]", "tests/test_a.py::TestC::test_y")
+    together = OperationRequest(root=project, test_files=("tests/test_a.py",), tests=ids)
 
-    assert isinstance(answer, NotSupported)
+    refusal = NotSupported("test", "filtering by test name is not offered")
+    assert ADAPTER.plan(Operation.TEST, OperationRequest(root=project, tests=ids)) == refusal
+    assert ADAPTER.plan(Operation.TEST, together) == refusal
+    assert LanguageCapability.TEST_FILTER_BY_TEST not in ADAPTER.capabilities
+
+
+def test_a_copy_tested_again_stops_at_the_first_test_that_fails(project: Path) -> None:
+    plain = ADAPTER.plan(Operation.TEST, OperationRequest(root=project))
+    again = ADAPTER.plan(Operation.TEST, OperationRequest(root=project, rerun=True))
+    chosen = ADAPTER.plan(
+        Operation.TEST, OperationRequest(root=project, rerun=True, test_files=("tests/test_a.py",))
+    )
+
+    assert isinstance(plain, CommandPlan) and isinstance(again, CommandPlan)
+    assert isinstance(chosen, CommandPlan)
+    assert "-x" not in plain.argv  # whoever reads the report wants every test in it
+    assert [part for part in again.argv if part not in plain.argv] == ["-x"]
+    assert chosen.argv.index("-x") < chosen.argv.index("--")  # an option, not a test
+    assert chosen.argv[-2:] == ("--", "tests/test_a.py") and "-x" in chosen.argv
+    # the file a mutant changed says nothing to pytest
+    assert again == ADAPTER.plan(
+        Operation.TEST, OperationRequest(root=project, rerun=True, mutated="src/a.py")
+    )
+
+
+def test_more_tests_than_fit_in_one_command_are_refused_rather_than_cut(project: Path) -> None:
+    files = tuple(f"tests/a_long_folder_name/test_{number:04}.py" for number in range(1500))
+
+    answer = ADAPTER.plan(Operation.TEST, OperationRequest(root=project, test_files=files))
+    fitting = ADAPTER.plan(Operation.TEST, OperationRequest(root=project, test_files=files[:500]))
+
+    assert answer == NotSupported("test", "more tests than fit in one command")
+    assert isinstance(fitting, CommandPlan) and fitting.argv[-500:] == files[:500]
+
+
+def test_coverage_of_only_some_tests_is_refused_rather_than_ignored(project: Path) -> None:
+    answer = ADAPTER.plan(Operation.COVERAGE, OperationRequest(root=project, tests=("a::b",)))
+
+    assert answer == NotSupported("coverage", "filtering by test name is not offered")
+
+
+def test_the_tests_of_each_line_come_in_the_coverage_report_and_need_no_run_of_their_own(
+    project: Path,
+) -> None:
+    assert LanguageCapability.TEST_LINES not in ADAPTER.capabilities
+    assert isinstance(
+        ADAPTER.plan(Operation.TEST_LINES, OperationRequest(root=project)), NotSupported
+    )
+    assert isinstance(ADAPTER.report(Operation.TEST_LINES), NotSupported)
 
 
 def test_each_operation_names_its_tool_and_how_to_ask_its_version() -> None:
@@ -298,7 +349,7 @@ def test_violations_nobody_can_read_are_not_taken_for_a_clean_run(tmp_path: Path
 # -- types -----------------------------------------------------------------------------------------
 
 
-def test_types_run_mypy_on_the_files_with_the_repositorys_python_and_no_configuration(
+def test_types_run_mypy_on_the_files_with_the_repositorys_python_and_its_defaults_when_no_settings(
     project: Path,
 ) -> None:
     assert argv(Operation.TYPES, project, files=("a.py", "b.py")) == (
@@ -494,6 +545,28 @@ def test_every_test_has_an_outcome_and_skips_are_counted(tmp_path: Path) -> None
     ]
 
 
+def test_a_failed_test_says_what_it_raised_when_pytest_says_it(tmp_path: Path) -> None:
+    result = parsed(
+        Operation.TEST,
+        tmp_path,
+        1,
+        "=========================== short test summary info ===========================",
+        "FAILED tests/test_m.py::test_name - NameError: name 'page' is not defined",
+        "FAILED tests/test_m.py::test_own - sample.errors.Missing: no page",
+        "FAILED tests/test_m.py::test_bare - AssertionError",
+        "FAILED tests/test_m.py::test_assert - assert 1 == 2",
+        "FAILED tests/test_m.py::test_silent",
+        "ERROR tests/test_m.py::test_err - NameError: name 'x' is not defined",
+        "5 failed, 1 error in 0.18s",
+    )
+
+    assert [fact for fact in facts(result) if fact[0] == "test.failure"] == [
+        ("test.failure", "tests/test_m.py::test_bare", "AssertionError"),
+        ("test.failure", "tests/test_m.py::test_name", "NameError"),
+        ("test.failure", "tests/test_m.py::test_own", "sample.errors.Missing"),
+    ]
+
+
 def test_a_collection_error_is_an_error_of_the_file(tmp_path: Path) -> None:
     result = parsed(Operation.TEST, tmp_path, 2, "ERROR tests/test_imp.py", "1 error in 0.17s")
 
@@ -624,8 +697,87 @@ def test_the_real_coverage_driver_writes_a_report_the_reader_understands(
     module = report.of("pkg/m.py")
     assert module is not None
     assert module.covered == frozenset({1, 4, 5}) and not module.missed  # import, def, return
-    assert module.tests[5] == frozenset({"tests/test_m.py::test_g"})
+    assert not report.names_tests  # which test ran each line is not recorded: nobody reads it
     assert not (sample / ".coverage").exists()  # recorded in memory: nothing else is left behind
+
+
+def test_the_real_coverage_report_brings_the_modules_no_test_loads(sample: Path) -> None:
+    """With every line of theirs as not run. coverage.py looks for them where the modules of the
+    project are imported from, the project and what ``PYTHONPATH`` names inside it, and takes
+    only what can be imported: not a file in a directory with no ``__init__.py``."""
+    unloaded = "def h(x):\n    return x\n"
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/other.py": unloaded,
+        "top.py": unloaded,
+        "src/lib/__init__.py": "",
+        "src/lib/deep.py": unloaded,
+        "loose/far.py": unloaded,
+        "tests/test_m.py": "from pkg.m import g\n\n\ndef test_g():\n    assert g(1) == 1\n",
+    }
+    for name, text in files.items():
+        (sample / name).parent.mkdir(parents=True, exist_ok=True)
+        (sample / name).write_text(text, encoding="utf-8")
+    plan = REAL.plan(Operation.COVERAGE, OperationRequest(root=sample, test_files=("tests",)))
+    assert isinstance(plan, CommandPlan)
+    assert plan.env_set["PYTHONPATH"] == str(sample / "src")
+
+    done = subprocess.run(
+        plan.argv,
+        cwd=sample,
+        env={**os.environ, **plan.env_set},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    report = read_coverage(
+        ReportFormat.COVERAGE_PY_JSON,
+        (sample / COVERAGE_REPORT).read_text(encoding="utf-8"),
+        sample,
+    )
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    for name in ("pkg/other.py", "top.py", "src/lib/deep.py"):
+        module = report.of(name)
+        assert module is not None, name
+        assert (module.covered, module.missed) == (frozenset(), frozenset({1, 2})), name
+    assert report.of("loose/far.py") is None
+    loaded = report.of("pkg/m.py")
+    assert loaded is not None and loaded.covered == frozenset({1, 4, 5})
+
+
+def test_the_real_coverage_keeps_the_source_the_project_declares(
+    sample: Path, tmp_path: Path
+) -> None:
+    """The directories of the Forja are added to it: what the project asks to have measured is
+    measured, and the module no test loads is still brought."""
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "ext.py").write_text("def e(x):\n    return x\n", encoding="utf-8")
+    with (sample / "pyproject.toml").open("a", encoding="utf-8") as manifest:
+        manifest.write('[tool.coverage.run]\nsource = ["../shared"]\n')
+    (sample / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (sample / "pkg" / "other.py").write_text("def h(x):\n    return x\n", encoding="utf-8")
+    (sample / "tests" / "test_m.py").write_text(
+        "from ext import e\n\n\ndef test_e():\n    assert e(1) == 1\n", encoding="utf-8"
+    )
+    plan = REAL.plan(Operation.COVERAGE, OperationRequest(root=sample, test_files=("tests",)))
+    assert isinstance(plan, CommandPlan)
+
+    done = subprocess.run(
+        plan.argv,
+        cwd=sample,
+        env={**os.environ, **plan.env_set, "PYTHONPATH": str(shared)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    written = json.loads((sample / COVERAGE_REPORT).read_text(encoding="utf-8"))["files"]
+    lines = {Path(name).name: data["executed_lines"] for name, data in written.items()}
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert lines["ext.py"] == [1, 2]  # outside the project, and the project names it
+    assert lines["other.py"] == []  # in the project, and no test loads it
 
 
 def test_the_real_tools_report_their_versions(sample: Path) -> None:
@@ -711,6 +863,13 @@ def test_tests_of_a_src_layout_copy_import_the_copy_and_not_an_editable_install(
     lint = ADAPTER.plan(Operation.LINT, OperationRequest(root=project))
     assert isinstance(lint, CommandPlan)
     assert "PYTHONPATH" not in lint.env_set
+    # only the tests import the project; the type checker and the version probes do not
+    types = ADAPTER.plan(Operation.TYPES, OperationRequest(root=project))
+    assert isinstance(types, CommandPlan)
+    assert "PYTHONPATH" not in types.env_set
+    found = ADAPTER.detect(project)
+    assert found is not None and found.toolchain_probe is not None
+    assert "PYTHONPATH" not in found.toolchain_probe.plan.env_set
 
 
 def test_tests_of_a_flat_layout_set_no_python_path(project: Path) -> None:

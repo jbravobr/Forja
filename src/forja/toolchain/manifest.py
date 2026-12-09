@@ -1,6 +1,6 @@
 """The manifest of external tools: what the Forja installs and where each platform gets it.
 
-One entry per tool (ADR 0037); per platform, the exact artifact of the tool's own release, its
+One entry per tool; per platform, the exact artifact of the tool's own release, its
 size and its checksum. The Forja installs nothing that is not listed here, and what is listed is
 checked for completeness before anything is downloaded. Git is not in the manifest: the user
 installs it.
@@ -19,11 +19,29 @@ Language = Literal["python", "java", "go", "csharp", "javascript", "typescript"]
 # ``binary``: the release is the executable itself, saved under ``executable_path``.
 # ``wheel``: a PyPI wheel installed in a virtual environment of its own; ``executable_path`` is
 # then relative to that environment.
-ArtifactKind = Literal["zip", "tar.gz", "tar.xz", "wheel", "binary"]
+# ``nupkg``: a NuGet package, which is a zip; ``executable_path`` is the assembly of a .NET tool,
+# which ``dotnet`` runs.
+# ``npm``: the package of a tool that ``node`` runs, as the npm registry serves it. It is installed
+# with the packages it depends on, which are the ones a lock file shipped with the Forja names
+# (``npm/<tool>/package-lock.json``), each with its checksum; ``executable_path`` is the script,
+# inside the folder npm fills.
+# ``jar``: the jar of a tool that ``java`` runs, as a Maven repository serves it. It is installed
+# with the jars it needs beside it, which are the ones a list shipped with the Forja names
+# (``jars/<tool>/jars.json``), each with its size and its checksum; ``executable_path`` is the
+# name the jar is saved under.
+ArtifactKind = Literal["zip", "tar.gz", "tar.xz", "wheel", "binary", "nupkg", "npm", "jar"]
 Algorithm = Literal["sha256", "sha512"]
 
 DIGEST_LENGTH: dict[Algorithm, int] = {"sha256": 64, "sha512": 128}
-_SUFFIX: dict[str, str] = {"zip": ".zip", "tar.gz": ".tar.gz", "tar.xz": ".tar.xz", "wheel": ".whl"}
+_SUFFIX: dict[str, str] = {
+    "zip": ".zip",
+    "tar.gz": ".tar.gz",
+    "tar.xz": ".tar.xz",
+    "wheel": ".whl",
+    "nupkg": ".nupkg",
+    "npm": ".tgz",
+    "jar": ".jar",
+}
 _NAME = re.compile(r"^[a-z][a-z0-9-]*$")
 _SPDX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+() -]*$")
 

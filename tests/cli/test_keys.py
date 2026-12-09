@@ -140,7 +140,11 @@ def test_the_reader_runs_in_a_thread_hands_the_keys_over_and_stops_on_close(
 
 
 def test_closing_a_reader_that_never_started_does_nothing() -> None:
-    TerminalKeys().close()
+    reader = TerminalKeys()
+
+    reader.close()
+
+    assert reader._thread is None  # noqa: SLF001
 
 
 def test_there_are_no_keys_when_the_input_is_not_a_terminal(

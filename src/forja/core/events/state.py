@@ -44,6 +44,8 @@ class _Target:
     stack: list[StrEnum] = field(default_factory=list)
     # Payload of the latest transition into each state, by state value (small facts only).
     entered: dict[str, dict[str, JsonValue]] = field(default_factory=dict)
+    # Sequence number of the latest transition into each state, by state value.
+    entered_seq: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -81,6 +83,7 @@ class RunState:
         self._targets: dict[tuple[Level, str], _Target] = {}
         self._open: dict[str, OpenOperation] = {}
         self._closed: dict[str, dict[str, JsonValue]] = {}
+        self._intents: dict[str, dict[str, JsonValue]] = {}
 
     def has_target(self, level: Level, target_id: str) -> bool:
         return (level, target_id) in self._targets
@@ -96,6 +99,10 @@ class RunState:
     ) -> dict[str, JsonValue] | None:
         """Payload of the latest transition into ``state``, or ``None`` if it never happened."""
         return self._targets[(level, target_id)].entered.get(state.value)
+
+    def transition_seq(self, level: Level, target_id: str, state: StrEnum) -> int | None:
+        """Sequence number of the latest transition into ``state``, or ``None`` without one."""
+        return self._targets[(level, target_id)].entered_seq.get(state.value)
 
     def previous_state(self, level: Level, target_id: str) -> StrEnum | None:
         """The state a paused or failed target left, which is where resuming sends it back."""
@@ -116,6 +123,11 @@ class RunState:
         """Payload of the effect that closed the operation, or ``None`` if it is not closed."""
         closed = self._closed.get(operation_id)
         return None if closed is None else dict(closed)
+
+    def intent_of(self, operation_id: str) -> dict[str, JsonValue] | None:
+        """Payload of the intent that began the operation, open or closed; ``None`` if none did."""
+        said = self._intents.get(operation_id)
+        return None if said is None else dict(said)
 
     @property
     def open_operations(self) -> Mapping[str, OpenOperation]:
@@ -149,12 +161,15 @@ class RunState:
                         event.parent_id,
                         move.new_stack,
                         {move.new_state.value: payload},
+                        {move.new_state.value: event.seq},
                     )
                 else:
                     move.target.state = move.new_state
                     move.target.stack = move.new_stack
                     move.target.entered[move.new_state.value] = payload
+                    move.target.entered_seq[move.new_state.value] = event.seq
             case IntentEvent():
+                self._intents[event.operation_id] = dict(event.payload)
                 self._open[event.operation_id] = OpenOperation(
                     event.operation,
                     event.operation_id,

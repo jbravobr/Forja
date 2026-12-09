@@ -89,6 +89,10 @@ Sem `texto` nem `-f`, a Forja pergunta. Sem terminal, e sem a descrição no `ex
 
 Melhora a estrutura do código sem mudar o comportamento. Não precisa de descrição.
 
+A Forja escolhe as funções acima do limite de complexidade. A ordem é a da complexidade vezes o número de commits que mudaram o arquivo, do maior para o menor: código complexo que muda sempre vem antes de código complexo em que ninguém mexe.
+
+Antes da primeira tarefa, a Forja mede os testes de cada função escolhida, com a cobertura e a mutação do gate 7. Quando uma linha da função não tem teste, ou um dos mutantes escolhidos nas linhas dela vive, a tarefa começa por uma etapa a mais: o agente escreve testes do que o código faz hoje, que precisam passar sem nenhuma mudança no código. Esses testes ficam congelados, e a refatoração vem depois. Função que não pode ser medida (linguagem sem cobertura, testes que não rodam) não ganha essa etapa.
+
 ```bash
 forja refatorar                         # a Forja pergunta o que ela precisa
 forja refatorar --escopo src/inv        # só a pasta src/inv
@@ -221,7 +225,7 @@ A Forja roda neste terminal e não cria sandbox: leitura fora da cópia e rede s
 
 Verificação do ambiente num repositório limpo (`forja doctor`).
 
-Os itens variam com o repositório. Para cada linguagem detectada entram as ferramentas dela: `go` e `golangci-lint`, `node`, `dotnet`, `java` com `mvn` ou `gradle`. O `semgrep` só entra com `--semgrep-config` ou com `.semgrep.yml` ou `.semgrep/` no repositório. Itens opcionais (`mypy`, `golangci-lint` e as CLIs além da escolhida) aparecem como `[ok ]` ou `[FALTA]`, mas não contam para a saída.
+Os itens variam com o repositório. Para cada linguagem detectada entram as ferramentas dela: `go` e `golangci-lint`, `node` com `prettier` e `eslint`, `dotnet`, `java` com `mvn` ou `gradle`, mais `google-java-format` e `pmd`. O `semgrep` só entra com `--semgrep-config` ou com `.semgrep.yml` ou `.semgrep/` no repositório. Itens opcionais (`mypy`, `golangci-lint`, `prettier`, `eslint`, `google-java-format`, `pmd` e as CLIs além da escolhida) aparecem como `[ok ]` ou `[FALTA]`, mas não contam para a saída.
 
 Código de saída: `0` se nenhum item obrigatório falta; `1` caso contrário. A linha final é `Tudo pronto.` ou `N item(ns) a resolver.`.
 
@@ -294,13 +298,30 @@ forja agente lint src
 forja agente medir src/inv
 ```
 
-| Subcomando | Ferramenta | Sem `CAMINHO` |
+| Subcomando | O que roda | Sem `CAMINHO` |
 | --- | --- | --- |
-| `testar` | `pytest -q -x -p no:cacheprovider`, com o Python do repositório | o pytest decide o que rodar |
-| `lint` | `ruff check --no-cache` | `.` |
+| `testar` | o comando de testes da linguagem de cada projeto, o mesmo do gate de testes, parando no primeiro teste que falha | todos os projetos da cópia |
+| `lint` | o comando de lint da linguagem de cada projeto, o mesmo do gate de lint | todos os projetos da cópia |
 | `medir` | `lizard` | `.` |
 
-O caminho deve ser relativo, existir dentro do diretório atual, não começar com `-` e não conter `..`. Senão a fachada sai com código `2` e diz "caminho não permitido" ou "caminho não encontrado dentro do projeto". Uso incorreto imprime `uso: forja agente testar|lint|medir [CAMINHO...]` e sai com `2`. A ferramenta tem limite de 600 segundos (código `124` e a mensagem "interrompido: passou de 600 s"); erro de sistema ao abrir a ferramenta sai com `127`. A saída mostra as últimas 80 linhas.
+`testar` e `lint` valem para todas as linguagens que a Forja conduz. A ferramenta de cada uma é a do gate:
+
+| Linguagem | `testar` | `lint` |
+| --- | --- | --- |
+| Python | `pytest`, com o Python do repositório | `ruff check` |
+| Go | `go test ./...` | `golangci-lint run` |
+| Java | `mvn test` ou `gradle test` | Checkstyle, PMD e SpotBugs, os que o projeto declara; sem nenhum, o PMD da Forja |
+| C# | `dotnet test` | `dotnet format analyzers` |
+| TypeScript e JavaScript | Vitest ou Jest | ESLint: o do projeto, se ele depende do ESLint; senão o da Forja |
+
+Depois da saída da ferramenta vem o que a Forja leu nela, uma linha para cada: `falhou: <teste>` ou `<arquivo>: <regra> (<quantas>)`. Em Go a saída da ferramenta é a de `go test -json`.
+
+- Com mais de um projeto na cópia, cada um ganha um título (`== <linguagem>: <pasta> ==`). Os testes param no primeiro projeto que falha; o lint passa por todos.
+- Com `CAMINHO`, rodam só os projetos que o contêm. O caminho também restringe o que roda dentro do projeto onde a ferramenta aceita isso (os testes, só em Python); nas outras, roda o projeto inteiro.
+- Quando a linguagem não oferece a operação para o projeto (Go sem `golangci-lint`, Java sem linter declarado e sem o `pmd`, TypeScript ou JavaScript sem ESLint no projeto e sem o da Forja), a fachada diz `<subcomando> não se aplica a este projeto (<linguagem>): <motivo>` e isso não conta como falha.
+- Numa pasta sem projeto de linguagem conhecida, a fachada diz isso e sai com `2`.
+
+O caminho deve ser relativo, existir dentro do diretório atual, não começar com `-` e não conter `..`. Senão a fachada sai com código `2` e diz "caminho não permitido" ou "caminho não encontrado dentro do projeto". Uso incorreto imprime `uso: forja agente testar|lint|medir [CAMINHO...]` e sai com `2`. A ferramenta tem limite de 600 segundos (código `124` e a mensagem "interrompido: passou de 600 s"); ferramenta que não pôde ser aberta sai com `127`. A saída mostra as últimas 80 linhas. O código de saída é o da ferramenta, ou `1` quando ela termina bem e a Forja leu nela teste que falhou ou violação de lint.
 
 ## Rodar sem perguntas
 

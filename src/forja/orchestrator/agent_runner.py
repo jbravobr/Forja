@@ -51,6 +51,7 @@ from forja.core.artifacts.models import Producer
 from forja.core.artifacts.schemas import CriteriaBody
 from forja.core.events import EventLog, OpenOperation
 from forja.core.idempotency import (
+    OperationName,
     Reconciliation,
     reconcile_apply_diff,
     reconcile_prepare_workcopy,
@@ -66,13 +67,15 @@ from forja.core.manifest import (
     find_violations,
 )
 from forja.core.process import EventSink, ProcessIdentity, ProcessRunner
-from forja.core.redaction import PackageItem, Redactor
+from forja.core.redaction import PackageItem, RedactionResult, Redactor
 from forja.core.redaction.engine import ItemKind
 from forja.core.states import Level
+from forja.core.task import TaskInfo
 from forja.orchestrator.budget import AGENT_ACTIVITY
 from forja.orchestrator.criteria import manifest_of
 from forja.orchestrator.operations import Step
 from forja.orchestrator.ports import AgentResult, AttemptContext, RejectedWork
+from forja.orchestrator.workspace_git import workcopy_path
 
 PACKAGE = "package.md"
 README_REPORT = "README report"
@@ -81,6 +84,7 @@ FACTS_REPORT = "Recorded facts"
 FINDINGS_REPORT = "Findings"
 DIARY_REPORT = "Earlier attempts"
 SAID_REPORT = "What the agent said"
+REJECTION_REPORT = "Why the last attempt was rejected"
 DIARY_ORDER = (
     f"Before you do anything else, read `{AGENT_DIR}/{DIARY_FILE}`. It holds every earlier attempt "
     "of this stage, whole: what you said and why each one was turned down. Do not act until "
@@ -88,7 +92,7 @@ DIARY_ORDER = (
 )
 OUTPUT = "saida.json"
 IDLE_LIMIT = 300.0  # seconds without a single line of output: the CLI is stuck, not working
-OPERATION = "call_agent_cli"
+OPERATION = OperationName.CALL_AGENT_CLI
 NO_COMMANDS = "You cannot run commands. "
 FACADE_COMMANDS = (
     "You cannot run commands except exactly `forja agente lint`, `forja agente medir` and "
@@ -136,6 +140,31 @@ for the test (`path::name`) and `path` is its file:
 {{"actions": [{{"summary": "what changed", "reason": "why", "files": [{{"path": "tests/test_x.py",
 "change": "created"}}]}}], "tests": [{{"criterion_id": 1, "test_id": "tests/test_x.py::test_name",
 "path": "tests/test_x.py"}}]}}
+
+`change` is one of `created`, `modified`, `removed`. Use no key that is not in the shape: an extra
+key, such as `evidence` in an action, makes the file invalid and costs an attempt. Add
+`"assumptions"` only for something you had to guess: a list of objects {{"statement": "what you
+guessed", "reason": "why", "missing_evidence": "what would settle it"}}, never plain strings. Then
+answer with one short sentence.
+"""
+
+CHARACTERIZATION_INSTRUCTIONS = """\
+You are writing tests before a refactoring. The task above names code that is about to be
+restructured, and the tests that exist do not protect it. Your tests say what that code does
+today, so that a change of its behaviour makes one of them fail. You do not touch production code.
+
+{commands}Read the files you need and write the tests with the edit tools, only {tests_in}.
+Every test must PASS on the code as it is now: assert what the code does, right or wrong, not
+what it should do. Run every branch of the code the task names and assert on its results, so that
+a changed operator, constant or condition makes a test fail. Your work is rejected if a test fails
+or errors out, or if a test that exists now stops passing. Do not change the tests that exist;
+add new files or new tests. Do not add dependencies.
+
+When you are done, write the file `{agent_dir}/{output}` with this shape and nothing else, listing
+every file you created, modified or removed (the list is checked against what really changed):
+
+{{"actions": [{{"summary": "what changed", "reason": "what the tests protect",
+"files": [{{"path": "tests/test_x.py", "change": "created"}}]}}]}}
 
 `change` is one of `created`, `modified`, `removed`. Use no key that is not in the shape: an extra
 key, such as `evidence` in an action, makes the file invalid and costs an attempt. Add
@@ -314,7 +343,7 @@ def _refuse_links_on_the_way(worktree: Path, path: str) -> None:
 
 
 def workcopy_of(ctx: AttemptContext) -> Path:
-    return ctx.worktree.with_name(f"{ctx.attempt_id}-copy")
+    return workcopy_path(ctx.worktree)
 
 
 def _quote(text: str) -> str:
@@ -344,6 +373,145 @@ def _fence(text: str) -> str:
     return "`" * ticks
 
 
+_REPORTS = (
+    README_REPORT,
+    ADR_REPORT,
+    FACTS_REPORT,
+    FINDINGS_REPORT,
+    SAID_REPORT,
+    REJECTION_REPORT,
+)
+_READS_ONLY = (Producer.SPECIFIER, Producer.ARCHAEOLOGIST)
+
+
+def _scope_files(ctx: AttemptContext) -> tuple[list[tuple[str, str]], list[str]]:
+    """The files of the scope the agent is shown, each with its text, and a note for each entry
+    it is not."""
+    files, notes = [], []
+    for name in ctx.task.scope:
+        path = ctx.worktree / name
+        if path.is_file():
+            try:
+                content = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:  # a binary file, or text in another encoding
+                notes.append(f"`{name}` is not UTF-8 text: read it yourself if you need it.")
+                continue
+            files.append((name, content))
+        else:
+            notes.append(f"`{name}` is a directory: read the files you need from it.")
+    return files, notes
+
+
+def _reports(ctx: AttemptContext) -> list[tuple[str, str]]:
+    """What the run tells the agent besides the files, all of it redacted like a file."""
+    reports = []
+    if ctx.task.role is Producer.DOCUMENTER:
+        reports += [
+            (README_REPORT, ctx.readme),  # text from the repository's README
+            (ADR_REPORT, ctx.adr),  # names come from the repository's manifests
+            (FINDINGS_REPORT, ctx.findings),  # the archaeologist read the repository
+        ]
+    # text a person wrote
+    recorded = "\n".join(f"- `{f.id}` ({f.author}, {f.date}): {f.text}" for f in ctx.facts)
+    reports += [
+        (FACTS_REPORT, recorded),
+        # what the agent itself said in the last rejected attempt
+        (SAID_REPORT, ctx.previous_said),
+        # the output of the repository's tools and tests
+        (REJECTION_REPORT, ctx.previous_rejection or ""),
+    ]
+    return [(name, text) for name, text in reports if text]
+
+
+def _instructions(task: TaskInfo) -> str:
+    """The instructions of the role of the stage."""
+    by_role = {
+        Producer.DOCUMENTER: DOCUMENTER_INSTRUCTIONS,
+        Producer.SPECIFIER: SPECIFIER_INSTRUCTIONS,
+        Producer.ARCHAEOLOGIST: ARCHAEOLOGIST_INSTRUCTIONS,
+    }
+    if task.role in by_role:
+        return by_role[task.role]
+    if task.role is Producer.TEST_AUTHOR:
+        characterizes = task.characterizes and not task.reviews
+        return CHARACTERIZATION_INSTRUCTIONS if characterizes else AUTHOR_INSTRUCTIONS
+    if task.frozen_digest and not task.characterizes:  # a refactoring fixes no defect
+        return FIX_INSTRUCTIONS
+    return INSTRUCTIONS
+
+
+def _may_change(task: TaskInfo, tests_in: str) -> str:
+    if task.role is Producer.DOCUMENTER:
+        return "Only documentation files. The files below are the ones the change touched."
+    if task.role in _READS_ONLY:
+        return "No file. The files below are for reading."
+    if task.role is Producer.TEST_AUTHOR:
+        return f"Only {tests_in}. The production files below are for reading."
+    if task.scope:
+        return f"Only inside: {', '.join(f'`{name}`' for name in task.scope)}."
+    return "Any production file."
+
+
+def _briefs(task: TaskInfo, voice: str, dry: str, properties: str) -> list[str]:
+    """The Forja's own instructions on how to write, each for the roles it is given to."""
+    parts = []
+    if voice:
+        parts.append(f"## Voice\n\n{voice}")
+    if dry and task.role not in (*_READS_ONLY, Producer.DOCUMENTER, Producer.TEST_AUTHOR):
+        parts.append(f"## Duplication\n\n{dry}")
+    if properties and task.role is Producer.TEST_AUTHOR:
+        parts.append(f"## Property tests\n\n{properties}")
+    if task.role is Producer.SPECIFIER:
+        listed = "\n".join(f"- {e.id}: {e.text}" for e in elements_of(task.intent))
+        parts.append(f"## {ELEMENTS}\n\n{listed}\n")
+    return parts
+
+
+def _files_in_scope(result: RedactionResult, notes: list[str]) -> list[str]:
+    shown = [i for i in result.items if i.name not in _REPORTS]
+    parts = ["## Files in scope\n"] if shown or notes else []
+    for item in shown:
+        fence = _fence(item.content)
+        parts.append(f"### `{item.name}`\n\n{fence}\n{item.content}\n{fence}\n")
+    parts += notes
+    for dropped in result.dropped:
+        parts.append(f"`{dropped.name}` was withheld ({dropped.reason.value}).")
+    return parts
+
+
+def _report_sections(ctx: AttemptContext, result: RedactionResult) -> list[str]:
+    """One section for each thing the run has to tell, in the text the redactor let through."""
+    told: dict[str, str] = {}
+    for item in result.items:
+        if item.name in _REPORTS:
+            told.setdefault(item.name, item.content)
+    parts = []
+    if told.get(README_REPORT):
+        parts.append(
+            f"## README sections to fix\n\n{told[README_REPORT]}\n\n"
+            "Change only these sections of the README (or add the one that is missing); every "
+            "other section stays exactly as it is.\n"
+        )
+    if told.get(FACTS_REPORT):
+        parts.append(
+            f"## Facts a person recorded\n\n{told[FACTS_REPORT]}\n\n"
+            'They are true. To rest a claim on one, cite it: {"kind": "fact", "fact_id": "<id>"}.\n'
+        )
+    if told.get(FINDINGS_REPORT):
+        parts.append(f"## Findings\n\n{FINDINGS_INSTRUCTIONS}\n{told[FINDINGS_REPORT]}\n")
+    if told.get(ADR_REPORT):
+        parts.append(f"## Decision record owed\n\n{told[ADR_REPORT]}\n")
+    if ctx.diary:  # fixed text of the Forja: the attempts themselves are in the file
+        parts.append(f"## Earlier attempts of this stage\n\n{DIARY_ORDER}\n")
+    if ctx.hypothesis:  # fixed text of the Forja: nothing to redact
+        parts.append(f"## Attack the hypothesis\n\n{ctx.hypothesis}\n")
+    if told.get(REJECTION_REPORT):
+        parts.append(f"## The previous attempt was rejected\n\n{told[REJECTION_REPORT]}\n")
+        if told.get(SAID_REPORT):
+            parts.append(f"What you said in that attempt:\n\n{_quote(told[SAID_REPORT])}\n")
+    return parts
+
+
 def build_package(
     ctx: AttemptContext,
     redactor: Redactor,
@@ -362,115 +530,28 @@ def build_package(
     given only to the test author.
     """
     task = ctx.task
-    items, notes = [], []
-    for name in task.scope:
-        path = ctx.worktree / name
-        if path.is_file():
-            items.append(PackageItem(ItemKind.FILE, name, path.read_text(encoding="utf-8"), True))
-        else:
-            notes.append(f"`{name}` is a directory: read the files you need from it.")
-    documenter = task.role is Producer.DOCUMENTER
-    if documenter and ctx.readme:  # text from the repository's README: redacted like a file
-        items.append(PackageItem(ItemKind.TEXT, README_REPORT, ctx.readme, True))
-    if documenter and ctx.adr:  # names come from the repository's manifests: redacted too
-        items.append(PackageItem(ItemKind.TEXT, ADR_REPORT, ctx.adr, True))
-    if documenter and ctx.findings:  # the archaeologist read the repository: redacted like a file
-        items.append(PackageItem(ItemKind.TEXT, FINDINGS_REPORT, ctx.findings, True))
-    if ctx.facts:  # text a person wrote: redacted like the rest
-        recorded = "\n".join(f"- `{f.id}` ({f.author}, {f.date}): {f.text}" for f in ctx.facts)
-        items.append(PackageItem(ItemKind.TEXT, FACTS_REPORT, recorded, True))
-    if ctx.previous_said:  # what the agent itself said in the last rejected attempt
-        items.append(PackageItem(ItemKind.TEXT, SAID_REPORT, ctx.previous_said, True))
+    files, notes = _scope_files(ctx)
+    items = [PackageItem(ItemKind.FILE, name, content, True) for name, content in files]
+    items += [PackageItem(ItemKind.TEXT, name, text, True) for name, text in _reports(ctx)]
     result = redactor.redact(items)
-    report = next((i.content for i in result.items if i.name == README_REPORT), "")
-    author = task.role is Producer.TEST_AUTHOR
-    specifier = task.role is Producer.SPECIFIER
-    archaeologist = task.role is Producer.ARCHAEOLOGIST
-    commands = FACADE_COMMANDS if facade else NO_COMMANDS
     tests_in = f"under `{task.test_root}`" if task.test_root else "in the project's test files"
-    template = (
-        DOCUMENTER_INSTRUCTIONS
-        if documenter
-        else SPECIFIER_INSTRUCTIONS
-        if specifier
-        else ARCHAEOLOGIST_INSTRUCTIONS
-        if archaeologist
-        else AUTHOR_INSTRUCTIONS
-        if author
-        else FIX_INSTRUCTIONS
-        if task.frozen_digest
-        else INSTRUCTIONS
-    )
     parts = [
         f"# Task\n\n{task.intent}\n",
-        template.format(
+        _instructions(task).format(
             agent_dir=AGENT_DIR,
             output=OUTPUT,
-            commands=commands,
+            commands=FACADE_COMMANDS if facade else NO_COMMANDS,
             tests_in=tests_in,
             model=README_SECTIONS,
             required=README_REQUIRED,
         ),
         "## What you may change\n",
-        (
-            "Only documentation files. The files below are the ones the change touched."
-            if documenter
-            else "No file. The files below are for reading."
-            if specifier or archaeologist
-            else f"Only {tests_in}. The production files below are for reading."
-            if author
-            else f"Only inside: {', '.join(f'`{name}`' for name in task.scope)}."
-            if task.scope
-            else "Any production file."
-        ),
+        _may_change(task, tests_in),
         f"At most {task.max_files} files and {task.max_lines} changed lines.\n",
+        *_briefs(task, voice, dry, properties),
+        *_files_in_scope(result, notes),
+        *_report_sections(ctx, result),
     ]
-    if voice:
-        parts.append(f"## Voice\n\n{voice}")
-    if dry and not (documenter or specifier or archaeologist or author):
-        parts.append(f"## Duplication\n\n{dry}")
-    if properties and author:
-        parts.append(f"## Property tests\n\n{properties}")
-    if specifier:
-        listed = "\n".join(f"- {e.id}: {e.text}" for e in elements_of(task.intent))
-        parts.append(f"## {ELEMENTS}\n\n{listed}\n")
-    adr = next((i.content for i in result.items if i.name == ADR_REPORT), "")
-    recorded = next((i.content for i in result.items if i.name == FACTS_REPORT), "")
-    found = next((i.content for i in result.items if i.name == FINDINGS_REPORT), "")
-    said = next((i.content for i in result.items if i.name == SAID_REPORT), "")
-    hidden_names = (README_REPORT, ADR_REPORT, FACTS_REPORT, FINDINGS_REPORT, SAID_REPORT)
-    shown = [i for i in result.items if i.name not in hidden_names]
-    if shown or notes:
-        parts.append("## Files in scope\n")
-    for item in shown:
-        fence = _fence(item.content)
-        parts.append(f"### `{item.name}`\n\n{fence}\n{item.content}\n{fence}\n")
-    parts += notes
-    for dropped in result.dropped:
-        parts.append(f"`{dropped.name}` was withheld ({dropped.reason.value}).")
-    if report:
-        parts.append(
-            f"## README sections to fix\n\n{report}\n\n"
-            "Change only these sections of the README (or add the one that is missing); every "
-            "other section stays exactly as it is.\n"
-        )
-    if recorded:
-        parts.append(
-            f"## Facts a person recorded\n\n{recorded}\n\n"
-            'They are true. To rest a claim on one, cite it: {"kind": "fact", "fact_id": "<id>"}.\n'
-        )
-    if found:
-        parts.append(f"## Findings\n\n{FINDINGS_INSTRUCTIONS}\n{found}\n")
-    if adr:
-        parts.append(f"## Decision record owed\n\n{adr}\n")
-    if ctx.diary:  # fixed text of the Forja: the attempts themselves are in the file
-        parts.append(f"## Earlier attempts of this stage\n\n{DIARY_ORDER}\n")
-    if ctx.hypothesis:  # fixed text of the Forja: nothing to redact
-        parts.append(f"## Attack the hypothesis\n\n{ctx.hypothesis}\n")
-    if ctx.previous_rejection:
-        parts.append(f"## The previous attempt was rejected\n\n{ctx.previous_rejection}\n")
-        if said:
-            parts.append(f"What you said in that attempt:\n\n{_quote(said)}\n")
     return "\n".join(parts) + "\n"
 
 
@@ -490,6 +571,7 @@ class Watch:
         self.last_output = clock()
         self.error: ErrorActivity | None = None
         self.operation_id = ""
+        self._usage_said = False
 
     def intent(self, operation_id: str, details: Mapping[str, object]) -> None:
         self.operation_id = operation_id
@@ -511,6 +593,16 @@ class Watch:
             return
         if isinstance(activity, ErrorActivity):
             self.error = activity
+        self._note(operation_id, activity)
+
+    def close(self, operation_id: str) -> None:
+        """A call that ended without a word about its tokens (a CLI that never says, one that
+        died first) is written down as use nobody knows, so the count does not read it as none."""
+        if not self._usage_said:
+            self._note(operation_id, UsageActivity())
+
+    def _note(self, operation_id: str, activity: AgentActivity) -> None:
+        self._usage_said = self._usage_said or isinstance(activity, UsageActivity)
         self._log.append_progress(
             Level.ATTEMPT,
             self._ctx.attempt_id,
@@ -524,7 +616,8 @@ class Watch:
 def _payload(activity: AgentActivity) -> dict[str, Any]:
     match activity:
         case UsageActivity(input_tokens, output_tokens):
-            return {"type": "usage", "input": input_tokens or 0, "output": output_tokens or 0}
+            # a CLI that does not say what it used leaves null here: unknown is not zero
+            return {"type": "usage", "input": input_tokens, "output": output_tokens}
         case TextActivity(text):
             return {"type": "text", "text": text[:200]}
         case FileReadActivity(path):
@@ -595,6 +688,7 @@ class ExecutorAgentRunner:
                 (agent_dir / DIARY_FILE).write_text(diary, encoding="utf-8", newline="\n")
             setup = self._setup()
             for name, data in setup.files.items():
+                (agent_dir / name).parent.mkdir(parents=True, exist_ok=True)
                 (agent_dir / name).write_bytes(data)
 
         return Step(payload, run)
@@ -623,7 +717,8 @@ class ExecutorAgentRunner:
         plan = replace(plan, env_set={**plan.env_set, **blocking})
         spec = build_spec(plan, self._env, timeout=None)
         watch = Watch(sink, self._log, ctx, self._adapter, self._clock)
-        log_path = ctx.worktree.parent / f"{operation_id}.log"
+        # an operation id holds colons, which NTFS reads as a stream of the file before them
+        log_path = ctx.worktree.parent / f"{operation_id.replace(':', '-')}.log"
         task = asyncio.create_task(ProcessRunner(watch).run(operation_id, spec, log_path))
         stalled = False
         try:
@@ -637,6 +732,7 @@ class ExecutorAgentRunner:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            watch.close(operation_id)
         if stalled:
             message = f"the agent printed nothing for {self._idle_limit:.0f} seconds"
             return AgentResult(error=ErrorActivity(message, ErrorKind.TRANSIENT))
@@ -661,7 +757,9 @@ class ExecutorAgentRunner:
                 _check_criteria(output)
             if self._role is Producer.ARCHAEOLOGIST:
                 _check_findings(output)
-            if self._role is Producer.TEST_AUTHOR and not ctx.task.reviews:
+            author = self._role is Producer.TEST_AUTHOR
+            # tests of code that exists answer to no criterion: there is no manifest to make
+            if author and not ctx.task.reviews and not ctx.task.characterizes:
                 _check_manifest(output)
             declaration = ChangeDeclaration.from_output(output)
             after = build_manifest(source, exclude={AGENT_DIR})
@@ -720,7 +818,7 @@ class ExecutorAgentRunner:
 
     async def reconcile(self, operation: OpenOperation) -> Reconciliation:
         p: Any = operation.payload
-        if operation.operation == "prepare_workcopy":
+        if operation.operation == OperationName.PREPARE_WORKCOPY:
             return reconcile_prepare_workcopy(
                 Path(p["workcopy"]), p["expected_digest"], exclude={AGENT_DIR}
             )

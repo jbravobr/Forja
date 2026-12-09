@@ -258,6 +258,7 @@ def test_numbers_must_be_finite_and_not_booleans() -> None:
         ("duplication", 7, "min_tokens"),
         ("duplication", 7, "min_lines"),
         ("mutation", 5, "workers"),
+        ("mutation", 7, "line_tests"),
         ("scope", 1, "max_files"),
         ("scope", 1, "max_lines"),
         ("voice", 12, "max_dashes"),
@@ -476,8 +477,9 @@ def test_the_operations_the_policy_accepts_are_the_ones_the_adapters_have() -> N
     from forja.core.adapters import Operation
     from forja.core.policy.config import ADAPTER_OPERATIONS
 
+    own = {Operation.MUTATION, Operation.TEST_LINES}
     assert {
-        operation.value for operation in Operation if operation is not Operation.MUTATION
+        operation.value for operation in Operation if operation not in own
     } == ADAPTER_OPERATIONS
 
 

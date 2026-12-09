@@ -92,12 +92,14 @@ def test_the_version_probes_run_wherever_the_program_is_found() -> None:
 
 
 def test_what_is_not_offered_is_said_in_the_same_words_everywhere(tmp_path: Path) -> None:
-    refusal = NotSupported("mutation", "the Python adapter does not offer it")
+    reason = "the Python adapter does not offer it"
 
-    assert ADAPTER.tool_info(Operation.MUTATION) == refusal
-    assert ADAPTER.plan(Operation.MUTATION, OperationRequest(root=tmp_path)) == refusal
-    assert ADAPTER.plan(Operation.TEST, OperationRequest(root=tmp_path, tests=("a",))) == (
-        NotSupported("test", "filtering by test name is not offered")
+    assert ADAPTER.tool_info(Operation.MUTATION) == NotSupported("mutation", reason)
+    assert ADAPTER.plan(Operation.TEST_LINES, OperationRequest(root=tmp_path)) == NotSupported(
+        "test_lines", reason
+    )
+    assert ADAPTER.plan(Operation.COVERAGE, OperationRequest(root=tmp_path, tests=("a",))) == (
+        NotSupported("coverage", "filtering by test name is not offered")
     )
 
 

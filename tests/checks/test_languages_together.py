@@ -116,6 +116,22 @@ def test_one_language_rejecting_rejects_all_and_the_findings_add_up() -> None:
     assert [f.target for f in result.findings] == ["a.py", "b.go"]
 
 
+def test_what_each_language_let_pass_is_kept_when_all_approve() -> None:
+    caps: frozenset[str] = frozenset()
+    in_go = Finding(message="lives", target="b.go:3")
+    in_python = Finding(message="lives", target="a.py:9")
+
+    result = asyncio.run(
+        each(
+            Part(Fixed(Approved(notes=(in_go,))), caps),
+            Part(Fixed(Approved()), caps),
+            Part(Fixed(Approved(notes=(in_python,))), caps),
+        ).evaluate(data())
+    )
+
+    assert result == Approved(notes=(in_go, in_python))
+
+
 def test_a_language_nobody_could_measure_is_not_a_pass() -> None:
     stuck = Inconclusive(reason=InconclusiveReason.TOOL_FAILED, detail="mutation: no")
     caps: frozenset[str] = frozenset()

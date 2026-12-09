@@ -51,7 +51,7 @@ A coluna "Modo" é o padrão da Forja. Uma verificação que bloqueia por padrã
 | 4 | build | `build` | `blocking` | resumo nesta página |
 | 5 | testes | `tests`, `red_green` | `blocking`, `blocking` | resumo nesta página |
 | 6 | e2e | `e2e`, `test_data`, `properties` | `observation` nas três | [e2e-e-dados-de-teste.md](e2e-e-dados-de-teste.md) (`e2e`, `test_data`); [teste-de-propriedades.md](teste-de-propriedades.md) (`properties`) |
-| 7 | mutação | `mutation` | `observation` | [mutacao.md](mutacao.md) |
+| 7 | mutação | `coverage`, `mutation` | `blocking`, `observation` | [mutacao.md](mutacao.md) |
 | 8 | métricas | `complexity`, `crap`, `pass_through`, `module_depth`, `duplication` | `complexity` em `blocking`; as demais em `observation` | [duplicacao.md](duplicacao.md) (`duplication`); as demais em [forja-toml.md](../forja-toml.md) |
 | 9 | arquitetura | `dependency_cycles`, `layer_rules`, `package_metrics` | `observation` nas três | [arquitetura-e-dependencias.md](arquitetura-e-dependencias.md) |
 | 10 | segurança | `sast`, `dependency_audit`, `new_dependency` | `observation` nas três | [seguranca-e-dependencias.md](seguranca-e-dependencias.md) |

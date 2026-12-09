@@ -1,0 +1,2 @@
+decisions.tsv text eol=lf merge=union
+.audit/*.tsv text eol=lf merge=union

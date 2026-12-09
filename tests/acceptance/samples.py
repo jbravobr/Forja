@@ -4,6 +4,10 @@ They differ on purpose: a plain function, a function among several modules that 
 and a method of a class. For each one the stand-in agent knows the simplified version, so a run can
 be followed from the command to the delivered branch. The files are written in the canonical format
 of the formatter, because the format gate would refuse anything else.
+
+The tests of each one check a value below the first branch and one above the last: with only
+values from zero up, ``n == 0`` made ``n <= 0`` is a change no test notices, the function is one
+the tests do not protect, and the planner asks for tests before the refactoring.
 """
 
 import subprocess
@@ -62,8 +66,8 @@ SAMPLES["a plain function"] = Sample(
         "src/plain/mod.py": canonical(chain("label", "n", "n", indent="")),
         "tests/test_mod.py": canonical(
             "from plain.mod import label\n\n\ndef test_label():\n"
-            f"    assert [label(n) for n in range({BRANCHES + 2})] == "
-            f"[f'v{{n}}' for n in range({BRANCHES})] + ['other', 'other']\n"
+            f"    assert [label(n) for n in range(-1, {BRANCHES + 2})] == "
+            f"['other'] + [f'v{{n}}' for n in range({BRANCHES})] + ['other', 'other']\n"
         ),
     },
     target="src/plain/mod.py",
@@ -87,8 +91,8 @@ SAMPLES["several modules"] = Sample(
         "tests/test_shop.py": canonical(
             "from shop import add_tax, tier\nfrom shop.cart import total\n\n\n"
             "def test_tier():\n"
-            f"    assert [tier(n) for n in range({BRANCHES + 1})] == "
-            f"[f'v{{n}}' for n in range({BRANCHES})] + ['other']\n\n\n"
+            f"    assert [tier(n) for n in range(-1, {BRANCHES + 1})] == "
+            f"['other'] + [f'v{{n}}' for n in range({BRANCHES})] + ['other']\n\n\n"
             "def test_tax_and_cart():\n"
             "    assert add_tax(10) == 11.0\n"
             "    assert total([1, 2], 0) == 3\n"
@@ -110,9 +114,9 @@ SAMPLES["a method"] = Sample(
         "src/web/router.py": canonical("class Router:\n" + _METHOD),
         "tests/test_router.py": canonical(
             "import pytest\n\nfrom web.router import Router\n\n\n"
-            f"@pytest.mark.parametrize('code', range({BRANCHES + 2}))\n"
+            f"@pytest.mark.parametrize('code', range(-1, {BRANCHES + 2}))\n"
             "def test_route(code):\n"
-            "    expected = f'v{code}' if code < " + str(BRANCHES) + " else 'other'\n"
+            "    expected = f'v{code}' if 0 <= code < " + str(BRANCHES) + " else 'other'\n"
             "    assert Router().route(code) == expected\n"
         ),
     },

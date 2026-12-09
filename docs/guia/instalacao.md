@@ -17,7 +17,7 @@ Esta página diz como instalar a Forja, como ela instala as ferramentas externas
 | Plataforma | `forja instalar` | O resto |
 | --- | --- | --- |
 | Windows x64 | instala as ferramentas | suportado |
-| Linux x64 | instala as ferramentas | suportado |
+| Linux x64 | instala as ferramentas | não suportado: a Forja não é testada no Linux |
 | macOS, ou Windows e Linux de outra arquitetura (por exemplo ARM) | não instala nada | `forja doctor` funciona; as ferramentas ficam por sua conta |
 
 O manifesto da Forja traz arquivos para `windows-x64` e `linux-x64`, e só para eles. Em qualquer outra plataforma, `forja instalar` imprime `Nesta plataforma a Forja não instala ferramentas (...)` e sai com código `2`. Quem roda só `forja` nessa plataforma não recebe a oferta de instalação: a Forja segue sem instalar. Nesse caso, instale gitleaks, osv-scanner, jscpd, Semgrep e as ferramentas das suas linguagens pelos meios de cada uma, de modo que fiquem no `PATH`; `forja doctor` diz o que falta e onde buscar.
@@ -65,8 +65,9 @@ O `doctor` só lê e diz o que falta; não instala nada. Cada item sai numa linh
 - `[ok ]` indica item presente. `[FALTA]` indica item ausente, e a linha seguinte, com `->`, diz o que fazer.
 - Quando a ferramenta foi encontrada na pasta de ferramentas da Forja, o detalhe diz `instalado pela Forja` e mostra o caminho; quando veio do sistema, diz `no PATH`.
 - Sempre aparecem: `git`, `ruff`, `lizard`, `gitleaks`, `jscpd`, `disco` (espaço livre) e a CLI do agente. Esta última passa por uma prova de vida: a Forja pede à CLI uma tarefa pequena de teste, então a CLI precisa estar instalada e com login feito.
-- Dentro de um repositório entram também `repositório limpo` e, conforme as linguagens detectadas, `pytest no repositório` e `mypy` (Python), `go` e `golangci-lint`, `node`, `dotnet`, `java` com `maven` ou `gradle`. O `semgrep` entra com `--semgrep-config` ou quando o repositório tem `.semgrep.yml` ou `.semgrep/`.
-- `mypy`, `golangci-lint` e as CLIs de agente além da escolhida são opcionais: aparecem, mas não contam para o resultado.
+- Dentro de um repositório entram também `repositório limpo` e, conforme as linguagens detectadas, `pytest no repositório` e `mypy` (Python), `go` e `golangci-lint`, `node` com `prettier` e `eslint`, `dotnet`, `java` com `maven` ou `gradle`, mais `google-java-format` e `pmd`. O `semgrep` entra com `--semgrep-config` ou quando o repositório tem `.semgrep.yml` ou `.semgrep/`.
+- `mypy`, `golangci-lint`, `prettier`, `eslint`, `google-java-format`, `pmd` e as CLIs de agente além da escolhida são opcionais: aparecem, mas não contam para o resultado. Sem o `golangci-lint`, o `lint` de um projeto Go fica inconclusivo, e com a política padrão a tarefa para (veja `gates/tipos.md`). O mesmo acontece num projeto Java que não declara formatador ou linter, sem o `google-java-format` ou sem o `pmd`, e num projeto JavaScript ou TypeScript que não depende do Prettier ou do ESLint, sem os da Forja.
+- `prettier` e `eslint`, no `doctor`, são só os que a Forja instala. Um `prettier` ou `eslint` instalado para todos os projetos (`npm install -g`) não conta: é um lançador, sem as regras que acompanham o da Forja. O projeto que depende deles não precisa de nenhum dos dois.
 - A saída termina em `Tudo pronto.` ou em `N item(ns) a resolver.`
 
 ![Verificação do ambiente no terminal](imagens/terminal-doctor.png)
@@ -105,11 +106,11 @@ Por linguagem, só quando ela é detectada no repositório:
 
 | Linguagem | Ferramentas |
 | --- | --- |
-| Python | `mypy` (pacote Python em ambiente virtual próprio) |
+| Python | `mypy` e `cosmic-ray` (o cosmic-ray, que faz o teste de mutação). Cada um é um pacote Python num ambiente virtual próprio |
 | Go | `go`, `golangci-lint` |
-| JavaScript e TypeScript | `node` |
-| C# | `dotnet-sdk` (o SDK do .NET) |
-| Java | `jdk` (Temurin), `maven` se o repositório usa Maven, `gradle` se usa Gradle |
+| JavaScript e TypeScript | `node`; `stryker-js` (o StrykerJS com os executores de Vitest e de Jest, que faz o teste de mutação); `prettier` e `eslint`, o formato e o lint do projeto que não depende deles. Os três são pacotes do npm, cada um numa pasta própria |
+| C# | `dotnet-sdk` (o SDK do .NET 10) e `stryker-net` (o Stryker.NET, que faz o teste de mutação; um pacote NuGet que o `dotnet` executa e que pede o runtime do .NET 10) |
+| Java | `jdk` (Temurin), `maven` se o repositório usa Maven, `gradle` se usa Gradle, `google-java-format` (executável único) e `pmd`, o formato e o lint do projeto que não declara os seus; `pit` (o PIT com o plugin dele para o JUnit 5, seis arquivos `.jar`), que faz o teste de mutação |
 
 Regras:
 
@@ -124,7 +125,13 @@ Cada arquivo baixado tem o tamanho e o checksum (SHA-256 ou SHA-512, conforme a 
 
 Uma ferramenta fica instalada por inteiro ou não fica: o marcador `.forja-installed` é gravado por último, e uma falha em qualquer etapa remove o que foi feito. Não sobra instalação pela metade.
 
-Exceção a observar: `semgrep` e `mypy` vêm como pacotes Python. A Forja confere o checksum do pacote principal, mas o `pip` que o instala resolve as dependências dele sem checksum do manifesto. Essa instalação cria um ambiente virtual com o Python que roda a Forja e precisa de acesso ao índice de pacotes (PyPI, ou o índice que o seu ambiente configurar para o `pip`).
+Exceção a observar: `semgrep`, `mypy` e `cosmic-ray` vêm como pacotes Python. A Forja confere o checksum do pacote principal, mas o `pip` que o instala resolve as dependências dele sem checksum do manifesto. Essa instalação cria um ambiente virtual com o Python que roda a Forja e precisa de acesso ao índice de pacotes (PyPI, ou o índice que o seu ambiente configurar para o `pip`). O `cosmic-ray` traz 27 pacotes dessa forma, e um deles (`yattag`) é construído a partir do código-fonte na instalação.
+
+O `stryker-js`, o `prettier` e o `eslint` vêm como pacotes do npm, e aqui todos são conferidos. A Forja traz um arquivo de travas (`package-lock.json`) com o endereço e o checksum SHA-512 de cada um dos pacotes, e instala com `npm ci --ignore-scripts`: o npm instala só o que o arquivo de travas diz, confere cada pacote contra o checksum dele e não roda script de instalação de nenhum. Antes disso a Forja baixa o pacote principal, confere o tamanho e o checksum dele contra o manifesto, e confere que o arquivo de travas aponta para esse mesmo pacote com esse mesmo checksum. O `npm` usado é o do `node` que a Forja instalou ou, sem ele, o do `PATH`; a instalação precisa de acesso ao registro do npm. O que a Forja traz para cada uma dessas ferramentas (o arquivo de travas e, no `eslint`, as regras) entra no marcador da instalação: quando uma versão nova da Forja muda algum desses arquivos, a ferramenta é instalada de novo.
+
+O `pit` vem como arquivos `.jar` do Maven Central, e todos são conferidos. O manifesto traz o `.jar` da linha de comando do PIT. A Forja traz também uma lista (`jars.json`) com o endereço, o tamanho e o checksum SHA-256 de cada um dos outros cinco: o PIT, o plugin do JUnit 5 e as duas bibliotecas Apache Commons que o relatório dele usa. Ela mesma baixa cada um, sem o Maven e sem o Gradle, e só o põe na pasta depois de conferir. O Maven Central publica o SHA-256 dos arquivos do PIT; dos dois da Apache Commons publica só o SHA-1, e o SHA-256 da lista foi tirado dos arquivos cujo SHA-1 conferiu com o de lá. A lista entra no marcador da instalação, como o arquivo de travas do npm.
+
+O `stryker-net` vem como um pacote do NuGet (`.nupkg`), conferido por tamanho e checksum SHA-512 contra o manifesto. A Forja mesma o abre na pasta dela, sem `dotnet tool install`, e o `dotnet` do `PATH` executa o que está lá. Esse `dotnet` precisa ter o runtime do .NET 10: o `dotnet-sdk` que a Forja instala tem. Com um `dotnet` seu, mais antigo e sem esse runtime, o Stryker.NET não inicia e o gate de mutação fica inconclusivo em projeto C#.
 
 ### Onde ficam
 
@@ -136,7 +143,7 @@ export FORJA_HOME=/d/forja-dados
 forja instalar
 ```
 
-Nada é instalado fora dessa pasta, não é preciso administrador e o `PATH` do sistema não muda. A Forja põe a pasta de cada ferramenta na frente do `PATH` dos processos que ela mesma lança. A exceção são `semgrep` e `mypy`: a pasta deles entra no fim do `PATH`, para o `python` do ambiente virtual não esconder o do seu projeto.
+Nada é instalado fora dessa pasta, não é preciso administrador e o `PATH` do sistema não muda. A Forja põe a pasta de cada ferramenta na frente do `PATH` dos processos que ela mesma lança. A exceção são `semgrep`, `mypy` e `cosmic-ray`: a pasta deles entra no fim do `PATH`, para o `python` do ambiente virtual não esconder o do seu projeto.
 
 ### Instalação durante uma execução
 
@@ -147,7 +154,7 @@ Sem terminal (CI) ou com `--config`, a Forja não instala por conta própria. El
 ## O que continua por sua conta
 
 - **git**, **a CLI do agente** e o **login** dela.
-- Em Windows e Linux x64, as ferramentas de linguagem que a Forja instala (`go`, `node`, `dotnet-sdk`, `jdk`, `maven`, `gradle`) são opcionais: você pode usar as suas, desde que estejam no `PATH`. `golangci-lint` e `mypy` também.
+- Em Windows e Linux x64, as ferramentas de linguagem que a Forja instala (`go`, `node`, `dotnet-sdk`, `jdk`, `maven`, `gradle`) são opcionais: você pode usar as suas, desde que estejam no `PATH`. `golangci-lint`, `mypy`, `google-java-format` e `pmd` também. O `stryker-js`, o `prettier`, o `eslint`, o `pit`, o `stryker-net` e o `cosmic-ray` são a exceção: a Forja só usa o que ela mesma instalou, na versão do manifesto, e um `stryker`, um `prettier`, um `eslint`, um PIT, um `dotnet-stryker` ou um `cosmic-ray` seu não é usado.
 - Em outras plataformas, todas as ferramentas externas: gitleaks, osv-scanner, jscpd, Semgrep, mais `go`, `node`, `dotnet`, JDK e Maven ou Gradle conforme as linguagens dos seus repositórios.
 - O ambiente do projeto alvo: o `pytest` precisa importar no Python do repositório (`forja doctor` confere), e as dependências de teste de cada linguagem são do projeto.
 - Em repositório Java com `gradlew`, o `doctor` usa o wrapper do repositório e não pede o `gradle`.

@@ -12,6 +12,7 @@ import pytest
 from forja.core.adapters import (
     CommandPlan,
     FileClass,
+    LanguageCapability,
     NotSupported,
     Operation,
     OperationRequest,
@@ -29,6 +30,7 @@ from forja.languages.typescript.adapter import (
     COVERAGE_REPORT,
     ESLINT_FORMATTER,
     JEST_REPORTER,
+    JS_SYNTAX,
 )
 from tests.core.adapters.conformance import language_problems
 
@@ -71,7 +73,10 @@ def facts(result: object) -> list[tuple[str, str, object]]:
 def test_the_adapter_keeps_every_promise_of_the_interface(
     adapter: TypeScriptAdapter, project: Path, tmp_path: Path
 ) -> None:
-    assert language_problems(adapter, project, tmp_path / "scratch") == []
+    problems = language_problems(
+        adapter, project, tmp_path / "scratch", test_id="src/calc.test.ts > calc > adds"
+    )
+    assert problems == []
 
 
 # -- finding and classifying ----------------------------------------------------------------------
@@ -85,9 +90,43 @@ def test_a_project_is_found_by_its_manifest_and_its_tsconfig(project: Path, tmp_
     assert found.manifests == ("package.json", "tsconfig.json")
     assert found.toolchain_probe is not None
     assert found.toolchain_probe.plan.argv == ("n", "--version")
-    (project / "tsconfig.json").unlink()
-    assert ADAPTER.detect(project) is None
     assert ADAPTER.detect(tmp_path / "nowhere") is None
+
+
+def test_a_javascript_project_is_found_by_its_manifest_alone(project: Path) -> None:
+    (project / "tsconfig.json").unlink()
+
+    found = ADAPTER.detect(project)
+
+    assert found is not None
+    assert (found.language, found.roots) == ("typescript", (".",))
+    assert found.manifests == ("package.json",)
+    assert found.toolchain_probe is not None
+    assert found.toolchain_probe.plan.argv == ("n", "--version")
+
+
+@pytest.mark.parametrize(
+    ("manifest", "found"),
+    [
+        ('{"devDependencies": {"jest": "30"}}', True),
+        ('{"dependencies": {"vitest": "5"}}', True),
+        ('{"devDependencies": {"prettier": "3"}}', False),  # the repository's tooling
+        ('{"name": "bare"}', False),
+        ("not json", False),
+    ],
+)
+def test_without_a_tsconfig_a_package_is_a_project_only_with_a_test_runner(
+    tmp_path: Path, manifest: str, found: bool
+) -> None:
+    (tmp_path / "package.json").write_text(manifest, encoding="utf-8")
+
+    assert (ADAPTER.detect(tmp_path) is not None) is found
+
+
+def test_a_tsconfig_without_a_manifest_is_no_project(project: Path) -> None:
+    (project / "package.json").unlink()
+
+    assert ADAPTER.detect(project) is None
 
 
 @pytest.mark.parametrize(
@@ -165,6 +204,41 @@ def test_a_tool_the_project_does_not_depend_on_is_not_supported(tmp_path: Path) 
     assert isinstance(plan(Operation.TEST, tmp_path / "nowhere"), NotSupported)
 
 
+def test_the_build_of_plain_javascript_is_the_syntax_check_of_node(tmp_path: Path) -> None:
+    plain = make_project(tmp_path / "plain", vitest="5")
+    (plain / "package.json").write_text('{"devDependencies": {"vitest": "5"}}', encoding="utf-8")
+    (plain / "tsconfig.json").unlink()
+
+    assert argv(Operation.BUILD, plain) == (
+        "n", JS_SYNTAX, "build", "coverage", "dist", "node_modules",
+    )  # fmt: skip
+
+
+def test_without_a_tsconfig_the_compiler_the_project_depends_on_has_nothing_to_read(
+    project: Path,
+) -> None:
+    (project / "tsconfig.json").unlink()
+
+    assert argv(Operation.BUILD, project)[1] == JS_SYNTAX
+
+
+def test_the_files_node_could_not_parse_are_reported_one_by_one(tmp_path: Path) -> None:
+    log = tmp_path / "syntax.txt"
+    log.write_text(
+        "src/bad.js:2: SyntaxError: Unexpected token ';'\n"
+        "src/bad.js:9: SyntaxError: Unexpected token ')'\n"
+        "lib/worse.mjs:1: SyntaxError: Unexpected identifier 'x'\n"
+        "a line that names no file: 3: nothing\n",
+        encoding="utf-8",
+    )
+
+    assert facts(ADAPTER.parse(Operation.BUILD, ToolOutput(1, log))) == [
+        ("build.compile_error", "lib/worse.mjs", 1),
+        ("build.compile_error", "src/bad.js", 1),
+    ]
+    assert facts(ADAPTER.parse(Operation.BUILD, ToolOutput(0, log))) == []
+
+
 def test_vitest_prints_tap_and_writes_an_istanbul_report_for_coverage(project: Path) -> None:
     run = ("n", "node_modules/vitest/vitest.mjs", "run", "--reporter=tap-flat")
 
@@ -172,6 +246,8 @@ def test_vitest_prints_tap_and_writes_an_istanbul_report_for_coverage(project: P
     assert argv(Operation.COVERAGE, project) == (
         *run, "--coverage.enabled", "--coverage.reporter=json",
         f"--coverage.reportsDirectory={COVERAGE_DIRECTORY}",
+        # every script of the project, so the report brings also the ones no test loads
+        "--coverage.include=**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
     )  # fmt: skip
     assert ADAPTER.report(Operation.COVERAGE) == ReportSpec(
         ReportFormat.ISTANBUL_JSON, COVERAGE_REPORT
@@ -188,6 +264,9 @@ def test_jest_prints_tap_through_forjas_reporter_and_writes_an_istanbul_report(
     assert argv(Operation.COVERAGE, jest_project) == (
         *run, "--coverage", "--coverageReporters=json",
         f"--coverageDirectory={COVERAGE_DIRECTORY}",
+        # every script of the project, so the report brings also the ones no test loads
+        "--collectCoverageFrom=**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "--collectCoverageFrom=!**/*.config.*",  # but not the tools' own settings
     )  # fmt: skip
 
 
@@ -197,10 +276,37 @@ def test_vitest_wins_when_a_project_depends_on_both(tmp_path: Path) -> None:
     assert "node_modules/vitest/vitest.mjs" in argv(Operation.TEST, both)
 
 
-def test_no_filter_of_the_tests_is_offered(project: Path) -> None:
-    for operation in (Operation.TEST, Operation.COVERAGE):
-        assert isinstance(plan(operation, project, tests=("adds",)), NotSupported)
-        assert isinstance(plan(operation, project, test_files=("src/a.test.ts",)), NotSupported)
+def test_no_filter_of_the_tests_is_offered_with_either_runner(
+    project: Path, jest_project: Path
+) -> None:
+    """Only an engine that ran the mutants asked for the tests of a line, and StrykerJS runs the
+    mutants of both runners."""
+    for root in (project, jest_project):
+        for operation in (Operation.TEST, Operation.COVERAGE):
+            assert isinstance(plan(operation, root, test_files=("src/a.test.ts",)), NotSupported)
+            assert plan(operation, root, tests=("src/a.test.ts > adds",), rerun=True) == (
+                NotSupported(operation.value, "filtering the tests is not offered")
+            )
+        assert isinstance(plan(Operation.TEST_LINES, root), NotSupported)
+    assert isinstance(ADAPTER.report(Operation.TEST_LINES), NotSupported)
+    assert ADAPTER.capabilities == {
+        LanguageCapability.COVERAGE,
+        LanguageCapability.STRUCTURAL_METERS,
+    }
+
+
+def test_the_tests_stop_at_the_first_failure_only_when_rerun(
+    project: Path, jest_project: Path
+) -> None:
+    vitest = ("n", "node_modules/vitest/vitest.mjs", "run", "--reporter=tap-flat")
+    jest = ("n", "node_modules/jest/bin/jest.js", f"--reporters={JEST_REPORTER}")
+
+    assert argv(Operation.TEST, project, rerun=True) == (*vitest, "--bail=1")
+    assert argv(Operation.TEST, jest_project, rerun=True) == (*jest, "--bail")
+    assert argv(Operation.TEST, project) == vitest
+    # the coverage is measured on every test, whoever asks for it
+    assert "--bail=1" not in argv(Operation.COVERAGE, project, rerun=True)
+    assert "--bail" not in argv(Operation.COVERAGE, jest_project, rerun=True)
 
 
 def test_node_may_read_its_own_settings_from_the_environment(project: Path) -> None:

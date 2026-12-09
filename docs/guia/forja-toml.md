@@ -136,14 +136,15 @@ Páginas: `gates\seguranca-e-dependencias.md` (gate 2), `gates\tipos.md` (`types
 | `e2e` | 6 | `observation` | `block` | os testes de ponta a ponta passam e nenhum tentou alcançar a rede | |
 | `test_data` | 6 | `observation` | `premise` | os arquivos de teste não ganharam dados pessoais | |
 | `properties` | 6 | `observation` | `premise` | código de produção alterado vem com teste de propriedades | |
-| `mutation` | 7 | `observation` | `premise` | os testes percebem mudanças nas funções que a tentativa tocou | `thresholds.min_score`, `limits.workers` |
+| `coverage` | 7 | `blocking` | `premise` | algum teste executa cada linha que a tentativa acrescentou | |
+| `mutation` | 7 | `observation` | `premise` | os testes percebem mudanças nas linhas que a tentativa acrescentou ou modificou | `limits.workers`, `limits.line_tests` |
 | `complexity` | 8 | `blocking` | `premise` | nenhuma função nova ou piorada acima do limite de complexidade | `thresholds.max_ccn` |
 | `crap` | 8 | `observation` | `premise` | função complexa e pouco coberta pelos testes | `thresholds.max_crap` |
 | `pass_through` | 8 | `observation` | `premise` | função nova que só repassa os próprios argumentos | |
 | `module_depth` | 8 | `observation` | `premise` | módulo raso: mostra tanto quanto esconde | `thresholds.max_interface_ratio`, `thresholds.min_statements` |
 | `duplication` | 8 | `observation` | `premise` | código duplicado novo nos arquivos de produção alterados | `limits.min_tokens`, `limits.min_lines` |
 
-Páginas: `gates\e2e-e-dados-de-teste.md` (`e2e`, `test_data`), `gates\teste-de-propriedades.md` (`properties`), `gates\mutacao.md` (`mutation`), `gates\duplicacao.md` (`duplication`).
+Páginas: `gates\e2e-e-dados-de-teste.md` (`e2e`, `test_data`), `gates\teste-de-propriedades.md` (`properties`), `gates\mutacao.md` (`coverage`, `mutation`), `gates\duplicacao.md` (`duplication`).
 
 ### Gates 9 a 11
 
@@ -182,7 +183,6 @@ Um limiar vale para uma linguagem. A tabela abaixo traz, por verificação, o no
 | --- | --- | --- | --- | --- |
 | `complexity` | `max_ccn` | `15` | maior que zero; a parte decimal é descartada | complexidade ciclomática máxima de uma função. Reprova só função nova ou que piorou; o passivo antigo não reprova. |
 | `crap` | `max_crap` | `30.0` | maior que zero | índice CRAP máximo de uma função, que é a complexidade ao quadrado vezes (1 - cobertura) ao cubo, mais a complexidade. Reprova só função nova ou que piorou. |
-| `mutation` | `min_score` | `0.80`; `0.70` para `python` e `go` | maior que zero e no máximo `1` | fração mínima de mutantes mortos (mortos sobre mortos mais sobreviventes). Abaixo disso, reprova. |
 | `module_depth` | `max_interface_ratio` | `1.0` | maior que zero | razão máxima entre a superfície pública (um por nome público, mais um por parâmetro) e as instruções do módulo. Acima dela o módulo é raso. Reprova só módulo novo ou que ficou mais raso. |
 | `module_depth` | `min_statements` | `10` | maior que zero | módulo com menos instruções que isso é deixado em paz. |
 | `package_metrics` | `max_distance` | `0.8` | maior que zero | distância máxima de um diretório à sequência principal. Reprova só diretório tocado pela tentativa, acima do limite e que se afastou ou é novo. |
@@ -203,10 +203,6 @@ max_ccn = 10
 [checks.complexity.thresholds.typescript]
 max_ccn = 12
 
-# Pontuação mínima de mutação só para Go (o padrão do Go é 0.70).
-[checks.mutation.thresholds.go]
-min_score = 0.75
-
 # Dependências novas precisam ter ao menos 60 dias de publicação em Python.
 [checks.new_dependency.thresholds.python]
 min_age_days = 60
@@ -220,7 +216,8 @@ Um limite vale para o repositório todo, sem linguagem. O arquivo aceita qualque
 | --- | --- | --- | --- | --- |
 | `scope` | `max_files` | `8` arquivos por tarefa | inteiro maior que zero | máximo de arquivos que a tarefa pode mudar. A Forja aplica o menor entre o limite da tarefa e o seu; a política só pode apertar. |
 | `scope` | `max_lines` | `400` linhas por tarefa | inteiro maior que zero | máximo de linhas mudadas. Mesma regra. |
-| `mutation` | `workers` | o menor entre `4` e o número de processadores | inteiro maior que zero | quantos mutantes rodam em paralelo. |
+| `mutation` | `workers` | o número de processadores | inteiro maior que zero | quantos mutantes rodam em paralelo, no máximo. |
+| `mutation` | `line_tests` | `0` (desligado) | inteiro maior que zero | liga o julgamento de cada mutante primeiro pelos testes das suas linhas. Não muda veredito, só o tempo (veja [mutação](gates/mutacao.md)). |
 | `duplication` | `min_tokens` | `50` | inteiro | tamanho mínimo, em tokens, de um trecho para contar como clone. O agente recebe o mesmo valor na instrução. |
 | `duplication` | `min_lines` | `5` | inteiro | tamanho mínimo, em linhas, de um trecho para contar como clone. O agente recebe o mesmo valor na instrução. |
 | `voice` | `max_dashes` | `3` | inteiro | travessões que um arquivo (ou a mensagem de commit) pode acrescentar. Acima disso, o achado é reportado. O agente é instruído a não usar nenhum. |

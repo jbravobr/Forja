@@ -2,13 +2,27 @@
 Vitest or Jest (whichever the project depends on) for tests and coverage (istanbul JSON).
 
 It only describes commands and reads their output; the core runs them. Every tool is the one the
-project installed in its own ``node_modules``, started through ``node``: Forja installs none of
-them. A tool the project does not depend on makes its operations not supported, and nothing
-pretends otherwise.
+project installed in its own ``node_modules``, started through ``node``. Two have a stand-in: a
+project that does not depend on Prettier is formatted by the one the Forja installs, and one that
+does not depend on ESLint is checked by the Forja's, with the rules ESLint itself recommends
+(``own``). Format and lint are measured in every project, as they are in every other language;
+without the Forja's tool the adapter says the operation cannot be measured (``unmeasurable``),
+which the check answers as inconclusive. The compiler and the test runner are the project's
+alone: without them their operations are not supported, and nothing pretends otherwise.
+
+The mutants are another matter. They are made and run by StrykerJS, with its runner of Vitest or
+of Jest, which the Forja installs in its own folder and no project has to depend on: it is handed
+the lines of the attempt and a configuration that is the Forja's (``stryker_forja.config.mjs``),
+and the project is left as it was.
+
+A project without ``tsconfig.json`` is plain JavaScript. It has no compiler, and its build is the
+syntax check of Node itself, file by file (``js_syntax.cjs``), as ``compileall`` is Python's.
 """
 
 import json
+import os
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from forja.core.adapters import (
@@ -28,8 +42,8 @@ from forja.core.adapters import (
     Unparseable,
     VersionProbe,
 )
-from forja.core.reports import ReportFormat, ReportSpec
-from forja.languages.typescript import parsers
+from forja.core.reports import MUTATION_DIRECTORY, ReportFormat, ReportSpec
+from forja.languages.typescript import own, parsers
 from forja.languages.typescript.manifest import declared_dependencies
 from forja.languages.typescript.template import template
 
@@ -59,6 +73,12 @@ COVERAGE_DIRECTORY = ".forja-coverage"
 COVERAGE_REPORT = f"{COVERAGE_DIRECTORY}/coverage-final.json"
 ESLINT_FORMATTER = str(Path(__file__).with_name("eslint_formatter.cjs"))
 JEST_REPORTER = str(Path(__file__).with_name("jest_reporter.cjs"))
+STRYKER_CONFIG = str(Path(__file__).with_name("stryker_forja.config.mjs"))
+MUTATION_REPORT = f"{MUTATION_DIRECTORY}/mutation.json"
+MUTATION_TOOL = "stryker-js"  # the name the manifest of tools gives it
+# where the script of StrykerJS is, inside the folder of its packages
+_STRYKER_SCRIPT = ("@stryker-mutator", "core", "bin", "stryker.js")
+JS_SYNTAX = str(Path(__file__).with_name("js_syntax.cjs"))
 _VERSION = r"(\d+\.\d+\.\d+\S*)"
 _NODE_VERSION = r"v(\d+\.\d+\.\d+\S*)"
 # Where the package's own command-line script lives, relative to the project's root.
@@ -67,11 +87,28 @@ ESLINT = "node_modules/eslint/bin/eslint.js"
 TSC = "node_modules/typescript/bin/tsc"
 VITEST = "node_modules/vitest/vitest.mjs"
 JEST = "node_modules/jest/bin/jest.js"
+RUNNERS = frozenset({"vitest", "jest"})  # the packages of the test runners this adapter starts
 NODE_ENVIRONMENT = frozenset({"LOCALAPPDATA", "APPDATA", "NODE_PATH"})
 _SCRIPT_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+# Every script of the project, for a coverage report that brings also the ones no test loads:
+# Vitest and Jest report only the files the tests load unless they are told which files to
+# include.
+_EVERY_SCRIPT = "**/*.{" + ",".join(suffix[1:] for suffix in _SCRIPT_SUFFIXES) + "}"
+# The tools' own settings are left out of the report of Jest: no test loads them, the Forja does
+# not judge them, and Jest would instrument each one.
+_NO_SETTINGS = "!**/*.config.*"
 _TEST_NAME = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$")
 _FIXTURE_DIRECTORIES = frozenset({"__fixtures__", "__mocks__", "fixtures", "testdata"})
 _SKIPPED_DIRECTORIES = frozenset({"node_modules", "dist", "build", "coverage"})
+# What makes StrykerJS read the name of a file as a pattern, which it refuses beside a run of
+# lines (and an escaped name matches no file at all). A parenthesis alone does not: only after
+# one of the signs of an extended pattern.
+_GLOB_CHARACTERS = frozenset("*?[]{}!")
+_GLOB_GROUPS = ("+(", "@(")
+
+
+def _reads_as_pattern(file: str) -> bool:
+    return bool(set(file) & _GLOB_CHARACTERS) or any(group in file for group in _GLOB_GROUPS)
 
 
 def _dependencies(root: Path) -> frozenset[str]:
@@ -88,23 +125,77 @@ def _dependencies(root: Path) -> frozenset[str]:
     return frozenset(names)
 
 
+def is_project(root: Path) -> bool:
+    """Whether the directory holds a project of this adapter: a ``package.json`` beside a
+    ``tsconfig.json`` (TypeScript) or, without one, a ``package.json`` that depends on a test
+    runner (JavaScript). A ``package.json`` with neither is the manifest of a repository's
+    tooling: nothing in it could be built or tested."""
+    if not (root / MANIFEST).is_file():
+        return False
+    return (root / TSCONFIG).is_file() or bool(_dependencies(root) & RUNNERS)
+
+
+def find_stryker(environ: Mapping[str, str] | None = None) -> str | None:
+    """The script of the StrykerJS the Forja installed, or ``None`` when there is none. The folder
+    of the script is on the PATH the Forja hands its children, as the folder of every tool it
+    installs. A ``stryker`` the user installed is not looked for: it may be of another version,
+    and have no runner of Vitest or of Jest beside it."""
+    path = (environ or {}).get("PATH")
+    for directory in (os.environ.get("PATH", "") if path is None else path).split(os.pathsep):
+        script = Path(directory) / _STRYKER_SCRIPT[-1]
+        # as ``locate_in_path``, never a folder that is not named whole
+        if os.path.isabs(directory) and script.parts[-4:] == _STRYKER_SCRIPT and script.is_file():
+            return str(script)
+    return None
+
+
 class TypeScriptAdapter:
     contract_version = CONTRACT_VERSION
     language = "typescript"
     dependency_ecosystem = "npm"  # the registry of its manifests
     grammar = "typescript"
+    # what switches off the linter, the compiler, the formatter and the coverage in a file
+    suppressions = (
+        r"eslint-disable",
+        r"@ts-(?:ignore|nocheck|expect-error)",
+        r"prettier-ignore",
+        r"(?:istanbul|c8|v8)\s+ignore",
+    )
     capabilities = frozenset({LanguageCapability.COVERAGE, LanguageCapability.STRUCTURAL_METERS})
 
-    def __init__(self, *, node: tuple[str, ...] = ("node",)) -> None:
+    def __init__(
+        self,
+        *,
+        node: tuple[str, ...] = ("node",),
+        stryker: str | None = None,
+        prettier: Path | None = None,
+        eslint: tuple[Path, Path] | None = None,
+    ) -> None:
         self._node = node
+        self._stryker = stryker
+        self._prettier = prettier  # the Forja's own script, for a project that has none
+        self._eslint = eslint  # the Forja's own script, and the rules that go with it
+        # the mutants need StrykerJS: without it the adapter does not offer to run them
+        if stryker is not None:
+            self.capabilities = type(self).capabilities | {LanguageCapability.MUTATION}
+
+    def mutation_tool(self, root: Path) -> str | None:
+        """The tool that makes and runs the mutants of the project at ``root``, by the name the
+        manifest of tools gives it; ``None`` for a project with no test runner. StrykerJS for a
+        project that runs Vitest or Jest, whether it is installed or not: without it nothing
+        else runs those mutants."""
+        return MUTATION_TOOL if _dependencies(root) & RUNNERS else None
 
     # -- finding and classifying ---------------------------------------------------------------
 
     def detect(self, root: Path) -> Detection | None:
-        if not ((root / MANIFEST).is_file() and (root / TSCONFIG).is_file()):
+        """TypeScript when a ``tsconfig.json`` sits beside the ``package.json``; without one,
+        JavaScript, if the package depends on a test runner."""
+        if not is_project(root):
             return None
+        manifests = (MANIFEST, TSCONFIG) if (root / TSCONFIG).is_file() else (MANIFEST,)
         probe = VersionProbe(self._plan(root, (*self._node, "--version")), _NODE_VERSION)
-        return Detection("typescript", (".",), (MANIFEST, TSCONFIG), probe)
+        return Detection("typescript", (".",), manifests, probe)
 
     def owns_test(self, test_id: str, path: str, text: str) -> bool:
         """The ids are ``file > suite > test`` with the file relative to the runner's root, which
@@ -117,6 +208,22 @@ class TypeScriptAdapter:
         """The packages a manifest declares; ``None`` when ``path`` is not one of this
         language's manifests, ``ValueError`` when it is one that cannot be read."""
         return declared_dependencies(path, text)
+
+    def unmeasurable(self, operation: Operation, root: Path) -> str | None:
+        """Why ``operation`` cannot measure the project at ``root``, or ``None`` when it can. A
+        project that depends on no formatter or on no linter is measured by the one the Forja
+        installs: without it the code was not checked, which is not the same as having nothing
+        to show."""
+        if not is_project(root):
+            return None
+        dependencies = _dependencies(root)
+        if operation is Operation.FORMAT and own.PRETTIER not in dependencies:
+            missing = own.PRETTIER if self._prettier is None else None
+        elif operation is Operation.LINT and own.ESLINT not in dependencies:
+            missing = own.ESLINT if self._eslint is None else None
+        else:
+            missing = None
+        return f"{missing} is not installed (forja instalar installs it)" if missing else None
 
     def classify(self, path: str) -> FileClass | None:
         parts = path.replace("\\", "/").split("/")
@@ -145,6 +252,10 @@ class TypeScriptAdapter:
                 return self._info("tsc", TSC, node)
             case Operation.TEST | Operation.COVERAGE:
                 return ToolInfo("vitest or jest", node, "node", node)
+            case Operation.MUTATION if self._stryker is not None:
+                version = (*self._node, self._stryker, "--version")
+                probe = VersionProbe(self._plan(here, version), _VERSION)
+                return ToolInfo(MUTATION_TOOL, probe, "node", node)
         return NotSupported(operation.value, "the JavaScript adapter does not offer it")
 
     def _info(self, name: str, script: str, node: VersionProbe) -> ToolInfo:
@@ -159,64 +270,129 @@ class TypeScriptAdapter:
             case Operation.FORMAT if "prettier" in dependencies:
                 write = () if request.check_only else ("--write",)
                 argv = (*node, PRETTIER, "-l", *write, "--", *targets)
+            case Operation.FORMAT if self._prettier is not None:
+                write = () if request.check_only else ("--write",)
+                sources = request.files or own.SOURCES
+                argv = (*node, str(self._prettier), "-l", *write, "--", *sources)
             case Operation.LINT | Operation.LINT_FIX if "eslint" in dependencies:
                 fix = ("--fix",) if operation is Operation.LINT_FIX else ()
                 argv = (*node, ESLINT, "-f", ESLINT_FORMATTER, *fix, "--", *targets)
+            case Operation.LINT | Operation.LINT_FIX if self._eslint is not None:
+                script, rules = self._eslint
+                fix = ("--fix",) if operation is Operation.LINT_FIX else ()
+                settings = ("--config", str(rules), "-f", ESLINT_FORMATTER)
+                argv = (*node, str(script), *settings, *fix, "--", *targets)
+            case Operation.BUILD if not (request.root / TSCONFIG).is_file():
+                # plain JavaScript has nothing ``tsc`` could read: Node checks each file's syntax
+                argv = (*node, JS_SYNTAX, *sorted(_SKIPPED_DIRECTORIES))
             case Operation.BUILD if "typescript" in dependencies:
                 argv = (*node, TSC, "--noEmit", "--pretty", "false", "-p", ".")
-            case Operation.TEST | Operation.COVERAGE if request.tests or request.test_files:
+            case Operation.TEST | Operation.COVERAGE if request.test_files:
+                return NotSupported(operation.value, "filtering the tests by file is not offered")
+            case Operation.TEST | Operation.COVERAGE if request.tests:
+                # only an engine that ran the mutants ever asked for the tests of a line, and the
+                # mutants of this language are run by StrykerJS, which chooses the tests itself
                 return NotSupported(operation.value, "filtering the tests is not offered")
             case Operation.TEST | Operation.COVERAGE:
-                runner = self._runner(operation, dependencies)
+                runner = self._runner(operation, dependencies, request.rerun)
                 if isinstance(runner, NotSupported):
                     return runner
                 argv = runner
-            case Operation.FORMAT | Operation.LINT | Operation.LINT_FIX | Operation.BUILD:
+            case Operation.MUTATION:
+                return self._mutation(request)
+            case Operation.FORMAT:
+                return NotSupported(
+                    operation.value, f"the project has no formatter and {own.PRETTIER} is missing"
+                )
+            case Operation.LINT | Operation.LINT_FIX:
+                return NotSupported(
+                    operation.value, f"the project has no linter and {own.ESLINT} is missing"
+                )
+            case Operation.BUILD:
                 return NotSupported(operation.value, "the project does not depend on that tool")
             case _:
                 return NotSupported(operation.value, "the JavaScript adapter does not offer it")
         return self._plan(request.root, argv, config_files=CONFIG_FILES)
 
     def _runner(
-        self, operation: Operation, dependencies: frozenset[str]
+        self, operation: Operation, dependencies: frozenset[str], rerun: bool
     ) -> tuple[str, ...] | NotSupported:
         coverage = operation is Operation.COVERAGE
         if "vitest" in dependencies:
-            extra = (
+            extra: tuple[str, ...] = (
                 (
                     "--coverage.enabled",
                     "--coverage.reporter=json",
                     f"--coverage.reportsDirectory={COVERAGE_DIRECTORY}",
+                    f"--coverage.include={_EVERY_SCRIPT}",
                 )
                 if coverage
                 else ()
             )
-            return (*self._node, VITEST, "run", "--reporter=tap-flat", *extra)
+            stop = ("--bail=1",) if rerun and not coverage else ()
+            return (*self._node, VITEST, "run", "--reporter=tap-flat", *extra, *stop)
         if "jest" in dependencies:
             extra = (
                 (
                     "--coverage",
                     "--coverageReporters=json",
                     f"--coverageDirectory={COVERAGE_DIRECTORY}",
+                    f"--collectCoverageFrom={_EVERY_SCRIPT}",
+                    f"--collectCoverageFrom={_NO_SETTINGS}",
                 )
                 if coverage
                 else ()
             )
-            return (*self._node, JEST, f"--reporters={JEST_REPORTER}", *extra)
+            stop = ("--bail",) if rerun and not coverage else ()
+            return (*self._node, JEST, f"--reporters={JEST_REPORTER}", *extra, *stop)
         return NotSupported(operation.value, "the project depends on neither vitest nor jest")
+
+    def _mutation(self, request: OperationRequest) -> CommandPlan | NotSupported:
+        """StrykerJS in the directory of the project, which whoever runs it has made a copy for:
+        the files are changed where they are and put back when it ends. With ``lines``, only the
+        mutants inside them are made; without, the ones of the files StrykerJS takes for the code
+        of a project."""
+        if request.incremental:
+            return NotSupported("mutation", "no incremental mutation")
+        dependencies = _dependencies(request.root)
+        if not dependencies & RUNNERS:
+            return NotSupported("mutation", "no tool runs the mutants of this project")
+        if self._stryker is None:
+            return NotSupported("mutation", "StrykerJS is not installed (forja instalar)")
+        if any(_reads_as_pattern(file) for file, _, _ in request.lines):
+            return NotSupported("mutation", "a file whose name StrykerJS would read as a pattern")
+        # the runner that runs the tests of the project, as ``_runner`` chooses it
+        runner = "vitest" if "vitest" in dependencies else "jest"
+        env = {"FORJA_MUTATION_RUNNER": runner, "FORJA_MUTATION_REPORT": MUTATION_REPORT}
+        if request.lines:
+            mutate = [f"{file}:{first}-{last}" for file, first, last in request.lines]
+            env["FORJA_MUTATE"] = json.dumps(mutate)
+        if request.scratch is not None:
+            env["FORJA_MUTATION_SCRATCH"] = str(request.scratch)
+        if request.workers is not None:
+            env["FORJA_MUTATION_WORKERS"] = str(request.workers)
+        argv = (*self._node, self._stryker, "run", STRYKER_CONFIG)
+        return self._plan(request.root, argv, config_files=CONFIG_FILES, extra=env)
 
     def report(self, operation: Operation) -> ReportSpec | NotSupported:
         if operation is Operation.COVERAGE:
             return ReportSpec(ReportFormat.ISTANBUL_JSON, COVERAGE_REPORT)
+        if operation is Operation.MUTATION and self._stryker is not None:
+            return ReportSpec(ReportFormat.MUTATION_ELEMENTS_JSON, MUTATION_REPORT)
         return NotSupported(operation.value, "the JavaScript adapter writes no such report")
 
     @staticmethod
-    def _plan(root: Path, argv: tuple[str, ...], config_files: tuple[str, ...] = ()) -> CommandPlan:
+    def _plan(
+        root: Path,
+        argv: tuple[str, ...],
+        config_files: tuple[str, ...] = (),
+        extra: Mapping[str, str] | None = None,
+    ) -> CommandPlan:
         return CommandPlan(
             argv,
             root,
             env_allow=NODE_ENVIRONMENT,
-            env_set={"NO_COLOR": "1"},
+            env_set={"NO_COLOR": "1", **(extra or {})},
             config_files=config_files,
         )
 

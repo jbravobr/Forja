@@ -76,6 +76,7 @@ def run(world: World, *edits: dict[str, str]):  # type: ignore[no-untyped-def]
         settings=settings
         | {
             "complexity": PREMISE,
+            "coverage": OBSERVATION,
             "mutation": OBSERVATION,
             "crap": OBSERVATION,
             "pass_through": OBSERVATION,
@@ -113,16 +114,20 @@ def test_a_good_change_goes_through_every_gate_and_is_delivered(world: World) ->
     assert log.state.state_of(Level.TASK, "t1") is TaskState.INTEGRATED
     tree = world.repo.sh("show", f"{world.workspace.run_branch}:src/sample/mod.py")
     assert "def sub" in tree
+    branch = world.workspace.run_branch
+    stage = world.repo.sh("log", "-1", "--format=%H", "--grep=Stage-Id: t1-s", branch)
+    trailers = world.repo.sh("log", "-1", "--format=%(trailers:only,unfold)", stage)
+    assert "Evidence-Id: scope" in trailers.splitlines()
+    assert "Metric-functions: 2 -> 3" in trailers.splitlines()
+    assert '"functions": {' in world.repo.sh("notes", "show", stage)
 
 
-def test_work_the_formatter_would_change_is_rejected_and_the_next_attempt_is_told_why(
+def test_work_the_formatter_would_change_is_formatted_and_committed_in_the_same_attempt(
     world: World,
 ) -> None:
-    outcome, log = run(world, {"src/sample/mod.py": UNFORMATTED}, {"src/sample/mod.py": GOOD})
+    outcome, log = run(world, {"src/sample/mod.py": UNFORMATTED})
 
     assert outcome.state is ExecutionState.DELIVERED
-    rejected = log.state.transition_payload(Level.ATTEMPT, "t1-a1", AttemptState.REJECTED)
-    assert rejected == {
-        "reason": "gate 3 (format): the file is not in the canonical format [src/sample/mod.py]"
-    }
-    assert log.state.state_of(Level.ATTEMPT, "t1-a2") is AttemptState.COMMITTED
+    assert log.state.state_of(Level.ATTEMPT, "t1-a1") is AttemptState.COMMITTED
+    tree = world.repo.sh("show", f"{world.workspace.run_branch}:src/sample/mod.py")
+    assert "def sub(a, b):\n    return a - b" in tree

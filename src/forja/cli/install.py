@@ -1,4 +1,4 @@
-"""``forja instalar`` and the offer inside ``forja``: installs the tools the Forja needs (ADR 0037).
+"""``forja instalar`` and the offer inside ``forja``: installs the tools the Forja needs.
 
 The installer only reports what happens, as the events of ``ui.install_events``; the screen for the
 terminal (full, live line or plain text) draws them. A tool already on the PATH, or already
@@ -76,8 +76,15 @@ def wanted(manifest: Manifest, detection: Detection | None = None) -> list[Tool]
 
 
 def is_present(manifest: Manifest, tool: Tool, root: Path, environ: Mapping[str, str]) -> bool:
-    """On the PATH, or installed whole by the Forja in its own folder."""
-    if locate_in_path(tool.executable, environ.get("PATH")) is not None:
+    """On the PATH, or installed whole by the Forja in its own folder. A tool made of npm
+    packages is only ever the Forja's: a command of that name on the PATH is a launcher the
+    user installed, without the packages and the settings the Forja's has beside it. So is a
+    tool made of jars, or the package of a .NET tool, which is no command at all."""
+    try:
+        packages = artifact_for(manifest, tool.name).kind in ("npm", "jar", "nupkg")
+    except NoArtifactForPlatform:
+        packages = False
+    if not packages and locate_in_path(tool.executable, environ.get("PATH")) is not None:
         return True
     return find_installed(manifest, tool.name, root) is not None
 
